@@ -1,0 +1,34 @@
+[package]
+name = "kernel"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"] # Compiles down to a .a file for C linking
+
+[profile.release]
+panic = "abort"    # No standard library unwinding support
+lto = true
+debug = 2
+split-debuginfo = "off"
+
+
+[dependencies]
+fb_console = { path = "../fb_console" }
+
+[features]
+# Expensive ring-3 console mirroring is useful while bringing up a new
+# platform, but it must never sit on the production syscall fast path.
+console-trace = []
+syscall-trace = []
+# Runs the destructive in-kernel verification suite before userspace. Release
+# and robot images deliberately omit this feature so tests never own production
+# initialization or add boot latency.
+boot-tests = []
+# Detailed APIC/SMP bring-up diagnostics serialize through the UART and heavily
+# perturb boot timing. Keep them available for hardware bring-up, but out of
+# production and benchmark images.
+boot-verbose = []
+# Benchmark-only retention: eight 262144-record rings (64 MiB total BSS).
+# Production keeps 64 small rings (512 KiB total).
+trace-long = []

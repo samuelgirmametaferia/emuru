@@ -1,0 +1,18 @@
+# .cargo/config.toml
+
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "panic=abort",
+    "-C", "no-redzone=yes",
+    "-C", "link-args=/NODEFAULTLIB",
+]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = [
+    "-C", "panic=abort",
+    "-C", "no-redzone=yes",
+]
+
+[unstable]
+build-std = ["core", "alloc", "compiler_builtins"]
+build-std-features = ["compiler-builtins-mem"]

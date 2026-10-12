@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "local_execution_prohibited": true,
+  "source": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.96.tar.xz",
+  "profiles": [
+    {
+      "id": "linux-6.12.96-best-effort",
+      "kernel": "6.12.96",
+      "preemption": "CONFIG_PREEMPT_NONE=y",
+      "common_required": [
+        "CONFIG_X86_64=y", "CONFIG_SMP=y", "CONFIG_HZ_1000=y",
+        "CONFIG_HIGH_RES_TIMERS=y", "CONFIG_HZ_PERIODIC=n",
+        "CONFIG_CPU_FREQ=n", "CONFIG_CPU_IDLE=n"
+      ]
+    },
+    {
+      "id": "linux-6.12.96-rt19",
+      "kernel": "6.12.96",
+      "rt_patch": "https://cdn.kernel.org/pub/linux/kernel/projects/rt/6.12/patch-6.12.96-rt19.patch.xz",
+      "preemption": "CONFIG_PREEMPT_RT=y",
+      "common_required": [
+        "CONFIG_X86_64=y", "CONFIG_SMP=y", "CONFIG_HZ_1000=y",
+        "CONFIG_HIGH_RES_TIMERS=y", "CONFIG_HZ_PERIODIC=n",
+        "CONFIG_CPU_FREQ=n", "CONFIG_CPU_IDLE=n"
+      ]
+    }
+  ],
+  "identical_workload_contract": {
+    "duration_seconds": 3600,
+    "minimum_samples": 100000,
+    "cpu_affinity": "one isolated measurement CPU; load on all remaining CPUs",
+    "rt_priority": 80,
+    "timer_interval_us": 250,
+    "graphics": "same resolution, command stream, damage rectangles, and frame count",
+    "input": "same timestamped USB HID replay and photodiode frame-edge capture",
+    "storage_and_network_load": "same request stream and rate"
+  },
+  "public_context_only": [
+    "https://www.osadl.org/?id=850",
+    "https://www.osadl.org/Combined-latency-plot-of-all-RT-systems.qa-latencyplot-allrt.0.html",
+    "https://www.osadl.org/fileadmin/dam/documents-public/OSADL-QA-Farm-Description.pdf"
+  ]
+}

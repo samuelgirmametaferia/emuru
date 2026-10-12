@@ -1,0 +1,9 @@
+build/
+recovery/
+
+/build/
+/recovery/*.tar
+/recovery/**/*.tar
+/recovery/post-sunday-extras/build/
+*.pyc
+.DS_Store
