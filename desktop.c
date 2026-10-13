@@ -44,7 +44,7 @@ static const app_entry apps[] = {
     { "Calculator", "/system/bin/calculator", "", ICON_CALCULATOR, 0xff3a3a3a, 0 },
     { "Task Manager", "/system/bin/taskmgr", "", ICON_MONITORING, 0xff107c10, EMURU_GRANT_FILES_READ },
     { "Paint", "/system/bin/paint", "", ICON_BRUSH, 0xffc239b3, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Settings", "/system/bin/settings", "", ICON_SETTINGS, 0xff515c6b, EMURU_GRANT_FILES_READ },
+    { "Settings", "/system/bin/settings", "", ICON_SETTINGS, 0xff515c6b, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
 };
 #define APP_COUNT (int)(sizeof(apps) / sizeof(apps[0]))
 static const int pinned[] = { 3, 1, 2, 0, 4, 5 };
