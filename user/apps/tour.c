@@ -132,6 +132,8 @@ static void demo(int which) {
     case 1: {
         if (!emuru_env()->ark) { set_result(0, "Tour was started without an ark capability"); break; }
         long r = emuru_ark_simple(ARK_TERMINATE, 1, 0, 0, reply, sizeof(reply));
+        size_t rn = strlen(reply);
+        while (rn && reply[rn - 1] == '\n') reply[--rn] = 0;
         char who[256] = "";
         emuru_ark_simple(ARK_WHOAMI, 0, 0, 0, who, sizeof(who));
         char line[1400];
@@ -263,8 +265,11 @@ static void draw(ui_app *a, ui_gfx *g) {
         demo(current);
     y += 56;
     if (running || result_ok >= 0 || result[0]) {
-        ui_rect box = { x, y, col, h - y - 96 };
-        if (box.h > 60) {
+        int content_lines = 1;
+        for (const char *p = result; *p; ++p) if (*p == '\n') ++content_lines;
+        float want = content_lines * 22.0f + 30.0f;
+        ui_rect box = { x, y, col, kit_minf(want, h - y - 96) };
+        if (box.h > 40) {
             ui_round(g, box.x, box.y, box.w, box.h, K.radius > 0 ? K.radius : 6, kit_mix(K.bg, K.surface, 0.8f));
             uint32_t edge = result_ok == 1 ? K.ok : result_ok == 0 ? K.danger : K.border;
             ui_fill(g, box.x, box.y, 3, box.h, edge);
