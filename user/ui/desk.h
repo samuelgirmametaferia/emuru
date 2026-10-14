@@ -56,7 +56,10 @@ typedef struct {
 } desk_settings;
 
 #define DESK_SETTINGS_PATH "/home/system/.config/desktop.ini"
-/* `widgets_default` is the rice's own choice when the user has none. */
+/* Widgets every rice shows until the user chooses (a rice draws only those
+ * it offers). One default, so Settings and every rice agree. */
+#define DESK_WIDGETS_DEFAULT (DESK_W_CLOCK | DESK_W_STATS | DESK_W_KEYS)
+/* `widgets_default` 0 means DESK_WIDGETS_DEFAULT. */
 void desk_settings_load(desk_settings *s, unsigned widgets_default);
 int desk_settings_save(const desk_settings *s);
 /* Re-reads at most every 1.5 s; returns 1 if anything changed. */

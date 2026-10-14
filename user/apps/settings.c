@@ -1,16 +1,29 @@
-/* Settings — system information, desktop rice, installed apps and about.
- * The page list is a sidebar on wide windows and a tab strip on narrow ones;
- * page content scrolls. Only pages that show live data repaint on a timer.
+/* Settings — the one place to change Emuru.
+ *
+ *   System             display, memory, processors
+ *   Personalization    rice, wallpaper gallery, widgets, cursor, workspaces
+ *   Input              tap to click, double-click speed (with a test area)
+ *   Users & Security   your session, elevation, users, guards, audit (ark)
+ *   Storage            volume, fsck, defragmentation
+ *   Apps               every app as it declares itself
+ *   About
+ *
+ * Desktop preferences live in desk_settings (shared by every rice and app);
+ * authority goes through the ark broker, which decides and explains. The page
+ * list is a sidebar on wide windows and a tab strip on narrow ones.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <emuru/object.h>
+#include <emuru/ark.h>
+#include <emuru/bootstrap.h>
 #include "kit.h"
+#include "../ui/desk.h"
 
 #define SIDE_W 208
 #define SCROLL_W 12
-#define PAGES 4
+#define PAGES 7
 
 static ui_app app;
 static int page;
@@ -25,8 +38,26 @@ typedef struct { char name[48], title[48], description[160]; } rice_info;
 static rice_info rices[8];
 static int rice_count;
 
-static const char *page_names[PAGES] = { "System", "Personalization", "Apps", "About" };
-static const uint32_t page_icons[PAGES] = { ICON_DESKTOP, ICON_PALETTE, ICON_APPS, ICON_INFO };
+static const char *page_names[PAGES] = { "System", "Personalization", "Input", "Users & Security", "Storage", "Apps", "About" };
+static const uint32_t page_icons[PAGES] = { ICON_DESKTOP, ICON_PALETTE, ICON_GAMES, ICON_LOCK, ICON_STORAGE, ICON_APPS, ICON_INFO };
+enum { P_SYSTEM, P_PERSONAL, P_INPUT, P_SECURITY, P_STORAGE, P_APPS, P_ABOUT };
+
+static desk_settings prefs;
+static int prefs_loaded;
+static desk_app registry[DESK_MAX_APPS];
+static int registry_count = -1;
+
+/* Broker conversation shown under the action that produced it. */
+static char notice[600];
+static int notice_ok;
+static void set_notice(long r, const char *reply) {
+    snprintf(notice, sizeof(notice), "%s", reply[0] ? reply : (r < 0 ? "denied" : "done"));
+    size_t n = strlen(notice);
+    while (n && notice[n - 1] == '\n') notice[--n] = 0;
+    notice_ok = r >= 0;
+}
+
+static void save_prefs(void) { desk_settings_save(&prefs); }
 
 static void read_small(const char *path, char *out, size_t n) {
     out[0] = 0;
@@ -149,36 +180,383 @@ static void page_personalization(ui_app *a, ui_gfx *g, cursor *c, float view_top
     c->y += 32;
 }
 
+/* ---- personalization: wallpapers, widgets, cursor, workspaces ------------ */
+typedef struct { char name[32]; rl_image_info thumb; int loaded; } wall;
+static wall walls[16];
+static int wall_count = -1;
+
+static int load_eimg(const char *path, rl_image_info *out) {
+    emuru_file f;
+    if (emuru_namespace_open(emuru_root_namespace(), path, EMURU_OPEN_READ, &f) < 0) return -1;
+    char head[12];
+    uint32_t w, h;
+    if (emuru_file_read(f, 0, head, 12) != 12 || memcmp(head, "EIMG", 4)) { emuru_object_close(f.token); return -1; }
+    memcpy(&w, head + 4, 4);
+    memcpy(&h, head + 8, 4);
+    if (w > 512 || h > 512 || rl_image_create(w, h, RL_FORMAT_BGRA8, RL_USAGE_SAMPLED | RL_USAGE_CPU, out)) {
+        emuru_object_close(f.token);
+        return -1;
+    }
+    emuru_file_read(f, 12, out->pixels, (size_t)w * h * 4);
+    emuru_object_close(f.token);
+    rl_upload(out->handle, 0, 0, 0, 0);
+    return 0;
+}
+
+static void scan_walls(void) {
+    static emuru_entry entries[64];
+    long n = emuru_namespace_list(emuru_root_namespace(), "/system/assets", entries, 64);
+    wall_count = 0;
+    for (long i = 0; i < n && wall_count < 16; ++i) {
+        size_t len = strlen(entries[i].name);
+        if (strncmp(entries[i].name, "wall-", 5) || len < 10) continue;
+        wall *w = &walls[wall_count++];
+        memset(w, 0, sizeof(*w));
+        snprintf(w->name, sizeof(w->name), "%.*s", (int)(len - 9), entries[i].name + 5);
+        char path[96];
+        snprintf(path, sizeof(path), "/system/assets/thumb-%s.img", w->name);
+        w->loaded = load_eimg(path, &w->thumb) == 0;
+    }
+}
+
+static int toggle_row(ui_app *a, ui_gfx *g, cursor *c, uintptr_t id, const char *label, const char *hint, int *on) {
+    kit_label(g, K.body, (ui_rect){ c->x, c->y, c->w - 60, 22 }, 0, K.text, label);
+    if (hint) kit_label(g, K.small, (ui_rect){ c->x, c->y + 22, c->w - 60, 20 }, 0, K.dim, hint);
+    int changed = kit_toggle(a, g, id, c->x + c->w - 44, c->y + 8, on);
+    c->y += hint ? 52 : 36;
+    return changed;
+}
+
+static void page_personal_extra(ui_app *a, ui_gfx *g, cursor *c) {
+    if (wall_count < 0) scan_walls();
+    heading(g, c, "Wallpaper");
+    float tw = 176, th = 99, gap = 12;
+    int cols = (int)((c->w + gap) / (tw + gap));
+    if (cols < 1) cols = 1;
+    for (int i = -1; i < wall_count; ++i) {
+        int k = i + 1;
+        ui_rect r = { c->x + (k % cols) * (tw + gap), c->y + (k / cols) * (th + 34), tw, th };
+        char path[96] = "";
+        if (i >= 0) snprintf(path, sizeof(path), "/system/assets/wall-%s.img", walls[i].name);
+        int chosen = i < 0 ? !prefs.wallpaper[0] : !strcmp(prefs.wallpaper, path);
+        int over = ui_inside(a, r);
+        if (i >= 0 && walls[i].loaded)
+            ui_image(g, walls[i].thumb.handle, (float)walls[i].thumb.width, (float)walls[i].thumb.height,
+                     (ui_rect){ 0, 0, (float)walls[i].thumb.width, (float)walls[i].thumb.height }, r, 0xffffffff);
+        else {
+            kit_box(g, r, K.surface);
+            ui_icon(g, K.icons_big, ICON_DESKTOP, r, K.dim);
+        }
+        ui_border(g, r.x - (chosen ? 3 : 1), r.y - (chosen ? 3 : 1), r.w + (chosen ? 6 : 2), r.h + (chosen ? 6 : 2),
+                  chosen ? 3 : 1, chosen ? K.accent : over ? K.dim : K.border);
+        char label[40];
+        snprintf(label, sizeof(label), "%s", i < 0 ? "Rice default" : walls[i].name);
+        if (label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 32);
+        ui_text_box(g, K.small, (ui_rect){ r.x, r.y + r.h + 4, r.w, 22 }, 1, chosen ? K.text : K.dim, label);
+        if (over && a->mouse_pressed) {
+            snprintf(prefs.wallpaper, sizeof(prefs.wallpaper), "%s", path);
+            save_prefs();
+        }
+    }
+    c->y += ((wall_count + cols) / cols) * (th + 34) + 8;
+
+    heading(g, c, "Widgets");
+    static const struct { const char *label, *hint; unsigned bit; } widgets[] = {
+        { "Clock and date", "On empty workspaces", DESK_W_CLOCK },
+        { "System readout", "CPU, memory, renderer, uptime", DESK_W_STATS },
+        { "Shortcut legend", "The keys that matter in this rice", DESK_W_KEYS },
+        { "Rice artwork", "Lupine's running wolf", DESK_W_HERO },
+        { "Counters in the top bar", "Live CPU, memory and process counts", DESK_W_BAR_STATS },
+    };
+    for (int i = 0; i < 5; ++i) {
+        int on = (prefs.widgets & widgets[i].bit) != 0;
+        if (toggle_row(a, g, c, 400 + (uintptr_t)i, widgets[i].label, widgets[i].hint, &on)) {
+            if (on) prefs.widgets |= widgets[i].bit; else prefs.widgets &= ~widgets[i].bit;
+            save_prefs();
+        }
+    }
+    heading(g, c, "Pointer and workspaces");
+    int dark = prefs.cursor_dark;
+    if (toggle_row(a, g, c, 420, "Dark cursor", "Black arrow with a light outline", &dark)) { prefs.cursor_dark = dark; save_prefs(); }
+    int dynamic = prefs.workspaces == 0;
+    if (toggle_row(a, g, c, 421, "Dynamic workspaces", "Grow as you use them (up to 9)", &dynamic)) {
+        prefs.workspaces = dynamic ? 0 : 4;
+        save_prefs();
+    }
+    if (!dynamic) {
+        float v = (prefs.workspaces - 1) / 8.0f;
+        char label[32];
+        snprintf(label, sizeof(label), "%d workspaces", prefs.workspaces);
+        kit_label(g, K.body, (ui_rect){ c->x, c->y, 160, 24 }, 0, K.text, label);
+        if (kit_slider(a, g, 422, (ui_rect){ c->x + 170, c->y, c->w - 190, 24 }, &v)) {
+            prefs.workspaces = 1 + (int)(v * 8 + 0.5f);
+            save_prefs();
+        }
+        c->y += 36;
+    }
+}
+
+/* ---- input ------------------------------------------------------------------ */
+static void page_input(ui_app *a, ui_gfx *g, cursor *c) {
+    heading(g, c, "Pointer");
+    int tap = prefs.tap_to_click;
+    if (toggle_row(a, g, c, 500, "Single click opens", "Tap or click once to open files, icons and dock items (touchpads)", &tap)) {
+        prefs.tap_to_click = tap;
+        save_prefs();
+    }
+    float v = (prefs.double_click_ms - 150) / 750.0f;
+    char label[48];
+    snprintf(label, sizeof(label), "Double-click speed: %d ms", prefs.double_click_ms);
+    kit_label(g, K.body, (ui_rect){ c->x, c->y, c->w, 24 }, 0, K.text, label);
+    c->y += 28;
+    if (kit_slider(a, g, 501, (ui_rect){ c->x + 8, c->y, c->w - 16, 24 }, &v)) {
+        prefs.double_click_ms = 150 + (int)(v * 750);
+        save_prefs();
+        a->double_click_us = (uint64_t)prefs.double_click_ms * 1000;
+    }
+    c->y += 36;
+    static int hits;
+    static uint64_t flash;
+    ui_rect test = { c->x, c->y, c->w, 72 };
+    if (ui_inside(a, test) && a->double_click) { hits++; flash = emuru_time_us(); }
+    int lit = emuru_time_us() - flash < 600000;
+    kit_box(g, test, lit ? K.sel : K.surface);
+    ui_border(g, test.x, test.y, test.w, test.h, 1, lit ? K.accent : K.border);
+    char t[64];
+    snprintf(t, sizeof(t), hits ? "Double-click here to test  \xc2\xb7  %d detected" : "Double-click here to test", hits);
+    ui_text_box(g, K.body, test, 1, lit ? K.text : K.dim, t);
+    c->y += 88;
+}
+
+/* ---- users & security (ark) ------------------------------------------------- */
+static char whoami_text[512];
+static uint64_t whoami_at;
+static char pw[64], new_name[32], new_pw[64];
+static char users_text[1024], guards_text[2048], audit_text[4096];
+
+static const char *kv(const char *text, const char *key, char *out, size_t n) {
+    size_t k = strlen(key);
+    out[0] = 0;
+    for (const char *p = text; *p;) {
+        if (!strncmp(p, key, k) && p[k] == '=') {
+            size_t len = strcspn(p + k + 1, "\n");
+            if (len >= n) len = n - 1;
+            memcpy(out, p + k + 1, len);
+            out[len] = 0;
+            break;
+        }
+        const char *nl = strchr(p, '\n');
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return out;
+}
+
+static void refresh_security(void) {
+    whoami_at = emuru_time_us();
+    if (!emuru_env()->ark) return;
+    emuru_ark_simple(ARK_WHOAMI, 0, 0, 0, whoami_text, sizeof(whoami_text));
+    emuru_ark_simple(ARK_USER_LIST, 0, 0, 0, users_text, sizeof(users_text));
+    emuru_ark_simple(ARK_GUARD_LIST, 0, 0, 0, guards_text, sizeof(guards_text));
+    if (emuru_ark_simple(ARK_AUDIT, 12, 0, 0, audit_text, sizeof(audit_text)) < 0) audit_text[0] = 0;
+}
+
+static void text_block(ui_gfx *g, cursor *c, const char *text, ui_font *font, uint32_t color) {
+    for (const char *p = text; *p;) {
+        size_t len = strcspn(p, "\n");
+        char line[200];
+        snprintf(line, sizeof(line), "%.*s", (int)(len < 199 ? len : 199), p);
+        for (char *q = line; *q; ++q) if (*q == '\t') *q = ' ';
+        kit_label(g, font, (ui_rect){ c->x, c->y, c->w, 22 }, 0, color, line);
+        c->y += 22;
+        p += len;
+        if (*p) ++p;
+    }
+}
+
+static void page_security(ui_app *a, ui_gfx *g, cursor *c) {
+    if (!emuru_env()->ark) {
+        ui_text_box(g, K.body, (ui_rect){ c->x, c->y, c->w, 32 }, 0, K.dim, "Settings was started without the ark capability.");
+        c->y += 40;
+        return;
+    }
+    if (emuru_time_us() - whoami_at > 1000000) refresh_security();
+    char session[48], owner[8], elevated[8], left[16], machine_owner[48];
+    kv(whoami_text, "session", session, sizeof(session));
+    kv(whoami_text, "owner", owner, sizeof(owner));
+    kv(whoami_text, "elevated", elevated, sizeof(elevated));
+    kv(whoami_text, "lease_seconds", left, sizeof(left));
+    kv(whoami_text, "machine_owner", machine_owner, sizeof(machine_owner));
+    heading(g, c, "You");
+    row(g, c, "Session", session);
+    row(g, c, "Machine owner", machine_owner);
+    char status[64];
+    snprintf(status, sizeof(status), elevated[0] == '1' ? "elevated, %s s left" : "not elevated", left);
+    row(g, c, "Admin rules", status);
+    ui_text_box(g, K.small, (ui_rect){ c->x, c->y, c->w, 20 }, 0, K.dim,
+                "Ark has no root: even the owner proves it is them before admin rules (owner!) accept a request.");
+    c->y += 30;
+    float bw = 120;
+    if (!strncmp(machine_owner, "(none", 5)) {
+        /* First boot: claim the machine from the GUI (ark setup). */
+        heading(g, c, "Set up this machine");
+        float fw = (c->w - bw - 24) / 2;
+        kit_field(a, g, 620, (ui_rect){ c->x, c->y, fw, 36 }, new_name, sizeof(new_name), "your name (a-z)", 0);
+        kit_field_ex(a, g, 621, (ui_rect){ c->x + fw + 12, c->y, fw, 36 }, new_pw, sizeof(new_pw), "choose a password", 0, 1);
+        if (kit_button(a, g, 622, (ui_rect){ c->x + c->w - bw, c->y, bw, 36 }, "Own it", KIT_PRIMARY)) {
+            char reply[256];
+            long r = emuru_ark_call(ARK_SETUP, 0, new_name, new_pw, strlen(new_pw), 0, reply, sizeof(reply));
+            memset(new_pw, 0, sizeof(new_pw));
+            if (r == 0) {
+                snprintf(reply, sizeof(reply), "%s owns this machine. Restart (power menu) to sign the desktop in as %s.",
+                         new_name, new_name);
+                new_name[0] = 0;
+            }
+            set_notice(r, reply);
+            refresh_security();
+        }
+        c->y += 48;
+        if (notice[0]) {
+            kit_label(g, K.small, (ui_rect){ c->x, c->y, c->w, 22 }, 0, notice_ok ? K.ok : K.danger, notice);
+            c->y += 30;
+        }
+        return;
+    }
+    if (elevated[0] != '1') {
+        int enter = kit_field_ex(a, g, 600, (ui_rect){ c->x, c->y, c->w - bw - 12, 36 }, pw, sizeof(pw), "password", 0, 1) == 1;
+        if (kit_button(a, g, 601, (ui_rect){ c->x + c->w - bw, c->y, bw, 36 }, "Elevate", KIT_PRIMARY) || enter) {
+            char reply[256];
+            long r = emuru_ark_call(ARK_ELEVATE, 0, 0, pw, strlen(pw), 0, reply, sizeof(reply));
+            memset(pw, 0, sizeof(pw));
+            set_notice(r, reply);
+            refresh_security();
+        }
+    } else if (kit_button(a, g, 602, (ui_rect){ c->x, c->y, bw, 36 }, "Drop", KIT_BUTTON)) {
+        char reply[128];
+        set_notice(emuru_ark_simple(ARK_DROP, 0, 0, 0, reply, sizeof(reply)), reply);
+        refresh_security();
+    }
+    c->y += 48;
+    if (notice[0]) {
+        kit_label(g, K.small, (ui_rect){ c->x, c->y, c->w, 22 }, 0, notice_ok ? K.ok : K.danger, notice);
+        c->y += 30;
+    }
+    heading(g, c, "Users");
+    text_block(g, c, users_text, K.body, K.text);
+    c->y += 8;
+    float fw = (c->w - bw - 24) / 2;
+    kit_field(a, g, 610, (ui_rect){ c->x, c->y, fw, 36 }, new_name, sizeof(new_name), "new user name", 0);
+    kit_field_ex(a, g, 611, (ui_rect){ c->x + fw + 12, c->y, fw, 36 }, new_pw, sizeof(new_pw), "their password", 0, 1);
+    if (kit_button(a, g, 612, (ui_rect){ c->x + c->w - bw, c->y, bw, 36 }, "Add user", KIT_BUTTON)) {
+        char reply[256];
+        long r = emuru_ark_call(ARK_USER_ADD, 0, new_name, new_pw, strlen(new_pw), 0, reply, sizeof(reply));
+        memset(new_pw, 0, sizeof(new_pw));
+        if (r == 0) new_name[0] = 0;
+        set_notice(r, reply);
+        refresh_security();
+    }
+    c->y += 48;
+    heading(g, c, "Guarded folders");
+    if (!guards_text[0]) { kit_label(g, K.body, (ui_rect){ c->x, c->y, c->w, 24 }, 0, K.dim, "No guards. Lock a folder from Files or with 'ark lock PATH'."); c->y += 32; }
+    int gi = 0;
+    for (const char *p = guards_text; *p && gi < 24; ++gi) {
+        size_t len = strcspn(p, "\n");
+        char line[256], path[160];
+        snprintf(line, sizeof(line), "%.*s", (int)(len < 255 ? len : 255), p);
+        snprintf(path, sizeof(path), "%.*s", (int)strcspn(line, "\t"), line);
+        const char *members = strstr(line, "members=");
+        char who[96];
+        snprintf(who, sizeof(who), "%.*s", members ? (int)strcspn(members + 8, "\t") : 0, members ? members + 8 : "");
+        kit_label(g, K.body, (ui_rect){ c->x, c->y, c->w * 0.5f, 32 }, 0, K.text, path);
+        kit_label(g, K.small, (ui_rect){ c->x + c->w * 0.5f, c->y, c->w * 0.5f - bw - 8, 32 }, 0, K.dim, who);
+        if (kit_button(a, g, 700 + (uintptr_t)gi, (ui_rect){ c->x + c->w - bw, c->y + 2, bw, 28 }, "Unlock", KIT_BUTTON)) {
+            char reply[256];
+            set_notice(emuru_ark_simple(ARK_GUARD_CLEAR, 0, path, 0, reply, sizeof(reply)), reply);
+            refresh_security();
+        }
+        c->y += 34;
+        p += len;
+        if (*p) ++p;
+    }
+    if (owner[0] == '1') {
+        heading(g, c, "Recent audit");
+        text_block(g, c, audit_text[0] ? audit_text : "(empty)", K.mono, K.dim);
+    }
+}
+
+/* ---- storage ----------------------------------------------------------------- */
+static char fs_text[1024], check_text[2048];
+static uint64_t fs_at;
+static void page_storage(ui_app *a, ui_gfx *g, cursor *c) {
+    if (emuru_time_us() - fs_at > 2000000 && emuru_env()->ark) {
+        fs_at = emuru_time_us();
+        emuru_ark_simple(ARK_FS_STATS, 0, 0, 0, fs_text, sizeof(fs_text));
+    }
+    char v[8][24], line[96];
+    const char *keys[] = { "block_size", "total_blocks", "free_blocks", "objects", "transaction", "journal_used", "journal_total", "fragmentation_bp" };
+    for (int i = 0; i < 8; ++i) kv(fs_text, keys[i], v[i], sizeof(v[i]));
+    unsigned long long bs = strtoull(v[0], 0, 10), total = strtoull(v[1], 0, 10) * bs, freeb = strtoull(v[2], 0, 10) * bs;
+    heading(g, c, "Object filesystem");
+    snprintf(line, sizeof(line), "%llu MB used of %llu MB", (total - freeb) >> 20, total >> 20);
+    row(g, c, "Volume", line);
+    meter(g, c, total ? (float)(total - freeb) / (float)total : 0);
+    row(g, c, "Objects", v[3]);
+    snprintf(line, sizeof(line), "%s of %s blocks, transaction %s", v[5], v[6], v[4]);
+    row(g, c, "Journal", line);
+    unsigned long bp = strtoul(v[7], 0, 10);
+    snprintf(line, sizeof(line), "%lu.%02lu%% of free space", bp / 100, bp % 100);
+    row(g, c, "Fragmentation", line);
+    c->y += 12;
+    float bw = 160;
+    if (kit_button(a, g, 800, (ui_rect){ c->x, c->y, bw, 36 }, "Check now", KIT_BUTTON)) {
+        long r = emuru_ark_simple(ARK_FS_CHECK, 0, 0, 0, check_text, sizeof(check_text));
+        if (r < 0) set_notice(r, check_text), check_text[0] = 0; else notice[0] = 0;
+    }
+    if (kit_button(a, g, 801, (ui_rect){ c->x + bw + 12, c->y, bw, 36 }, "Defragment", KIT_BUTTON)) {
+        char reply[512];
+        long r = emuru_ark_simple(ARK_FS_DEFRAG, 0, 0, 0, reply, sizeof(reply));
+        set_notice(r, reply);
+        fs_at = 0;
+    }
+    c->y += 48;
+    if (notice[0]) {
+        kit_label(g, K.small, (ui_rect){ c->x, c->y, c->w, 22 }, 0, notice_ok ? K.ok : K.danger, notice);
+        c->y += 30;
+    }
+    if (check_text[0]) {
+        heading(g, c, "Last check");
+        text_block(g, c, check_text, K.mono, K.text);
+    }
+    ui_text_box(g, K.small, (ui_rect){ c->x, c->y + 8, c->w, 22 }, 0, K.faint,
+                "Checking reads and verifies every block. Defragmenting rewrites files and needs elevation.");
+    c->y += 36;
+}
+
 static void page_apps(ui_app *a, ui_gfx *g, cursor *c, float view_top, float view_h) {
     heading(g, c, "Installed apps");
-    static emuru_entry entries[64];
-    long n = emuru_namespace_list(emuru_root_namespace(), "/system/apps", entries, 64);
-    if (n <= 0) { ui_text_box(g, K.body, (ui_rect){ c->x, c->y, c->w, 32 }, 0, K.dim, "No apps found in /system/apps."); c->y += 40; return; }
-    float size_w = 88;
-    for (long i = 0; i < n; ++i) {
-        ui_rect r = { c->x, c->y, c->w, 40 };
+    if (registry_count < 0) registry_count = desk_apps_load(registry, DESK_MAX_APPS);
+    if (registry_count <= 0) { ui_text_box(g, K.body, (ui_rect){ c->x, c->y, c->w, 32 }, 0, K.dim, "No app manifests in /system/apps."); c->y += 40; return; }
+    for (int i = 0; i < registry_count; ++i) {
+        desk_app *app = &registry[i];
+        ui_rect r = { c->x, c->y, c->w, 56 };
         int over = ui_inside(a, r) && a->mouse_y >= view_top && a->mouse_y < view_top + view_h;
-        int sel = !strcmp(selected_app, entries[i].name);
+        int sel = !strcmp(selected_app, app->command);
+        kit_row_bg(g, r, sel, over, i & 1);
+        ui_round(g, r.x + 10, r.y + 10, 36, 36, 8, app->color);
+        ui_icon(g, K.icons, app->icon, (ui_rect){ r.x + 10, r.y + 10, 36, 36 }, 0xffffffff);
+        kit_label(g, K.bold, (ui_rect){ r.x + 60, r.y + 8, r.w - 180, 22 }, 0, K.text, app->name);
+        kit_label(g, K.small, (ui_rect){ r.x + 60, r.y + 30, r.w - 180, 20 }, 0, K.dim, app->description);
         if (over && a->mouse_pressed) {
-            emuru_strlcpy(selected_app, entries[i].name, sizeof(selected_app));
-            if (a->double_click) {
-                char path[96];
-                snprintf(path, sizeof(path), "/system/apps/%s", entries[i].name);
+            emuru_strlcpy(selected_app, app->command, sizeof(selected_app));
+            if (a->double_click || a->single_click) {
                 emuru_process p;
-                emuru_pipe none = { 0 };
-                if (emuru_process_spawn(path, "", EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_GPU, none, &p) >= 0)
-                    emuru_object_close(p.output.token);
+                if (desk_launch(app, "", &p) >= 0) emuru_object_close(p.output.token);
             }
         }
-        kit_row_bg(g, r, sel, over, i & 1);
-        ui_icon(g, K.icons, ICON_APPS, (ui_rect){ r.x + 8, r.y, 24, r.h }, K.accent);
-        kit_label(g, K.body, (ui_rect){ r.x + 44, r.y, r.w - 44 - size_w - 16, r.h }, 0, K.text, entries[i].name);
-        char sz[24];
-        kit_human_size(entries[i].size, sz, sizeof(sz));
-        ui_text_box(g, K.small, (ui_rect){ r.x + r.w - size_w - 8, r.y, size_w, r.h }, 2, K.dim, sz);
-        c->y += 40;
+        c->y += 56;
     }
-    ui_text_box(g, K.small, (ui_rect){ c->x, c->y + 8, c->w, 24 }, 0, K.faint, "Double-click an app to launch it.");
+    ui_text_box(g, K.small, (ui_rect){ c->x, c->y + 8, c->w, 24 }, 0, K.faint,
+                "Apps declare their own name, icon and permissions in /system/apps/NAME.app.");
     c->y += 40;
 }
 
@@ -213,7 +591,7 @@ static void draw(ui_app *a, ui_gfx *g) {
             kit_row_bg(g, r, page == i, over, 0);
             ui_icon(g, K.icons, page_icons[i], (ui_rect){ 12, r.y, 24, r.h }, page == i ? K.accent : K.dim);
             ui_text_box(g, K.body, (ui_rect){ 48, r.y, SIDE_W - 56, r.h }, 0, K.text, page_names[i]);
-            if (over && a->mouse_pressed && page != i) { page = i; scroll_y = 0; }
+            if (over && a->mouse_pressed && page != i) { page = i; scroll_y = 0; notice[0] = 0; }
         }
         cx0 = SIDE_W + 32;
         cy0 = 0;
@@ -247,25 +625,30 @@ static void draw(ui_app *a, ui_gfx *g) {
     ui_clip_push(g, narrow ? 0 : SIDE_W, view_top, w - (narrow ? 0 : SIDE_W), view_h);
     cursor c = { cx0, view_top + 24 - scroll_y, col_w };
     float start_y = c.y;
-    if (!narrow || page != 3) {
+    if (!narrow || page != P_ABOUT) {
         ui_text_box(g, K.title, (ui_rect){ c.x, c.y, c.w, 40 }, 0, K.text, page_names[page]);
         c.y += 48;
     }
+    if (!prefs_loaded) { desk_settings_load(&prefs, 0); prefs_loaded = 1; }
     switch (page) {
-    case 0: page_system(g, &c, &si, &di); break;
-    case 1: page_personalization(a, g, &c, view_top, view_h); break;
-    case 2: page_apps(a, g, &c, view_top, view_h); break;
+    case P_SYSTEM: page_system(g, &c, &si, &di); break;
+    case P_PERSONAL: page_personalization(a, g, &c, view_top, view_h); page_personal_extra(a, g, &c); break;
+    case P_INPUT: page_input(a, g, &c); break;
+    case P_SECURITY: page_security(a, g, &c); break;
+    case P_STORAGE: page_storage(a, g, &c); break;
+    case P_APPS: page_apps(a, g, &c, view_top, view_h); break;
     default: page_about(g, &c, &si); break;
     }
     content_h = c.y - start_y + 48;
     ui_clip_pop(g);
     kit_scrollbar(a, g, 20, (ui_rect){ w - SCROLL_W, view_top, SCROLL_W, view_h }, &scroll_y, content_h, view_h);
     /* Live pages tick once a second; static pages repaint on input only. */
-    a->redraw_interval_us = (page == 0 || page == 3 || (page == 1 && switching[0])) ? 1000000 : 0;
+    a->redraw_interval_us = (page == P_SYSTEM || page == P_ABOUT || page == P_SECURITY || page == P_STORAGE ||
+                             (page == P_PERSONAL && switching[0])) ? 1000000 : (a->keyboard_focus ? 530000 : 0);
 }
 
 int main(void) {
-    if (ui_app_init(&app, "Settings", 900, 600, 320, 320, EMURU_WINDOW_RESIZABLE)) return 1;
+    if (ui_app_init(&app, "Settings", 960, 680, 320, 320, EMURU_WINDOW_RESIZABLE)) return 1;
     kit_init();
     app.draw = draw;
     ui_app_run(&app);

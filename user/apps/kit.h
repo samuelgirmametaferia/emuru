@@ -135,8 +135,8 @@ static inline int kit_icon_button(ui_app *a, ui_gfx *g, uintptr_t id, ui_rect r,
 /* Returns 1 when Enter was pressed, -1 on Escape. The field takes the keyboard
  * focus on click; `force_focus` keeps it focused (dialogs). The caller must
  * keep a caret-blink redraw interval running while it is focused. */
-static inline int kit_field(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect r, char *text, size_t capacity,
-                            const char *placeholder, int force_focus) {
+static inline int kit_field_ex(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect r, char *text, size_t capacity,
+                               const char *placeholder, int force_focus, int secret) {
     int over = ui_inside(app, r);
     if (force_focus) app->keyboard_focus = id;
     else if (app->mouse_pressed) app->keyboard_focus = over ? id : (app->keyboard_focus == id ? 0 : app->keyboard_focus);
@@ -156,14 +156,28 @@ static inline int kit_field(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect r, cha
     ui_border(g, r.x, r.y, r.w, r.h, 1, focused ? K.accent : (over ? K.dim : K.border));
     ui_rect inner = { r.x + 8, r.y, r.w - 16, r.h };
     ui_clip_push(g, inner.x, inner.y, inner.w, inner.h);
-    float tw = ui_text_width(K.body, text);
+    /* Secret fields show one dot per character and never the text. */
+    char dots[3 * 64 + 1];
+    const char *shown = text;
+    if (secret) {
+        size_t n = strlen(text), k = 0;
+        for (size_t i = 0; i < n && k + 3 < sizeof(dots); ++i) { dots[k++] = '\xe2'; dots[k++] = '\x80'; dots[k++] = '\xa2'; }
+        dots[k] = 0;
+        shown = dots;
+    }
+    float tw = ui_text_width(K.body, shown);
     float shift = tw > inner.w - 2 ? tw - (inner.w - 2) : 0;     /* keep the caret in view */
     if (!*text && placeholder) ui_text_box(g, K.body, inner, 0, K.faint, placeholder);
-    else ui_text_box(g, K.body, (ui_rect){ inner.x - shift, inner.y, inner.w + shift, inner.h }, 0, K.text, text);
+    else ui_text_box(g, K.body, (ui_rect){ inner.x - shift, inner.y, inner.w + shift, inner.h }, 0, K.text, shown);
     if (focused && ((emuru_time_us() / 530000) & 1) == 0)
         ui_fill(g, inner.x + tw - shift + 1, r.y + 7, 1, r.h - 14, K.text);
     ui_clip_pop(g);
     return result;
+}
+
+static inline int kit_field(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect r, char *text, size_t capacity,
+                            const char *placeholder, int force_focus) {
+    return kit_field_ex(app, g, id, r, text, capacity, placeholder, force_focus, 0);
 }
 
 /* ---- scrollbar ----------------------------------------------------------- */

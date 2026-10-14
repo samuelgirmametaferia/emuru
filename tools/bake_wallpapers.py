@@ -140,7 +140,14 @@ def main():
     os.makedirs(out, exist_ok=True)
     for name, fn in (("aurora", aurora), ("dune", dune), ("tide", tide), ("graphite", graphite),
                      ("bloom", bloom), ("paper", paper)):
-        save(os.path.join(out, f"wall-{name}.img"), fn())
+        image = fn()
+        save(os.path.join(out, f"wall-{name}.img"), image)
+        # 240x135 thumbnail for Settings (box filter, 1600/240 is not integral)
+        h, w, _ = image.shape
+        ys = (np.arange(135) * h / 135).astype(int)
+        xs = (np.arange(240) * w / 240).astype(int)
+        thumb = np.clip(image, 0, 255)[ys][:, xs]
+        save(os.path.join(out, f"thumb-{name}.img"), thumb)
     print("wallpapers baked")
 
 

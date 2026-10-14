@@ -1,5 +1,5 @@
-/* File Explorer — browse ObjectFS, open files in the matching app, create and
- * delete. Back / forward / up history, an editable address bar, sortable
+/* File Explorer — browse ObjectFS, open files in the matching app, create,
+ * delete, and lock or unlock folders and files through ark guards. Back / forward / up history, an editable address bar, sortable
  * columns, keyboard navigation. The sidebar and the Type column fold away on
  * narrow windows.
  */
@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <emuru/object.h>
+#include <emuru/ark.h>
+#include <emuru/bootstrap.h>
 #include "kit.h"
 
 #define MAX_ENTRIES 512
@@ -37,6 +39,32 @@ static char path_edit[160];
 static char pending_go[160];               /* navigation requested while drawing */
 static int pending_open = -1;
 static int want_scroll_selected;
+/* Ark guards, refreshed with each listing: "path\tops=...\trule=...\tmembers=..." lines. */
+static char guards[4096];
+
+static void load_guards(void) {
+    guards[0] = 0;
+    if (emuru_env()->ark) emuru_ark_simple(ARK_GUARD_LIST, 0, 0, 0, guards, sizeof(guards));
+}
+
+/* Exact guard on `path`, or 0. Returns the members field in `who`. */
+static int guarded(const char *path, char *who, size_t n) {
+    size_t len = strlen(path);
+    for (const char *p = guards; *p;) {
+        size_t line = strcspn(p, "\n");
+        if (line > len && !strncmp(p, path, len) && p[len] == '\t') {
+            const char *m = strstr(p, "members=");
+            if (who && n) {
+                size_t k = m && m < p + line ? strcspn(m + 8, "\t\n") : 0;
+                snprintf(who, n, "%.*s", (int)k, m ? m + 8 : "");
+            }
+            return 1;
+        }
+        p += line;
+        if (*p) ++p;
+    }
+    return 0;
+}
 
 static const char *ext_of(const char *n) {
     const char *dot = strrchr(n, '.');
@@ -76,6 +104,7 @@ static void refresh_keep(const char *keep) {
         it->size = raw[i].size;
     }
     qsort(items, (size_t)count, sizeof(items[0]), cmp);
+    load_guards();
     selected = -1;
     if (keep) for (int i = 0; i < count; ++i) if (!strcmp(items[i].name, keep)) selected = i;
     if (selected < 0) scroll_y = 0; else want_scroll_selected = 1;
@@ -283,7 +312,25 @@ static void draw(ui_app *a, ui_gfx *g) {
     if (kit_icon_button(a, g, 13, (ui_rect){ bx + 108, by, 32, 32 }, ICON_REFRESH, 1, 0)) refresh();
     float new_w = w >= 520 ? 128 : 32;
     ui_rect nf = { w - 8 - new_w, by, new_w, 32 };
-    ui_rect bar = { bx + 148, by, nf.x - 8 - (bx + 148), 32 };
+    /* Lock / Unlock the selection (or this folder): an ark guard. Locking
+     * needs write access here; unlocking needs the guard's own approval,
+     * which by default is you, elevated (Settings > Users & Security). */
+    char target[300];
+    if (selected >= 0 && selected < count) join(target, sizeof(target), items[selected].name);
+    else emuru_strlcpy(target, cwd, sizeof(target));
+    int locked = guarded(target, 0, 0);
+    float lock_w = w >= 520 ? 104 : 32;
+    ui_rect lk = { nf.x - 8 - lock_w, by, lock_w, 32 };
+    if (emuru_env()->ark && strncmp(target, "/system", 7) &&
+        kit_button_ex(a, g, 16, lk, lock_w > 40 ? (locked ? "Unlock" : "Lock") : 0, ICON_LOCK, KIT_BUTTON, 1, locked)) {
+        char reply[256];
+        long r = emuru_ark_simple(locked ? ARK_GUARD_CLEAR : ARK_GUARD_SET, 0, target, "", reply, sizeof(reply));
+        size_t n = strlen(reply);
+        while (n && reply[n - 1] == '\n') reply[--n] = 0;
+        snprintf(status, sizeof(status), "%s", r < 0 && !reply[0] ? "denied by ark" : reply);
+        load_guards();
+    }
+    ui_rect bar = { bx + 148, by, lk.x - 8 - (bx + 148), 32 };
     if (bar.w < 60) bar.w = 60;
     if (editing_path) {
         a->keyboard_focus = 14;
@@ -367,6 +414,14 @@ static void draw(ui_app *a, ui_gfx *g) {
         else if (!it->dir && (!strncmp(cwd, "/system/bin", 11) || !strncmp(cwd, "/system/apps", 12))) { icon = ICON_APPS; color = K.ok; }
         ui_icon(g, K.icons, icon, (ui_rect){ r.x + 8, r.y, 24, ROW_H }, color);
         kit_label(g, K.body, (ui_rect){ r.x + 40, r.y, r.w - 40 - size_w - type_w - 8, ROW_H }, 0, K.text, it->name);
+        {
+            char full[300];
+            join(full, sizeof(full), it->name);
+            if (guarded(full, 0, 0)) {
+                float nw = ui_text_width(K.body, it->name);
+                ui_icon(g, ui_font_get("icons", 14), ICON_LOCK, (ui_rect){ r.x + 46 + nw, r.y, 18, ROW_H }, K.warn);
+            }
+        }
         if (show_type) {
             char t[32];
             type_label(it, t, sizeof(t));

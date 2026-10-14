@@ -124,7 +124,7 @@ static struct {
     int menu_window;          /* window a title-bar menu acts on */
 } d;
 
-#define LUPINE_WIDGETS (DESK_W_CLOCK | DESK_W_STATS | DESK_W_KEYS)
+#define LUPINE_WIDGETS DESK_WIDGETS_DEFAULT
 
 static ui_font *f_ui, *f_bold, *f_small, *f_big, *f_clock, *i14, *i16, *i20;
 

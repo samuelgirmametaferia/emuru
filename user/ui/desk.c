@@ -184,6 +184,7 @@ static uint64_t fnv(const char *text) {
 
 static void settings_defaults(desk_settings *s, unsigned widgets_default) {
     memset(s, 0, sizeof(*s));
+    if (!widgets_default) widgets_default = DESK_WIDGETS_DEFAULT;
     s->widgets = widgets_default;
     s->workspaces = 0;
     s->tap_to_click = 1;
@@ -197,7 +198,7 @@ void desk_settings_load(desk_settings *s, unsigned widgets_default) {
     s->stamp = fnv(text);
     int has_widgets = strstr(text, "widgets=") != 0;
     each_pair(text, settings_pair, s);
-    if (!has_widgets) s->widgets = widgets_default;
+    if (!has_widgets) s->widgets = widgets_default ? widgets_default : DESK_WIDGETS_DEFAULT;
     if (s->double_click_ms < 150 || s->double_click_ms > 900) s->double_click_ms = 450;
     if (s->workspaces < 0 || s->workspaces > 9) s->workspaces = 0;
     free(text);
