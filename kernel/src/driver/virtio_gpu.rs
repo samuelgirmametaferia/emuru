@@ -248,6 +248,10 @@ struct VirtQueue {
     /// `reap` must run before the buffer is reused.
     deferred_fence: u64,
     deferred_response_bytes: usize,
+    /// An unfenced command (a scanout flush) whose response is reaped by the
+    /// next command instead of being waited for: QEMU holds a flush until the
+    /// host display has drawn it (~one refresh), and the guest need not spin.
+    deferred_plain: bool,
 }
 
 unsafe impl Send for VirtQueue {}
@@ -319,6 +323,7 @@ impl VirtQueue {
             last_command_fenced: true,
             deferred_fence: 0,
             deferred_response_bytes: 0,
+            deferred_plain: false,
         })
     }
 
@@ -373,6 +378,14 @@ impl VirtQueue {
 
     /// Consumes the outstanding deferred command, if any.
     unsafe fn reap(&mut self) -> Result<(), VirtioGpuError> {
+        if self.deferred_plain {
+            self.deferred_plain = false;
+            let response = self.wait_response(24)?;
+            if read_volatile(response as *const u32) != GPU_RESP_OK_NODATA {
+                return Err(VirtioGpuError::InvalidResponse);
+            }
+            return Ok(());
+        }
         if self.deferred_fence == 0 {
             return Ok(());
         }
@@ -940,6 +953,19 @@ impl VirtQueue {
         self.write_control_rect(24, rect);
         self.write_control_u32(40, resource_id);
         self.submit_nodata(48)
+    }
+
+    /// Flush without waiting: the response is reaped by the next command.
+    unsafe fn flush_deferred(&mut self, resource_id: u32, rect: VirtioGpuRect) -> Result<(), VirtioGpuError> {
+        let fenced = self.fence_commands;
+        self.fence_commands = false;
+        self.begin_command(GPU_CMD_RESOURCE_FLUSH, 48);
+        self.fence_commands = fenced;
+        self.write_control_rect(24, rect);
+        self.write_control_u32(40, resource_id);
+        self.post(48, 24)?;
+        self.deferred_plain = true;
+        Ok(())
     }
 
     unsafe fn detach_backing(&mut self, resource_id: u32) -> Result<(), VirtioGpuError> {
@@ -2018,7 +2044,7 @@ pub fn rl_set_scanout(resource_id: u32, width: u32, height: u32) -> Result<(), V
 
 pub fn rl_flush(resource_id: u32, rect: VirtioGpuRect) -> Result<(), VirtioGpuError> {
     rl_device(|device| unsafe {
-        device.queue.flush(resource_id, rect)?;
+        device.queue.flush_deferred(resource_id, rect)?;
         device.presented_frames = device.presented_frames.saturating_add(1);
         Ok(())
     })

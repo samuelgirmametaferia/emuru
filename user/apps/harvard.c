@@ -429,8 +429,8 @@ static void tick(ui_app *app, ui_gfx *g) {
          * focused: unfocused windows are paced down on purpose). */
         static int good_seconds, upgrades_failed;
         if (!app->focused) { good_seconds = 0; }
-        else if (frames < 30 && ssaa > 1) { ssaa = 1; if (good_seconds == 0) upgrades_failed++; good_seconds = 0; }
-        else if (ssaa == 1 && frames >= 56) {
+        else if (frames < 50 && ssaa > 1) { ssaa = 1; if (good_seconds == 0) upgrades_failed++; good_seconds = 0; }
+        else if (ssaa == 1 && frames >= 58) {
             /* Try supersampling again after a few steady seconds, unless it
              * has already failed twice. */
             if (++good_seconds >= 4 && upgrades_failed < 2) { ssaa = 2; good_seconds = 0; }
