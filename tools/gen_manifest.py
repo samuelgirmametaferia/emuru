@@ -84,6 +84,11 @@ with open(os.path.join(root, "build/rice/default"), "w") as handle:
 add_file("/system/rice/default", "build/rice/default")
 print(f"default rice: {default_rice} (available: {', '.join(available)})")
 add_dir("/home/system/.config")
+# Shared scripts and data (selftest.sh, ...).
+add_dir("/system/share")
+share = os.path.join(root, "system/share")
+for name in sorted(os.listdir(share)) if os.path.isdir(share) else []:
+    add_file(f"/system/share/{name}", f"system/share/{name}")
 for directory, prefix in (("build/sdf", "/system/fonts"), ("build/assets", "/system/assets"),
                           ("build/models", "/system/models")):
     full = os.path.join(root, directory)

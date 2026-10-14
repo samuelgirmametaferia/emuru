@@ -320,6 +320,7 @@ static int start_shell(session_t *s) {
     unsigned grants = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER | EMURU_GRANT_ARK |
                       EMURU_GRANT_TRACE;
     long r = emuru_process_spawn("/system/bin/sh", "", grants, rd, &s->proc);
+    emuru_object_close(rd.token);            /* the shell holds its own reader now */
     if (r < 0) { emuru_object_close(wr.token); return -1; }
     s->input_write = wr;
     s->alive = 1;

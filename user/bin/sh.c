@@ -157,14 +157,20 @@ typedef struct {
 } job_t;
 static job_t jobs[MAX_JOBS];
 
+/* Process-list snapshot, refreshed at most every 4 ms. A snapshot taken
+ * before a spawn does not contain the child, so every spawn invalidates it:
+ * otherwise a fast child looked dead at once and its output was dropped. */
+static uint64_t process_list_at;
+static void process_list_stale(void) { process_list_at = 0; }
+
 static int process_alive(uint64_t pid) {
     static emuru_process_info list[128];
-    static uint64_t checked_at;
     static long count;
     uint64_t now = emuru_time_us();
+    uint64_t checked_at = process_list_at;
     if (now - checked_at > 4000 || checked_at == 0) {
+        process_list_at = now;
         count = emuru_system_processes(list, 128);
-        checked_at = now;
     }
     for (long i = 0; i < count; ++i)
         if (list[i].pid == pid) return 1;
@@ -423,6 +429,12 @@ static void glob_walk(const char *shown_base, const char *real_base, const char 
 
 static void field_finish(flist *out, fbuild *f) {
     if (!f->started) return;
+    if (!f->s) {
+        /* An empty quoted word ('' or "") is a real, empty field. */
+        fl_add(out, strdup(""));
+        f->started = f->glob = 0;
+        return;
+    }
     if (f->glob) {
         /* Escape literal glob metacharacters so the matcher treats them plainly. */
         char *pat = malloc(f->n * 2 + 2);
@@ -680,7 +692,7 @@ static unsigned grants_for(const char *abs, const char *name) {
     for (int i = 0; spawners[i]; ++i)
         if (!strcmp(name, spawners[i])) { g |= EMURU_GRANT_LAUNCHER; if (env->ark) g |= EMURU_GRANT_ARK; }
     static const char *brokered[] = { "ark", "ps", "top", "audit", "capabilities", "trace", "whoami", "id",
-                                      "users", "power", "shutdown", "reboot", "lock", "unlock", "fsck", "defrag",
+                                      "users", "power", "shutdown", "reboot", "lock", "unlock", "fsck", "defrag", "pgrep",
                                       "df", 0 };
     for (int i = 0; brokered[i]; ++i)
         if (!strcmp(name, brokered[i]) && env->ark) g |= EMURU_GRANT_ARK;
@@ -953,6 +965,10 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
             if (input.token) emuru_object_close(input.token);
             break;
         }
+        /* The child received its own reader; ours would leak one capability
+         * slot per command (a long script ran out of all 64). */
+        if (input.token) emuru_object_close(input.token);
+        process_list_stale();
         stage->alive = 1;
         emuru_strlcpy(stage->name, base, sizeof(stage->name));
         job->last_pid = stage->proc.pid;
@@ -2169,6 +2185,7 @@ int main(int argc, char **argv) {
     static const char *defaults[][2] = {
         { "shutdown", "power off" }, { "reboot", "power reboot" }, { "lock", "ark lock" },
         { "unlock", "ark unlock" }, { "users", "ark users" }, { "sudo", "ark elevate" },
+        { "selftest", "sh /system/share/selftest.sh" },
     };
     for (size_t k = 0; k < sizeof(defaults) / sizeof(defaults[0]) && alias_count < 64; ++k) {
         aliases[alias_count].name = strdup(defaults[k][0]);
