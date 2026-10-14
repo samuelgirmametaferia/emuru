@@ -1115,7 +1115,13 @@ static void press(void) {
         }
         slot slots[24];
         int n = taskbar_slots(slots, 24);
-        for (int i = 0; i < n; ++i) if (point_in(taskbar_button(i))) { activate_slot(&slots[i]); return; }
+        static desk_tapper tap;
+        for (int i = 0; i < n; ++i)
+            if (point_in(taskbar_button(i))) {
+                if (desk_tap(&tap, 1000 + slots[i].app, d.mouse_x, d.mouse_y, now, d.settings.double_click_ms))
+                    activate_slot(&slots[i]);
+                return;
+            }
         if (d.mouse_x >= (int)d.width - 8) {
             for (int i = 0; i < MAX_WINDOWS; ++i) if (d.windows[i].used) d.windows[i].minimized = 1;
             d.focused = -1;
@@ -1159,15 +1165,11 @@ static void press(void) {
         if (desktop_icons[i] >= 0 && point_in(desktop_icon_rect(i))) {
             /* Single click opens when "tap to click" is on (touchpads),
              * otherwise the classic double click. */
-            if (d.settings.tap_to_click ||
-                (d.selected_icon == i && now - d.last_click_us < (uint64_t)d.settings.double_click_ms * 1000 &&
-                 d.last_click_target == i)) {
-                launch(desktop_icons[i]);
-                d.last_click_us = 0;
-            } else {
-                d.last_click_us = now;
-                d.last_click_target = i;
-            }
+            static desk_tapper icon_tap;
+            int fresh = desk_tap(&icon_tap, i, d.mouse_x, d.mouse_y, now, d.settings.double_click_ms);
+            /* Single-click mode opens on the first tap (and ignores the second
+             * tap of a double tap); classic mode opens on a double tap. */
+            if (d.settings.tap_to_click ? fresh : !fresh) launch(desktop_icons[i]);
             d.selected_icon = i;
             d.dirty = 1;
             return;

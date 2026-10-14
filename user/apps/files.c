@@ -473,8 +473,16 @@ static void draw(ui_app *a, ui_gfx *g) {
     } else if (dialog == 2) dialog = 0;
 
     /* Navigation is applied after drawing so a frame never sees a half-swapped listing. */
-    if (pending_go[0]) { char p[160]; emuru_strlcpy(p, pending_go, sizeof(p)); pending_go[0] = 0; go(p); }
+    /* Open first: opening a folder queues a navigation, applied right here
+     * (not on some later frame that may never come without more input). */
     if (pending_open >= 0) { int i = pending_open; pending_open = -1; if (i < count) open_entry(i); }
+    if (pending_go[0]) {
+        char p[160];
+        emuru_strlcpy(p, pending_go, sizeof(p));
+        pending_go[0] = 0;
+        go(p);
+        ui_app_redraw(a);
+    }
     a->redraw_interval_us = (dialog == 1 || editing_path) ? 265000 : (status[0] ? 1000000 : 0);
 }
 

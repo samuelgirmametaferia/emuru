@@ -11,9 +11,13 @@ with open(os.path.join(root, "system/manifest.json")) as handle:
 entries = manifest["entries"]
 existing = {entry["path"] for entry in entries}
 
-def add_dir(path):
+def add_dir(path, owner=None):
+    # Everything under /home belongs to the user: a system-owned directory
+    # there would make its contents read-only (settings could not be saved).
+    if owner is None:
+        owner = "user" if path.startswith("/home/") else "system"
     if path not in existing:
-        entries.append({"type": "directory", "path": path, "owner": "system"})
+        entries.append({"type": "directory", "path": path, "owner": owner})
         existing.add(path)
 
 def add_file(path, source, executable=False, owner="system"):

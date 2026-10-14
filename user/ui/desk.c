@@ -238,6 +238,18 @@ const char *desk_cursor_path(const desk_settings *s) {
     return s->cursor_dark ? "/system/assets/cursors-dark.img" : "/system/assets/cursors.img";
 }
 
+/* ---- taps ------------------------------------------------------------------------- */
+int desk_tap(desk_tapper *t, int target, int x, int y, uint64_t now_us, int double_click_ms) {
+    int dx = x - t->x, dy = y - t->y;
+    int repeat = t->at_us && target == t->target && now_us - t->at_us < (uint64_t)double_click_ms * 1000 &&
+                 dx * dx + dy * dy <= 100;
+    t->target = target;
+    t->x = x;
+    t->y = y;
+    t->at_us = repeat ? 0 : now_us;
+    return !repeat;
+}
+
 /* ---- power and session ---------------------------------------------------------- */
 const char *desk_user(void) {
     const char *user = getenv("USER");

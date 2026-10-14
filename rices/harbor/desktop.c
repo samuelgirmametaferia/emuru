@@ -904,6 +904,11 @@ static void press(void) {
         int n = dock_layout(items, 32, &sx, &sw, &sep);
         if (d.dock_hover < n) {
             dock_item *it = &items[d.dock_hover];
+            static desk_tapper tap;
+            /* One tap or click opens; a double tap must not open and then
+             * minimise again. */
+            if (!desk_tap(&tap, it->launcher ? -100 : it->app, d.mouse_x, d.mouse_y, now, d.settings.double_click_ms))
+                return;
             if (it->launcher) open_launcher(1);
             else if (it->app >= 0) activate_app(it->app, it->window);
         }

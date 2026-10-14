@@ -66,6 +66,14 @@ int desk_settings_save(const desk_settings *s);
 int desk_settings_poll(desk_settings *s, unsigned widgets_default, uint64_t now_us);
 const char *desk_cursor_path(const desk_settings *s);
 
+/* ---- taps ---------------------------------------------------------------- */
+/* With single-click activation, a double tap would activate twice (open a
+ * folder, then whatever is under the second tap; or open then minimise a dock
+ * item). desk_tap returns 1 for a press that should act, 0 for the second tap
+ * of a double tap on the same target, which is swallowed. */
+typedef struct { int target; uint64_t at_us; int x, y; } desk_tapper;
+int desk_tap(desk_tapper *t, int target, int x, int y, uint64_t now_us, int double_click_ms);
+
 /* ---- power and session -------------------------------------------------- */
 enum { DESK_POWER_OFF = 1, DESK_POWER_REBOOT = 2 };
 /* Asks the broker; `why` receives its answer when it says no. */

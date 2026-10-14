@@ -70,7 +70,9 @@ static void handle(ui_app *app, const emuru_event *e) {
                 app->last_click_x = e->x;
                 app->last_click_y = e->y;
                 app->mouse_down = 1;
-                app->mouse_pressed = 1;
+                /* Single-click mode: the first tap already acted, so the
+                 * second tap of a double tap is not a new click. */
+                app->mouse_pressed = !(app->single_click && app->double_click);
             } else {
                 app->mouse_down = 0;
                 app->mouse_released = 1;
