@@ -164,7 +164,10 @@ struct ui_app {
     int wheel;
     uint32_t modifiers;
     uint64_t last_click_us;
+    int last_click_x, last_click_y;
     int double_click;
+    uint64_t double_click_us;    /* Settings > Input, default 450 ms */
+    int single_click;            /* single click/tap opens items (touchpads) */
     /* immediate-mode widget state */
     uintptr_t hot, active, keyboard_focus;
     uint32_t typed[32];

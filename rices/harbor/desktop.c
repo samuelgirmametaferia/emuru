@@ -10,7 +10,10 @@
  * every label at WCAG AA contrast or better against what it sits on.
  *
  * Keys: Super = launcher, Super+Enter = terminal, Super+Up/Down = maximize /
- *       restore-or-minimize, Alt+Tab = cycle, Alt+F4 = close.
+ *       restore-or-minimize, Super+L = lock, Alt+Tab = cycle, Alt+F4 = close.
+ * Right-click the desktop for widgets, wallpaper and power, a title bar for
+ * window actions. Every dock item and launcher tile opens on a single click
+ * or tap.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +23,8 @@
 #include <emuru/object.h>
 #include <emuru/bootstrap.h>
 #include <ui.h>
+#include <desk.h>
+#include <emuru/window.h>
 
 #define MAX_WINDOWS 48
 #define MENU_H 30
@@ -49,44 +54,27 @@ enum { HIT_NONE, HIT_CLIENT, HIT_TITLE, HIT_MIN, HIT_MAX, HIT_CLOSE,
 #define C_DANGER  0xffd64545u
 #define C_SHADOW  0x1b2a4au        /* shadows are tinted toward the paper's blue */
 
+static uint32_t kit_darken(uint32_t c) {
+    uint32_t r = (c >> 16) & 0xff, g = (c >> 8) & 0xff, b = c & 0xff;
+    return (c & 0xff000000u) | ((r * 4 / 5) << 16) | ((g * 4 / 5) << 8) | (b * 4 / 5);
+}
 static uint32_t with_alpha(uint32_t rgb, uint32_t a) { return (rgb & 0x00ffffffu) | ((a & 0xff) << 24); }
 static uint32_t fade(uint32_t c, uint32_t a8) {
     uint32_t a = ((c >> 24) * a8 + 127) / 255;
     return (c & 0x00ffffffu) | (a << 24);
 }
 
-typedef struct {
-    const char *name, *path, *arguments;
-    uint32_t icon, color;
-    unsigned grants;
-} app_entry;
-
-static const app_entry apps[] = {
-    { "Harvard", "/system/apps/harvard", "", ICON_SCHOOL, 0xffa51c30, EMURU_GRANT_FILES_READ },
-    /* The terminal's shell may inspect and end what it starts (ark broker). */
-    { "Terminal", "/system/apps/terminal", "", ICON_TERMINAL, 0xff2b3038,
-      EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER | EMURU_GRANT_ARK |
-      EMURU_GRANT_TRACE },
-    { "Notes", "/system/apps/notes", "", ICON_NOTE, 0xff2f6fd0, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Files", "/system/apps/files", "", ICON_FOLDER, 0xffc98a1e,
-      EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER },
-    { "3D Studio", "/system/apps/studio3d", "", ICON_VIEW_3D, 0xff6a4bc4, EMURU_GRANT_FILES_READ },
-    { "Video", "/system/apps/video", "", ICON_PLAY_CIRCLE, 0xffcf5a2e, EMURU_GRANT_FILES_READ },
-    { "Calculator", "/system/apps/calculator", "", ICON_CALCULATOR, 0xff4b5563, 0 },
-    { "Task Manager", "/system/apps/taskmgr", "", ICON_MONITORING, 0xff2f8f5b, EMURU_GRANT_FILES_READ },
-    { "Paint", "/system/apps/paint", "", ICON_BRUSH, 0xffb5459f, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Settings", "/system/apps/settings", "", ICON_SETTINGS, 0xff64707d, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Edit", "/system/apps/edit", "", ICON_DOCUMENT, 0xff2a55c4, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Hardware", "/system/apps/hardware", "", ICON_MEMORY, 0xff3b6e8f, EMURU_GRANT_FILES_READ },
-    { "Scope", "/system/apps/scope", "", ICON_SPEED, 0xff1f7a7a, EMURU_GRANT_FILES_READ },
-    { "Authority", "/system/apps/authority", "", ICON_LOCK, 0xff8a1538,
-      EMURU_GRANT_FILES_READ | EMURU_GRANT_LAUNCHER | EMURU_GRANT_ARK },
-};
-#define APP_COUNT (int)(sizeof(apps) / sizeof(apps[0]))
-#define APP_TERMINAL 1
-#define APP_SETTINGS 9
-static const int pinned[] = { 3, 1, 2, 0, 4, 7, 9 };
-#define PINNED_COUNT (int)(sizeof(pinned) / sizeof(pinned[0]))
+/* Apps declare themselves in /system/apps/<name>.app (desk.h). */
+static desk_app apps[DESK_MAX_APPS];
+static int app_count;
+#define APP_COUNT app_count
+static const char *pinned_commands[] = { "files", "terminal", "edit", "harvard", "studio", "tasks", "settings" };
+#define PINNED_COUNT (int)(sizeof(pinned_commands) / sizeof(pinned_commands[0]))
+static int pinned[PINNED_COUNT];
+static int app_by_command(const char *command) {
+    for (int i = 0; i < app_count; ++i) if (!strcmp(apps[i].command, command)) return i;
+    return -1;
+}
 
 typedef struct {
     int used;
@@ -131,7 +119,17 @@ static struct {
     emuru_system_info sys;
     uint64_t launched[64];
     int launched_pid_count;
+    desk_settings settings;
+    desk_menu menu;
+    desk_lock lock;
+    rl_image_info own_wallpaper;
+    char wallpaper_path[128];
+    int cursor_dark, menu_window;
+    float power_x;
 } d;
+
+#define HARBOR_WIDGETS 0
+static const desk_rice_info harbor_info = { "harbor", "Harbor survey map", DESK_W_BAR_STATS, 0 };
 
 static ui_font *f_ui, *f_bold, *f_small, *f_title, *f_search, *f_menu, *f_menu_bold;
 static ui_font *i16, *i20, *i24, *i28;
@@ -165,19 +163,20 @@ static void toast(const char *title, const char *body) {
 }
 
 static void launch(int app) {
+    if (app < 0 || app >= app_count) return;
     emuru_process process;
-    emuru_pipe none = { 0 };
-    const app_entry *a = &apps[app];
-    long r = emuru_process_spawn(a->path, a->arguments, a->grants | EMURU_GRANT_GPU | EMURU_GRANT_FILES_READ, none, &process);
-    emuru_log("harbor: launch %s -> %ld", a->path, r);
+    long r = desk_launch(&apps[app], "", &process);
+    emuru_log("harbor: launch %s -> %ld", apps[app].exec, r);
     if (r < 0) {
         char body[128];
-        snprintf(body, sizeof(body), "%s could not be started (error %ld).", a->name, r);
+        snprintf(body, sizeof(body), "%s could not start: %s.", apps[app].name,
+                 r == EMURU_EPERM ? "not permitted" : "out of processes or memory");
         toast("App unavailable", body);
         return;
     }
     if (d.launched_pid_count < 64) d.launched[d.launched_pid_count++] = process.pid;
     emuru_object_close(process.output.token);
+    if (process.control) emuru_object_close(process.control);
 }
 
 static void reap_children(void) {
@@ -349,11 +348,13 @@ static void minimize(int index) {
 }
 
 /* Caption buttons sit on the right: minimize, maximize, close. */
-static ui_rect caption_rect(const managed *w, int which) {   /* 0 close, 1 max, 2 min */
+/* Hit target for a caption control: 0 close, 1 maximize, 2 minimize, laid
+ * out right to left on a 28 px pitch with a 12 px inset. */
+static ui_rect caption_rect(const managed *w, int which) {
     int fx, fy, fw, fh;
     frame_rect(w, &fx, &fy, &fw, &fh);
-    float right = (float)(fx + fw) - 8;
-    return (ui_rect){ right - CAPTION_W * (which + 1), (float)fy + 5, CAPTION_W - 4, TITLE_H - 10 };
+    float right = (float)(fx + fw) - 12;
+    return (ui_rect){ right - 28 * (which + 1) + 2, (float)fy + (TITLE_H - 28) * 0.5f, 28, 28 };
 }
 
 static int hit_window(const managed *w, int x, int y) {
@@ -417,7 +418,7 @@ static int dock_layout(dock_item *out, int max, float *strip_x, float *strip_w, 
     int n = 0;
     out[n++] = (dock_item){ -1, -1, 1, 0, 0 };
     for (int p = 0; p < PINNED_COUNT && n < max; ++p)
-        out[n++] = (dock_item){ pinned[p], window_for_app(pinned[p]), 0, 0, 0 };
+        if (pinned[p] >= 0) out[n++] = (dock_item){ pinned[p], window_for_app(pinned[p]), 0, 0, 0 };
     *separator = n;
     for (int k = 0; k < d.count && n < max; ++k) {
         managed *w = &d.windows[d.order[k]];
@@ -560,23 +561,29 @@ static void draw_windows(uint64_t now) {
             ui_clip_push(g, tx, fy, max_tw, TITLE_H);
             ui_text_box(g, f_title, (ui_rect){ tx, fy, tw + 2, TITLE_H - 1 }, 0, fade(active ? C_INK : C_INK3, a8), title);
             ui_clip_pop(g);
-            /* Caption buttons: quiet glyphs, a soft pill on hover, red for close. */
+            /* Caption controls: three 14 px dots on one baseline. Neutral at
+             * rest; when the pointer is over the title bar they take their
+             * colours (close, zoom, minimise) and the hovered one shows its
+             * glyph, so the bar stays calm until you reach for it. */
             int hover_hit = HIT_NONE;
             if (window_at(d.mouse_x, d.mouse_y, &hover_hit) != index) hover_hit = HIT_NONE;
+            int over_bar = hover_hit == HIT_TITLE || hover_hit == HIT_CLOSE || hover_hit == HIT_MAX || hover_hit == HIT_MIN;
             static const int hits[3] = { HIT_CLOSE, HIT_MAX, HIT_MIN };
+            static const uint32_t colors[3] = { 0xffe5534b, 0xff3fa66b, 0xffe2a93b };
             for (int b = 0; b < 3; ++b) {
                 ui_rect r = caption_rect(w, b);
                 r.y += lift;
                 int resizable = (w->flags & EMURU_WINDOW_RESIZABLE) != 0;
-                uint32_t glyph = active ? C_INK2 : C_INK3;
-                if (b == 1 && !resizable) glyph = 0xffb9c0c8;
-                if (hover_hit == hits[b]) {
-                    ui_round(g, r.x, r.y, r.w, r.h, 6, b == 0 ? C_DANGER : 0x141b2a4a);
-                    if (b == 0) glyph = 0xffffffff;
-                    else if (d.buttons) ui_round(g, r.x, r.y, r.w, r.h, 6, 0x0c1b2a4a);
+                float cx = r.x + r.w * 0.5f, cyy = r.y + r.h * 0.5f;
+                uint32_t fill = active ? 0xffd3d9e0 : 0xffe1e5ea;
+                if (over_bar && (b != 1 || resizable)) fill = colors[b];
+                if (hover_hit == hits[b] && d.buttons) fill = kit_darken(fill);
+                ui_circle(g, cx, cyy, 7.5f, fade(0x221b2a4a, a8));
+                ui_circle(g, cx, cyy, 7.0f, fade(fill, a8));
+                if (hover_hit == hits[b] && (b != 1 || resizable)) {
+                    uint32_t icon = b == 0 ? ICON_CLOSE : b == 1 ? (w->maximized ? ICON_RESTORE : ICON_MAXIMIZE) : ICON_MINIMIZE;
+                    ui_icon(g, ui_font_get("icons", 11), icon, (ui_rect){ cx - 7, cyy - 7, 14, 14 }, fade(0xcc000000u, a8));
                 }
-                uint32_t icon = b == 0 ? ICON_CLOSE : b == 1 ? (w->maximized ? ICON_RESTORE : ICON_MAXIMIZE) : ICON_MINIMIZE;
-                ui_icon(g, i16, icon, r, fade(glyph, a8));
             }
         }
         /* Client content: the application's GPU image. */
@@ -614,22 +621,30 @@ static void draw_menubar(void) {
         app = w->app >= 0 ? apps[w->app].name : (w->title[0] ? w->title : "Window");
     }
     ui_text_box(g, f_menu, (ui_rect){ x, 0, 320, MENU_H - 1 }, 0, C_INK2, app);
-    /* Right: live counters, date and time. */
+    /* Right: date and time, then the session chip that opens the power menu.
+     * Live counters are the optional "bar-stats" widget. */
     time_t t = time(0);
     struct tm *tm = localtime(&t);
     char clock[16], day[32], s[48];
     strftime(clock, sizeof(clock), "%H:%M", tm);
     strftime(day, sizeof(day), "%a %d %b", tm);
-    float r = W - 16;
+    float r = W - 10;
+    const char *who = desk_user();
+    float chip_w = ui_text_width(f_menu, who) + 40;
+    d.power_x = r - chip_w;
+    int hot = d.mouse_y < MENU_H && d.mouse_x >= d.power_x;
+    if (hot) ui_round(g, r - chip_w, 3, chip_w, MENU_H - 6, 7, 0x141b2a4a);
+    ui_icon(g, i16, ICON_PERSON, (ui_rect){ r - chip_w + 6, 0, 22, MENU_H }, C_INK2);
+    ui_text_box(g, f_menu, (ui_rect){ r - chip_w + 30, 0, chip_w - 34, MENU_H - 1 }, 0, C_INK, who);
+    r -= chip_w + 14;
     r = menu_text_left(g, r, f_menu_bold, C_INK, clock) - 10;
     r = menu_text_left(g, r, f_menu, C_INK2, day) - 24;
+    if (!(d.settings.widgets & DESK_W_BAR_STATS)) return;
     uint64_t used_mb = (d.sys.memory_total - d.sys.memory_free) >> 20;
     snprintf(s, sizeof(s), "%llu MB in use", (unsigned long long)used_mb);
     r = menu_text_left(g, r, f_menu, C_INK2, s) - 24;
     snprintf(s, sizeof(s), "%u CPUs  \xc2\xb7  %u processes", d.sys.cpus, d.sys.processes);
-    r = menu_text_left(g, r, f_menu, C_INK2, s) - 24;
-    ui_circle(g, r + 8, MENU_H * 0.5f, 3.5f, d.backend == RL_BACKEND_GPU ? 0xff2f8f5b : 0xffc98a14);
-    menu_text_left(g, r - 2, f_menu, C_INK2, d.backend == RL_BACKEND_GPU ? "GPU" : "CPU");
+    menu_text_left(g, r, f_menu, C_INK2, s);
 }
 
 static void draw_dock(void) {
@@ -676,7 +691,7 @@ static void draw_launcher(void) {
     float t = d.launcher_anim, ease = 1 - (1 - t) * (1 - t);
     uint32_t a8 = (uint32_t)(ease * 255);
     ui_fill(g, 0, 0, (float)d.width, (float)d.height, fade(0x3a1b2a4a, a8));
-    int res[APP_COUNT];
+    int res[DESK_MAX_APPS];
     int m = launcher_results(res);
     if (d.launcher_sel >= m) d.launcher_sel = m ? m - 1 : 0;
     ui_rect p = launcher_rect(m);
@@ -735,6 +750,68 @@ static void draw_toast(uint64_t now) {
     d.dirty = 1;
 }
 
+static desk_style menu_style(void) {
+    return (desk_style){ .bg = 0xfffcfdfe, .border = 0x2a1b2a4a, .text = C_INK, .dim = C_INK3, .hover = C_ACCENT_SOFT,
+                         .accent = C_ACCENT, .shadow = with_alpha(C_SHADOW, 0x50), .radius = 10, .row_h = 32, .pad = 6,
+                         .font = f_ui, .small = f_small, .icons = i20 };
+}
+
+static void apply_settings(void) {
+    if (strcmp(d.wallpaper_path, d.settings.wallpaper)) {
+        if (d.wallpaper.handle && d.wallpaper.handle != d.own_wallpaper.handle) rl_destroy(d.wallpaper.handle);
+        d.wallpaper = d.own_wallpaper;
+        snprintf(d.wallpaper_path, sizeof(d.wallpaper_path), "%s", d.settings.wallpaper);
+        rl_image_info chosen;
+        if (d.wallpaper_path[0] && load_image(d.wallpaper_path, &chosen, 0) == 0) d.wallpaper = chosen;
+    }
+    if (d.cursor_dark != d.settings.cursor_dark || !d.cursors.handle) {
+        if (d.cursors.handle) rl_destroy(d.cursors.handle);
+        memset(&d.cursors, 0, sizeof(d.cursors));
+        load_image(desk_cursor_path(&d.settings), &d.cursors, d.hot);
+        d.cursor_dark = d.settings.cursor_dark;
+    }
+    d.dirty = 1;
+}
+
+static void open_menu_page(int page, float x, float y) {
+    desk_style st = menu_style();
+    desk_menu_page(&d.menu, page, apps, app_count, &d.settings, &harbor_info);
+    desk_menu_show(&d.menu, x, y, (float)d.width, (float)d.height, &st);
+}
+
+enum { M_W_CLOSE = 500, M_W_MAX, M_W_MIN };
+static void open_window_menu(int index, float x, float y) {
+    desk_style st = menu_style();
+    managed *w = &d.windows[index];
+    desk_menu_clear(&d.menu);
+    snprintf(d.menu.title, sizeof(d.menu.title), "%s", w->title[0] ? w->title : "Window");
+    d.menu_window = index;
+    desk_menu_add(&d.menu, M_W_MIN, "Minimize", ICON_MINIMIZE, "super+down");
+    desk_menu_add(&d.menu, M_W_MAX, w->maximized ? "Restore" : "Maximize", ICON_MAXIMIZE, "super+up")->enabled =
+        (w->flags & EMURU_WINDOW_RESIZABLE) != 0;
+    desk_menu_add(&d.menu, M_W_CLOSE, "Close", ICON_CLOSE, "alt+f4")->separator = 1;
+    desk_menu_show(&d.menu, x, y, (float)d.width, (float)d.height, &st);
+}
+
+static void menu_choose(int id) {
+    desk_action act;
+    if (desk_menu_act(id, &d.settings, apps, app_count, &act)) {
+        switch (act.kind) {
+        case DESK_ACT_LAUNCH: launch(act.app); break;
+        case DESK_ACT_SETTINGS: apply_settings(); break;
+        case DESK_ACT_LOCK: d.lock.locked = 1; break;
+        case DESK_ACT_PAGE: apply_settings(); open_menu_page(act.page, d.menu.x, d.menu.y); break;
+        case DESK_ACT_MESSAGE: toast("Emuru", act.text); break;
+        }
+        return;
+    }
+    managed *w = d.menu_window >= 0 && d.windows[d.menu_window].used ? &d.windows[d.menu_window] : 0;
+    if (!w) return;
+    if (id == M_W_CLOSE) close_window(w);
+    else if (id == M_W_MAX) maximize(w, !w->maximized);
+    else if (id == M_W_MIN) minimize(d.menu_window);
+}
+
 static void render(void) {
     uint64_t now = emuru_time_us();
     ui_gfx *g = &d.g;
@@ -748,6 +825,13 @@ static void render(void) {
     draw_dock();
     draw_launcher();
     draw_toast(now);
+    desk_style st = menu_style();
+    desk_menu_draw(g, &d.menu, d.mouse_x, d.mouse_y, &st);
+    if (d.lock.locked) {
+        st.bg = 0xffe9eef3;
+        desk_lock_draw(g, &d.lock, (float)d.width, (float)d.height, &st, ui_font_get("ui-bold", 72), now);
+        d.dirty = 1;
+    }
     draw_cursor();
     ui_gfx_end(g);
     rl_display_present();
@@ -779,7 +863,7 @@ static void activate_app(int app, int window) {
 }
 
 static void launcher_run(int index) {
-    int res[APP_COUNT];
+    int res[DESK_MAX_APPS];
     int m = launcher_results(res);
     if (index >= 0 && index < m) {
         int app = res[index];
@@ -790,8 +874,23 @@ static void launcher_run(int index) {
 
 static void press(void) {
     uint64_t now = emuru_time_us();
+    if (d.lock.locked) return;
+    if (d.menu.open) {
+        int id = desk_menu_click(&d.menu, d.mouse_x, d.mouse_y);
+        if (id >= 0) menu_choose(id);
+        d.dirty = 1;
+        return;
+    }
+    if (d.mouse_y < MENU_H && d.power_x > 0 && d.mouse_x >= d.power_x) {
+        open_menu_page(DESK_PAGE_POWER, d.power_x - 120, MENU_H + 4);
+        return;
+    }
+    if (d.mouse_y < MENU_H && d.mouse_x < 110) {
+        open_menu_page(DESK_PAGE_MAIN, 10, MENU_H + 4);
+        return;
+    }
     if (d.launcher_open) {
-        int res[APP_COUNT];
+        int res[DESK_MAX_APPS];
         int m = launcher_results(res);
         for (int i = 0; i < m && i < (d.query[0] ? 7 : APP_COUNT); ++i)
             if (point_in(launcher_item(i, m))) { launcher_run(i); return; }
@@ -823,7 +922,8 @@ static void press(void) {
             return;
         }
         if (hit == HIT_TITLE) {
-            if (d.last_click_target == index + 1000 && now - d.last_click_us < 450000 && (w->flags & EMURU_WINDOW_RESIZABLE)) {
+            if (d.last_click_target == index + 1000 && now - d.last_click_us < (uint64_t)d.settings.double_click_ms * 1000 &&
+                (w->flags & EMURU_WINDOW_RESIZABLE)) {
                 maximize(w, !w->maximized);
                 d.last_click_us = 0;
                 return;
@@ -868,7 +968,7 @@ static void release(void) {
 
 static void motion(void) {
     if (d.launcher_open) {
-        int res[APP_COUNT];
+        int res[DESK_MAX_APPS];
         int m = launcher_results(res);
         for (int i = 0; i < m && i < (d.query[0] ? 7 : APP_COUNT); ++i)
             if (point_in(launcher_item(i, m))) d.launcher_sel = i;
@@ -920,6 +1020,17 @@ static void motion(void) {
 static void key(const emuru_input_event *e) {
     int pressed = e->value != 0;
     uint32_t code = e->code;
+    if (d.lock.locked) {
+        if (pressed) desk_lock_key(&d.lock, code, emuru_key_text(code, e->modifiers));
+        d.dirty = 1;
+        return;
+    }
+    if (d.menu.open && pressed && code != EMURU_KEY_LEFTMETA && code != EMURU_KEY_RIGHTMETA) {
+        int id = desk_menu_key(&d.menu, code);
+        if (id >= 0) menu_choose(id);
+        d.dirty = 1;
+        return;
+    }
     if (code == EMURU_KEY_LEFTMETA || code == EMURU_KEY_RIGHTMETA) {
         if (pressed) { d.meta_down = 1; d.meta_used = 0; }
         else {
@@ -929,7 +1040,7 @@ static void key(const emuru_input_event *e) {
         return;
     }
     if (pressed && d.launcher_open) {
-        int res[APP_COUNT];
+        int res[DESK_MAX_APPS];
         int m = launcher_results(res);
         size_t len = strlen(d.query);
         int cols = d.query[0] ? 1 : GRID_COLS;
@@ -963,7 +1074,8 @@ static void key(const emuru_input_event *e) {
     if (pressed && (e->modifiers & EMURU_MOD_META)) {
         if (e->value != 1) return;   /* act on the press, never on auto-repeat */
         d.meta_used = 1;
-        if (code == EMURU_KEY_ENTER) launch(APP_TERMINAL);
+        if (code == EMURU_KEY_ENTER) launch(app_by_command("terminal"));
+        else if (code == 38) d.lock.locked = 1;                 /* L */
         else if (code == EMURU_KEY_UP && d.focused >= 0) maximize(&d.windows[d.focused], 1);
         else if (code == EMURU_KEY_DOWN && d.focused >= 0) {
             if (d.windows[d.focused].maximized) maximize(&d.windows[d.focused], 0); else minimize(d.focused);
@@ -973,7 +1085,7 @@ static void key(const emuru_input_event *e) {
     }
     if (pressed && (e->modifiers & EMURU_MOD_CTRL) && (e->modifiers & EMURU_MOD_ALT) && code == 20 /* T */) {
         if (e->value != 1) return;   /* act on the press, never on auto-repeat */
-        launch(APP_TERMINAL);
+        launch(app_by_command("terminal"));
         return;
     }
     if (d.focused >= 0 && d.windows[d.focused].used) {
@@ -1031,8 +1143,14 @@ int main(int argc, char **argv) {
     i20 = ui_font_get("icons", 20);
     i24 = ui_font_get("icons", 24);
     i28 = ui_font_get("icons", 30);
-    load_image("/system/rices/harbor/assets/wallpaper.img", &d.wallpaper, 0);
-    load_image("/system/assets/cursors.img", &d.cursors, d.hot);
+    app_count = desk_apps_load(apps, DESK_MAX_APPS);
+    for (int p = 0; p < PINNED_COUNT; ++p) pinned[p] = app_by_command(pinned_commands[p]);
+    load_image("/system/rices/harbor/assets/wallpaper.img", &d.own_wallpaper, 0);
+    d.wallpaper = d.own_wallpaper;
+    desk_settings_load(&d.settings, HARBOR_WIDGETS);
+    d.cursor_dark = -1;
+    d.wallpaper_path[0] = 0;
+    apply_settings();
     d.mouse_x = (int)d.width / 2;
     d.mouse_y = (int)d.height / 2;
     emuru_system_query(&d.sys);
@@ -1058,11 +1176,18 @@ int main(int argc, char **argv) {
                 if (e->code == EMURU_BUTTON_LEFT) {
                     d.buttons = e->value;
                     if (e->value) press(); else release();
-                } else if (e->code == EMURU_BUTTON_RIGHT) {
+                } else if (e->code == EMURU_BUTTON_RIGHT && !d.lock.locked) {
                     int hit;
                     int index = window_at(d.mouse_x, d.mouse_y, &hit);
-                    if (index >= 0 && hit == HIT_CLIENT)
+                    if (index >= 0 && hit == HIT_CLIENT && !d.menu.open)
                         post_pointer(&d.windows[index], EMURU_EVENT_BUTTON, EMURU_BUTTON_RIGHT, e->value);
+                    else if (e->value && d.menu.open)
+                        d.menu.open = 0;
+                    else if (e->value && index >= 0)
+                        open_window_menu(index, (float)d.mouse_x, (float)d.mouse_y);
+                    else if (e->value && !d.launcher_open && !in_dock_zone())
+                        open_menu_page(d.mouse_y < MENU_H ? DESK_PAGE_POWER : DESK_PAGE_MAIN, (float)d.mouse_x,
+                                       d.mouse_y < MENU_H ? MENU_H + 4 : (float)d.mouse_y);
                 }
                 break;
             case EMURU_INPUT_WHEEL: wheel(e->value); break;
@@ -1090,6 +1215,7 @@ int main(int argc, char **argv) {
         }
         if (d.launcher_open) d.dirty = 1;       /* caret blink */
         if (now - last_reap > 500000) { reap_children(); last_reap = now; }
+        if (desk_settings_poll(&d.settings, HARBOR_WIDGETS, now)) apply_settings();
         if (now - last_clock > 1000000) { last_clock = now; emuru_system_query(&d.sys); d.dirty = 1; }
         if (d.dirty && now - last_paint >= 15000) {
             last_paint = now;

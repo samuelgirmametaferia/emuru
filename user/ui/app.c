@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "desk.h"
 #include <stdlib.h>
 #include <string.h>
 #include <emuru/object.h>
@@ -36,6 +37,11 @@ int ui_app_init(ui_app *app, const char *title, uint32_t width, uint32_t height,
     app->running = 1;
     app->dirty = 1;
     app->focused = 1;
+    /* Pointer preferences shared with the desktop (Settings > Input). */
+    desk_settings prefs;
+    desk_settings_load(&prefs, 0);
+    app->double_click_us = (uint64_t)prefs.double_click_ms * 1000;
+    app->single_click = prefs.tap_to_click;
     return ensure_content(app);
 }
 
@@ -56,8 +62,13 @@ static void handle(ui_app *app, const emuru_event *e) {
         if (e->code == EMURU_BUTTON_LEFT) {
             if (e->value) {
                 uint64_t now = emuru_time_us();
-                app->double_click = now - app->last_click_us < 450000;
+                /* A touchpad tap drifts a few pixels between taps: compare
+                 * against the time window and a 6 px slop, not the pixel. */
+                int dx = e->x - app->last_click_x, dy = e->y - app->last_click_y;
+                app->double_click = now - app->last_click_us < app->double_click_us && dx * dx + dy * dy <= 36;
                 app->last_click_us = app->double_click ? 0 : now;
+                app->last_click_x = e->x;
+                app->last_click_y = e->y;
                 app->mouse_down = 1;
                 app->mouse_pressed = 1;
             } else {

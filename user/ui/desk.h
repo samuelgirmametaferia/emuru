@@ -109,6 +109,33 @@ int desk_menu_click(desk_menu *m, int mx, int my);
 /* Keyboard: Up/Down move, Enter returns the id, Esc closes (-1). Else -2. */
 int desk_menu_key(desk_menu *m, uint32_t code);
 
+/* ---- standard desktop menus ---------------------------------------------
+ * The pages every rice offers, identical everywhere: right-click on the
+ * desktop (main), its Widgets / Wallpaper / Rice pages, and the power menu.
+ * Item ids are >= DESK_ID_BASE so a rice's own menus can use smaller ids. */
+enum { DESK_PAGE_MAIN, DESK_PAGE_WIDGETS, DESK_PAGE_WALLPAPER, DESK_PAGE_RICE, DESK_PAGE_POWER };
+#define DESK_ID_BASE 1000
+typedef struct {
+    const char *rice;          /* "lupine" */
+    const char *own_wallpaper; /* label for "the rice's own background" */
+    unsigned widgets_offered;  /* DESK_W_* this rice can show */
+    const char *hero_label;    /* label for DESK_W_HERO, or 0 */
+} desk_rice_info;
+
+void desk_menu_page(desk_menu *m, int page, const desk_app *apps, int app_count, const desk_settings *s,
+                    const desk_rice_info *rice);
+
+enum { DESK_ACT_NONE, DESK_ACT_LAUNCH, DESK_ACT_SETTINGS, DESK_ACT_LOCK, DESK_ACT_PAGE, DESK_ACT_MESSAGE };
+typedef struct {
+    int kind;
+    int app;          /* DESK_ACT_LAUNCH */
+    int page;         /* DESK_ACT_PAGE: reopen at the same place with this page */
+    char text[160];   /* DESK_ACT_MESSAGE: show as a toast */
+} desk_action;
+/* Performs a standard item (saves settings, switches rice, powers off...)
+ * and says what the rice should do next. Returns 0 if `id` is not ours. */
+int desk_menu_act(int id, desk_settings *s, const desk_app *apps, int app_count, desk_action *out);
+
 /* ---- lock screen -------------------------------------------------------- */
 typedef struct {
     int locked;

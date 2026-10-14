@@ -353,7 +353,7 @@ static void draw(ui_app *a, ui_gfx *g) {
         int over = ui_inside(a, r) && a->mouse_y >= top && a->mouse_y < top + view;
         if (over && a->mouse_pressed) {
             static int last_row = -1;
-            if (a->double_click && i == last_row) pending_open = i;
+            if ((a->double_click && i == last_row) || a->single_click) pending_open = i;
             last_row = i;
             selected = i;
             clicked_row = 1;

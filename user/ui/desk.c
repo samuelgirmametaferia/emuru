@@ -370,6 +370,135 @@ int desk_menu_key(desk_menu *m, uint32_t code) {
     return -2;
 }
 
+/* ---- standard desktop menus -------------------------------------------------------- */
+enum {
+    ID_APP = DESK_ID_BASE, ID_WIDGET = DESK_ID_BASE + 100, ID_WALL_OWN = DESK_ID_BASE + 199,
+    ID_WALL = DESK_ID_BASE + 200, ID_RICE = DESK_ID_BASE + 300, ID_LOCK = DESK_ID_BASE + 400,
+    ID_REBOOT, ID_OFF, ID_SETTINGS, ID_CURSOR, ID_PAGE_WIDGETS, ID_PAGE_WALL, ID_PAGE_RICE, ID_PAGE_POWER,
+    ID_END
+};
+static const char *rice_list[] = { "lupine", "harbor", "windows" };
+static char wall_names[16][64];
+static int wall_total;
+
+static void scan_walls(void) {
+    static emuru_entry entries[64];
+    long n = emuru_namespace_list(emuru_root_namespace(), "/system/assets", entries, 64);
+    wall_total = 0;
+    for (long i = 0; i < n && wall_total < 16; ++i)
+        if (!strncmp(entries[i].name, "wall-", 5)) snprintf(wall_names[wall_total++], sizeof(wall_names[0]), "%s", entries[i].name);
+}
+
+static int app_index(const desk_app *apps, int n, const char *command) {
+    for (int i = 0; i < n; ++i) if (!strcmp(apps[i].command, command)) return i;
+    return -1;
+}
+
+void desk_menu_page(desk_menu *m, int page, const desk_app *apps, int app_count, const desk_settings *s,
+                    const desk_rice_info *rice) {
+    desk_menu_clear(m);
+    if (page == DESK_PAGE_WIDGETS) {
+        snprintf(m->title, sizeof(m->title), "Widgets");
+        static const struct { const char *label; unsigned bit; } items[] = {
+            { "Clock and date", DESK_W_CLOCK }, { "System readout", DESK_W_STATS },
+            { "Shortcut legend", DESK_W_KEYS }, { 0, DESK_W_HERO }, { "Now playing", DESK_W_MEDIA },
+            { "Counters in the top bar", DESK_W_BAR_STATS },
+        };
+        for (unsigned i = 0; i < sizeof(items) / sizeof(items[0]); ++i) {
+            if (!(rice->widgets_offered & items[i].bit)) continue;
+            const char *label = items[i].label ? items[i].label : (rice->hero_label ? rice->hero_label : "Artwork");
+            desk_menu_add(m, ID_WIDGET + __builtin_ctz(items[i].bit), label, 0, 0)->checked = (s->widgets & items[i].bit) != 0;
+        }
+    } else if (page == DESK_PAGE_WALLPAPER) {
+        snprintf(m->title, sizeof(m->title), "Wallpaper");
+        desk_menu_add(m, ID_WALL_OWN, rice->own_wallpaper, 0, 0)->checked = !s->wallpaper[0];
+        scan_walls();
+        for (int i = 0; i < wall_total; ++i) {
+            char label[48], path[96];
+            snprintf(label, sizeof(label), "%.*s", (int)strlen(wall_names[i]) - 9, wall_names[i] + 5);
+            if (label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 32);
+            snprintf(path, sizeof(path), "/system/assets/%s", wall_names[i]);
+            desk_menu_add(m, ID_WALL + i, label, 0, 0)->checked = !strcmp(path, s->wallpaper);
+        }
+    } else if (page == DESK_PAGE_RICE) {
+        snprintf(m->title, sizeof(m->title), "Desktop style (rice)");
+        static const char *labels[] = { "Lupine \xe2\x80\x94 tiling, dark", "Harbor \xe2\x80\x94 dock, light",
+                                        "Windows \xe2\x80\x94 taskbar" };
+        for (int i = 0; i < 3; ++i)
+            desk_menu_add(m, ID_RICE + i, labels[i], ICON_PALETTE, 0)->checked = !strcmp(rice_list[i], rice->rice);
+    } else if (page == DESK_PAGE_POWER) {
+        snprintf(m->title, sizeof(m->title), "%s", desk_user());
+        desk_menu_add(m, ID_LOCK, "Lock", ICON_LOCK, "super+l");
+        desk_menu_add(m, ID_SETTINGS, "Settings", ICON_SETTINGS, 0);
+        desk_menu_add(m, ID_REBOOT, "Restart", ICON_REFRESH, 0)->separator = 1;
+        desk_menu_add(m, ID_OFF, "Shut down", ICON_POWER, 0);
+    } else {
+        int t = app_index(apps, app_count, "terminal"), f = app_index(apps, app_count, "files");
+        if (t >= 0) desk_menu_add(m, ID_APP + t, "Terminal", ICON_TERMINAL, "super+enter");
+        if (f >= 0) desk_menu_add(m, ID_APP + f, "Files", ICON_FOLDER, 0);
+        desk_menu_add(m, ID_SETTINGS, "Settings", ICON_SETTINGS, 0);
+        desk_menu_add(m, ID_PAGE_WIDGETS, "Widgets\xe2\x80\xa6", ICON_GRID, 0)->separator = 1;
+        desk_menu_add(m, ID_PAGE_WALL, "Wallpaper\xe2\x80\xa6", ICON_IMAGE, 0);
+        desk_menu_add(m, ID_CURSOR, s->cursor_dark ? "Light cursor" : "Dark cursor", ICON_BRUSH, 0);
+        desk_menu_add(m, ID_PAGE_RICE, "Desktop style\xe2\x80\xa6", ICON_PALETTE, 0);
+        desk_menu_add(m, ID_PAGE_POWER, "Lock or shut down\xe2\x80\xa6", ICON_POWER, 0)->separator = 1;
+    }
+}
+
+static void write_rice_request(const char *name) {
+    emuru_file f;
+    if (emuru_namespace_open(emuru_root_namespace(), "/home/system/.rice",
+                             EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0)
+        return;
+    emuru_file_write(f, 0, name, strlen(name));
+    emuru_object_close(f.token);
+}
+
+int desk_menu_act(int id, desk_settings *s, const desk_app *apps, int app_count, desk_action *out) {
+    memset(out, 0, sizeof(*out));
+    if (id < DESK_ID_BASE || id >= ID_END) return 0;
+    if (id >= ID_APP && id < ID_APP + app_count) { out->kind = DESK_ACT_LAUNCH; out->app = id - ID_APP; return 1; }
+    if (id >= ID_WIDGET && id < ID_WIDGET + 16) {
+        s->widgets ^= 1u << (id - ID_WIDGET);
+        desk_settings_save(s);
+        out->kind = DESK_ACT_PAGE;
+        out->page = DESK_PAGE_WIDGETS;
+        return 1;
+    }
+    if (id == ID_WALL_OWN || (id >= ID_WALL && id < ID_WALL + wall_total)) {
+        if (id == ID_WALL_OWN) s->wallpaper[0] = 0;
+        else snprintf(s->wallpaper, sizeof(s->wallpaper), "/system/assets/%s", wall_names[id - ID_WALL]);
+        desk_settings_save(s);
+        out->kind = DESK_ACT_PAGE;
+        out->page = DESK_PAGE_WALLPAPER;
+        return 1;
+    }
+    if (id >= ID_RICE && id < ID_RICE + 3) {
+        write_rice_request(rice_list[id - ID_RICE]);
+        out->kind = DESK_ACT_MESSAGE;
+        snprintf(out->text, sizeof(out->text), "Switching to %s\xe2\x80\xa6", rice_list[id - ID_RICE]);
+        return 1;
+    }
+    switch (id) {
+    case ID_PAGE_WIDGETS: out->kind = DESK_ACT_PAGE; out->page = DESK_PAGE_WIDGETS; break;
+    case ID_PAGE_WALL: out->kind = DESK_ACT_PAGE; out->page = DESK_PAGE_WALLPAPER; break;
+    case ID_PAGE_RICE: out->kind = DESK_ACT_PAGE; out->page = DESK_PAGE_RICE; break;
+    case ID_PAGE_POWER: out->kind = DESK_ACT_PAGE; out->page = DESK_PAGE_POWER; break;
+    case ID_CURSOR: s->cursor_dark = !s->cursor_dark; desk_settings_save(s); out->kind = DESK_ACT_SETTINGS; break;
+    case ID_LOCK: out->kind = DESK_ACT_LOCK; break;
+    case ID_SETTINGS: {
+        int i = app_index(apps, app_count, "settings");
+        if (i >= 0) { out->kind = DESK_ACT_LAUNCH; out->app = i; }
+        break;
+    }
+    case ID_REBOOT: case ID_OFF:
+        if (desk_power(id == ID_OFF ? DESK_POWER_OFF : DESK_POWER_REBOOT, out->text, sizeof(out->text)) < 0)
+            out->kind = DESK_ACT_MESSAGE;
+        break;
+    }
+    return 1;
+}
+
 /* ---- lock screen ------------------------------------------------------------------ */
 int desk_lock_key(desk_lock *l, uint32_t code, uint32_t text) {
     if (!l->locked) return 0;

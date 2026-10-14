@@ -636,26 +636,18 @@ static void run_entry(const entry *e) {
 }
 
 /* ---- menus, settings, lock --------------------------------------------------- */
-enum {
-    M_APP = 100, M_WIDGET = 200, M_WALL_NONE = 299, M_WALL = 300, M_RICE = 340,
-    M_LOCK = 400, M_REBOOT, M_OFF, M_SETTINGS, M_CURSOR, M_PAGE_WIDGETS, M_PAGE_WALL, M_PAGE_RICE,
-    M_TERMINAL, M_FILES, M_W_CLOSE = 500, M_W_ZOOM, M_W_FLOAT, M_W_WS = 510,
+/* Standard pages (desktop, widgets, wallpaper, rice, power) come from desk;
+ * Lupine adds only its window menu (ids below DESK_ID_BASE). */
+enum { M_W_CLOSE = 500, M_W_ZOOM, M_W_FLOAT, M_W_WS = 510 };
+static const desk_rice_info lupine_info = {
+    "lupine", "Lupine grid", DESK_W_CLOCK | DESK_W_STATS | DESK_W_KEYS | DESK_W_HERO | DESK_W_BAR_STATS,
+    "Running wolf",
 };
-static char walls[16][64];
-static int wall_count;
 
 static desk_style menu_style(void) {
     return (desk_style){ .bg = C_PANEL, .border = C_LINE2, .text = C_TEXT, .dim = C_DIM, .hover = 0xff232930,
                          .accent = C_AMBER, .shadow = 0xa0000000, .radius = 0, .row_h = 30, .pad = 6,
                          .font = f_ui, .small = f_small, .icons = i16 };
-}
-
-static void scan_wallpapers(void) {
-    static emuru_entry entries[64];
-    long n = emuru_namespace_list(emuru_root_namespace(), "/system/assets", entries, 64);
-    wall_count = 0;
-    for (long i = 0; i < n && wall_count < 16; ++i)
-        if (!strncmp(entries[i].name, "wall-", 5)) snprintf(walls[wall_count++], sizeof(walls[0]), "%s", entries[i].name);
 }
 
 static void apply_settings(void) {
@@ -674,61 +666,10 @@ static void apply_settings(void) {
     d.dirty = 1;
 }
 
-static void save_settings(void) {
-    desk_settings_save(&d.settings);
-    apply_settings();
-}
-
 static void open_menu_page(int page, float x, float y) {
-    desk_menu *m = &d.menu;
     desk_style st = menu_style();
-    desk_menu_clear(m);
-    if (page == M_PAGE_WIDGETS) {
-        snprintf(m->title, sizeof(m->title), "widgets on empty workspaces");
-        static const struct { const char *label; unsigned bit; uint32_t icon; } items[] = {
-            { "Clock and date", DESK_W_CLOCK, ICON_INFO }, { "System readout", DESK_W_STATS, ICON_MEMORY },
-            { "Shortcut legend", DESK_W_KEYS, ICON_APPS }, { "Running wolf", DESK_W_HERO, ICON_GAMES },
-            { "Counters in the bar", DESK_W_BAR_STATS, ICON_SPEED },
-        };
-        for (unsigned i = 0; i < 5; ++i) {
-            desk_item *it = desk_menu_add(m, M_WIDGET + (int)__builtin_ctz(items[i].bit), items[i].label, 0, 0);
-            it->checked = (d.settings.widgets & items[i].bit) != 0;
-        }
-    } else if (page == M_PAGE_WALL) {
-        snprintf(m->title, sizeof(m->title), "wallpaper");
-        desk_menu_add(m, M_WALL_NONE, "Lupine grid", 0, 0)->checked = !d.settings.wallpaper[0];
-        scan_wallpapers();
-        for (int i = 0; i < wall_count; ++i) {
-            char label[48];
-            snprintf(label, sizeof(label), "%.*s", (int)strlen(walls[i]) - 9, walls[i] + 5);
-            if (label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 32);
-            char path[96];
-            snprintf(path, sizeof(path), "/system/assets/%s", walls[i]);
-            desk_menu_add(m, M_WALL + i, label, 0, 0)->checked = !strcmp(path, d.settings.wallpaper);
-        }
-    } else if (page == M_PAGE_RICE) {
-        snprintf(m->title, sizeof(m->title), "rice (desktop)");
-        static const char *labels[] = { "Lupine", "Harbor", "Windows" };
-        for (int i = 0; i < 3; ++i) desk_menu_add(m, M_RICE + i, labels[i], ICON_PALETTE, 0)->checked = i == 0;
-    } else if (page == M_OFF) {
-        snprintf(m->title, sizeof(m->title), "%s", desk_user());
-        desk_menu_add(m, M_LOCK, "Lock", ICON_LOCK, "super+l");
-        desk_menu_add(m, M_SETTINGS, "Settings", ICON_SETTINGS, 0);
-        desk_menu_add(m, M_REBOOT, "Restart", ICON_REFRESH, 0)->separator = 1;
-        desk_menu_add(m, M_OFF, "Shut down", ICON_POWER, 0);
-    } else {
-        int t = app_by_command("terminal"), f = app_by_command("files");
-        if (t >= 0) desk_menu_add(m, M_APP + t, "Terminal", ICON_TERMINAL, "super+enter");
-        if (f >= 0) desk_menu_add(m, M_APP + f, "Files", ICON_FOLDER, 0);
-        desk_menu_add(m, M_SETTINGS, "Settings", ICON_SETTINGS, 0);
-        desk_menu_add(m, M_PAGE_WIDGETS, "Widgets\xe2\x80\xa6", ICON_GRID, 0)->separator = 1;
-        desk_menu_add(m, M_PAGE_WALL, "Wallpaper\xe2\x80\xa6", ICON_IMAGE, 0);
-        desk_menu_add(m, M_CURSOR, d.settings.cursor_dark ? "Light cursor" : "Dark cursor", ICON_BRUSH, 0);
-        desk_menu_add(m, M_PAGE_RICE, "Rice\xe2\x80\xa6", ICON_PALETTE, 0);
-        desk_menu_add(m, M_LOCK, "Lock", ICON_LOCK, "super+l")->separator = 1;
-        desk_menu_add(m, M_OFF, "Shut down\xe2\x80\xa6", ICON_POWER, 0);
-    }
-    desk_menu_show(m, x, y, (float)d.width, (float)d.height, &st);
+    desk_menu_page(&d.menu, page, apps, app_count, &d.settings, &lupine_info);
+    desk_menu_show(&d.menu, x, y, (float)d.width, (float)d.height, &st);
 }
 
 static void open_window_menu(int index, float x, float y) {
@@ -753,41 +694,25 @@ static void open_window_menu(int index, float x, float y) {
 }
 
 static void menu_choose(int id) {
-    float mx = d.menu.x, my = d.menu.y;
-    if (id >= M_APP && id < M_APP + DESK_MAX_APPS) { launch(id - M_APP); return; }
-    if (id >= M_WIDGET && id < M_WIDGET + 16) {
-        d.settings.widgets ^= 1u << (id - M_WIDGET);
-        save_settings();
-        open_menu_page(M_PAGE_WIDGETS, mx, my);     /* stay open: toggle several */
-        return;
-    }
-    if (id == M_WALL_NONE || (id >= M_WALL && id < M_WALL + 16)) {
-        if (id == M_WALL_NONE) d.settings.wallpaper[0] = 0;
-        else snprintf(d.settings.wallpaper, sizeof(d.settings.wallpaper), "/system/assets/%s", walls[id - M_WALL]);
-        save_settings();
-        open_menu_page(M_PAGE_WALL, mx, my);
-        return;
-    }
-    if (id >= M_RICE && id < M_RICE + 3) {
-        if (id != M_RICE) { write_rice(rice_names[id - M_RICE]); toast("rice", "switching desktop..."); }
+    desk_action act;
+    if (desk_menu_act(id, &d.settings, apps, app_count, &act)) {
+        switch (act.kind) {
+        case DESK_ACT_LAUNCH: launch(act.app); break;
+        case DESK_ACT_SETTINGS: apply_settings(); break;
+        case DESK_ACT_LOCK: d.lock.locked = 1; break;
+        case DESK_ACT_PAGE: apply_settings(); open_menu_page(act.page, d.menu.x, d.menu.y); break;
+        case DESK_ACT_MESSAGE: toast("emuru", act.text); break;
+        }
         return;
     }
     if (id >= M_W_WS && id < M_W_WS + MAX_WS) {
         if (d.menu_window >= 0 && d.windows[d.menu_window].used) { focus(d.menu_window); send_to_workspace(id - M_W_WS); }
         return;
     }
+    managed *w = d.menu_window >= 0 && d.windows[d.menu_window].used ? &d.windows[d.menu_window] : 0;
     switch (id) {
-    case M_PAGE_WIDGETS: case M_PAGE_WALL: case M_PAGE_RICE: open_menu_page(id, mx, my); break;
-    case M_CURSOR: d.settings.cursor_dark = !d.settings.cursor_dark; save_settings(); break;
-    case M_SETTINGS: { int i = app_by_command("settings"); if (i >= 0) launch(i); break; }
-    case M_LOCK: d.lock.locked = 1; break;
-    case M_REBOOT: case M_OFF: {
-        char why[160];
-        if (desk_power(id == M_OFF ? DESK_POWER_OFF : DESK_POWER_REBOOT, why, sizeof(why)) < 0) toast("power", why);
-        break;
-    }
-    case M_W_CLOSE: if (d.menu_window >= 0 && d.windows[d.menu_window].used) close_window(&d.windows[d.menu_window]); break;
-    case M_W_ZOOM: if (d.menu_window >= 0 && d.windows[d.menu_window].used) toggle_zoom(&d.windows[d.menu_window]); break;
+    case M_W_CLOSE: if (w) close_window(w); break;
+    case M_W_ZOOM: if (w) toggle_zoom(w); break;
     case M_W_FLOAT: d.tiling = !d.tiling; relayout(); break;
     }
 }
@@ -1127,7 +1052,7 @@ static void draw_bar(uint64_t now) {
     const char *who = desk_user();
     float chip_w = 40 + ui_text_width(f_small, who);
     d.power_x = r - chip_w;
-    int hot = d.hover_bar == 21 || (d.menu.open && d.menu.title[0] == 'p');
+    int hot = d.hover_bar == 21;
     ui_fill(g, r - chip_w, cy, chip_w, ch, hot ? C_LINE2 : C_LINE);
     ui_fill(g, r - chip_w + 1, cy + 1, chip_w - 2, ch - 2, hot ? C_HOVER : 0xff13171b);
     ui_icon(g, i14, ICON_POWER, (ui_rect){ r - chip_w + 4, cy, 20, ch }, C_AMBER);
@@ -1329,7 +1254,7 @@ static void press(void) {
     }
     if (d.mouse_y < BAR_H) {
         if (d.mouse_x < 84) { open_palette(); return; }
-        if (d.power_x > 0 && d.mouse_x >= d.power_x) { open_menu_page(M_OFF, d.power_x, BAR_H + 4); return; }
+        if (d.power_x > 0 && d.mouse_x >= d.power_x) { open_menu_page(DESK_PAGE_POWER, d.power_x, BAR_H + 4); return; }
         for (int i = 0; i < ws_count(); ++i)
             if (d.mouse_x >= ws_cell_x(i) && d.mouse_x < ws_cell_x(i) + 26) { switch_workspace(i); return; }
         if (d.mouse_x >= ws_cell_x(ws_count()) && d.mouse_x < ws_cell_x(ws_count()) + 76) {
@@ -1512,7 +1437,7 @@ static void key(const emuru_input_event *e) {
         } else if (code >= 2 && code <= 10) {               /* 1..9 */
             if (shift) send_to_workspace((int)code - 2); else switch_workspace((int)code - 2);
         } else if (code == EMURU_KEY_ENTER) {
-            launch(1);
+            launch(app_by_command("terminal"));
         } else if (code == 20) {                            /* T */
             d.tiling = !d.tiling;
             toast(d.tiling ? "tiling" : "floating", d.tiling ? "windows are arranged automatically" : "drag and resize freely");
@@ -1625,9 +1550,9 @@ int main(int argc, char **argv) {
                     else if (e->value && index >= 0)
                         open_window_menu(index, (float)d.mouse_x, (float)d.mouse_y);
                     else if (e->value && d.mouse_y >= BAR_H && !d.palette_open)
-                        open_menu_page(0, (float)d.mouse_x, (float)d.mouse_y);
+                        open_menu_page(DESK_PAGE_MAIN, (float)d.mouse_x, (float)d.mouse_y);
                     else if (e->value && d.mouse_y < BAR_H)
-                        open_menu_page(M_OFF, (float)d.mouse_x, BAR_H + 4);
+                        open_menu_page(DESK_PAGE_POWER, (float)d.mouse_x, BAR_H + 4);
                 }
                 break;
             case EMURU_INPUT_WHEEL: wheel(e->value); break;
