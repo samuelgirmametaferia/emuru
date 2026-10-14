@@ -1,91 +1,98 @@
-# Emuru two-minute portfolio demonstration
+# Emuru in three minutes
 
-This sequence is intentionally short enough to rehearse and only claims
-features exercised live by the current image.
+A demonstration you can rehearse. Every command below was run, in this order, on the current image. Each spoken line makes one claim that the screen proves at the same moment.
 
-## 0:00–0:18 — Boot
+## Before you start (once)
 
-Start the machine and let the Emuru boot card complete. Briefly explain that
-every line is a real initialization boundary: memory, authority, ObjectFS,
-VirtIO-GPU, and ring-3 entry. Do not narrate every boot test.
+- Boot with `./x.sh desktop`. Lupine (dark, tiling) is the default desktop.
+- Do one full rehearsal on a fresh image. `ark setup` claims the machine for good, so on later runs skip that step and just `ark elevate`.
+- Pick a demo password you can type without looking (8+ characters).
 
-## 0:18–0:42 — Architecture
+## 0:00 – The machine (20 s)
 
-Run:
+Press **Super**, type `tour`, press **Enter**. On the first page, press **Show the machine**.
 
-```text
-fetch
-```
+> "Emuru is an operating system I wrote from scratch. The kernel is about 43,000 lines of Rust; the C library, shell, tools and desktops are another 25,000. Nothing here comes from Linux."
 
-Say: “Emuru is an object-native operating system. This shell has no framebuffer
-pointer or ambient root privilege; it reaches the GPU, files, processes, and
-kernel inspection broker through typed capabilities.”
+## 0:20 – No root (40 s)
 
-Then run:
+Press **Super+Enter** for a terminal.
 
 ```text
-ark inspect authority
+ark setup sam
 ```
 
-## 0:42–1:02 — Shell and computation
+Type the password twice.
 
-Run:
+> "Unix has one account that can do anything. Emuru has none. I just became this machine's owner, and even I don't get unlimited power."
 
 ```text
-DEMO=emuru && echo "$DEMO runs in ring 3"
-calc (4096 * 4096) / 8 + 7
-hello capability-pipe | run /system/bin/upper
+ark lock ~/Documents
+rm ~/Documents/welcome.txt
 ```
 
-This demonstrates expansion, quoting, conditional execution, checked
-computation, two isolated processes, and a kernel pipe.
-
-## 1:02–1:28 — Tabs and persistent storage
-
-Press `Ctrl-Right` to move to the build tab, then run:
+> "I locked my own Documents folder. Now even I can't delete a file in it."
 
 ```text
+sudo
+rm ~/Documents/welcome.txt
 ```
 
-Type two short lines, press `Ctrl-S`, then `Ctrl-Q`. Run:
+> "To do it, I prove it's me. That opens a five-minute window, for this terminal only. Every refusal is written to an audit log."
 
 ```text
+kill 1
 ```
 
-Press `Ctrl-Left` to return to the original tab and show that its
-scrollback and working state remained intact.
+> "And nothing, not even the owner, can stop the process that keeps the system running. The refusal tells you why."
 
-## 1:28–1:52 — GPU and compositor
-
-Run:
+## 1:00 – It checks itself (15 s)
 
 ```text
-fps
+fsck
 ```
 
-Explain that `fps` is a separate ELF process with only a GPU adapter-query
-capability. It cannot modeset or map the framebuffer, and it does not distort
-the result with a synthetic workload. Its counter reflects frames completed by
-the compositor and presented through VirtIO-GPU fences, IOMMU DMA, and MSI-X
-completion.
+> "That just read every block on the disk, about seventeen thousand of them, and checked each against its checksum. In under two seconds."
 
-## 1:52–2:00 — Close
-
-Run:
+## 1:15 – The GPU (40 s)
 
 ```text
-status
+desk wallpaper galaxy
+app open galaxy
 ```
 
-Close with: “The interface is small, but every visible interaction crosses the
-same isolation and object boundaries that the rest of Emuru uses.”
+Press **Super+2** for an empty workspace, so the live wallpaper shows. Then **Super+1** to come back to Galaxy. Drag inside it to tilt the disc.
 
-## Capture notes
+> "Emuru has its own graphics API, called Rayleigh. That's 75,000 stars, and the GPU computes every orbit. The processor sends one number per frame, the time. It's one draw call, and the same galaxy can be the wallpaper behind every desktop."
 
-- Use `./x.sh run`; the interactive profile now matches the tested standard
-  framebuffer plus VirtIO-GPU configuration.
-- Record at 1280×800 so the fixed glyph grid stays crisp.
-- Rehearse the editor shortcut sequence once before recording.
-- Describe VirtIO-GPU as accelerated presentation, not shader-based text
-  rasterization. Glyph rasterization is currently performed by the checked
-  kernel display backend.
+## 1:55 – Desktops are apps (35 s)
+
+Click inside the terminal first, so it has the keyboard. Then run:
+
+```text
+rice harbor
+```
+
+> "The whole desktop is just a program. I swap it while everything keeps running."
+
+Wait for Harbor (light, with a dock), then:
+
+```text
+rice windows
+```
+
+> "Three different desktops, one system underneath. Apps describe themselves once, their icon, colour and the permissions they need, and every desktop reads the same description."
+
+## 2:30 – Close (30 s)
+
+Open the Tour again (Start menu or `app open tour`), go to the last page, and press **Run the self-test**. It takes about a minute, so start it while you deliver the close.
+
+> "Emuru tests itself. While I was building it, this test found four real bugs. One of them made the shell randomly lose a command's output. The test now passes all 57 checks.
+>
+> I wanted to know what an operating system would look like if nothing in it, not even its owner, had unlimited power. This is my answer, and it runs."
+
+## If something goes wrong
+
+- **Typing goes to the wrong window.** The new window took focus. Click the terminal.
+- **`ark setup` says the machine already has an owner.** You rehearsed on this image. Use `sudo` with your rehearsal password.
+- **No GPU (software rendering).** Galaxy and the live wallpaper need VirGL; skip the GPU segment. Everything else works without it.

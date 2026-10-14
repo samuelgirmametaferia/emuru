@@ -476,6 +476,16 @@ pub fn create_human(name: &str, password: &[u8], flags: u32) -> Result<u64, &'st
     };
     let home = format!("/home/{}", name);
     let _ = crate::storage::runtime::create_directory(&home);
+    // A new person gets the standard folders and a note on how their files
+    // are protected, the way any operating system's first login does.
+    for folder in ["Documents", "Pictures", "Videos", "Desktop"] {
+        let _ = crate::storage::runtime::create_directory(&format!("{}/{}", home, folder));
+    }
+    let welcome = format!(
+        "Welcome to Emuru, {}.\n\nThis home is yours alone: no other person, the machine's owner and the system\nincluded, can read it. To make a folder need your password even for you:\n\n    ark lock ~/Documents\n    ark elevate          (or: sudo)\n\nark whoami shows who you are acting as; ark audit shows what was allowed and denied.\n",
+        name
+    );
+    let _ = crate::storage::runtime::write(&format!("{}/Documents/welcome.txt", home), welcome.as_bytes(), true);
     // The home belongs to its human alone: no other principal, the owner and
     // the system included, may read it or change its guard. Sharing is an
     // explicit `ark lock --with` by that human.
