@@ -108,7 +108,7 @@ pub fn initialize_on(
             volume,
             *b"emuru-runtime-v1",
             FormatOptions {
-                journal_blocks: 128,
+                journal_blocks: 4096,
                 encrypted: false,
                 max_name_bytes: 255,
             },
@@ -134,6 +134,11 @@ pub fn initialize_on(
     );
     *root = Some(runtime);
     Ok(())
+}
+
+/// Volume statistics for `df` and the system monitor, plus the block size.
+pub fn stats() -> Option<(crate::storage::fs::FsStats, u32)> {
+    ROOT.lock().as_ref().map(|root| (root.filesystem.stats(), ROOT_BLOCK_SIZE))
 }
 
 pub fn read(path: &str) -> Result<Vec<u8>, &'static str> {
@@ -262,6 +267,20 @@ pub fn create_directory(path: &str) -> Result<(), &'static str> {
     runtime.create_directory(path).map(|_| ())
 }
 
+/// Removes a user-owned file or empty directory.
+pub fn delete(path: &str) -> Result<(), &'static str> {
+    let mut root = ROOT.lock();
+    let runtime = root.as_mut().ok_or("rootfs: unavailable")?;
+    let id = runtime.resolve(path)?;
+    if runtime.system_owned.contains(&id) {
+        return Err("rootfs: system-owned objects cannot be deleted");
+    }
+    runtime
+        .filesystem
+        .delete(&runtime.capabilities, runtime.access, id)
+        .map_err(|_| "rootfs: delete failed")
+}
+
 pub fn is_directory(path: &str) -> Result<bool, &'static str> {
     let root = ROOT.lock();
     let runtime = root.as_ref().ok_or("rootfs: unavailable")?;
@@ -384,9 +403,20 @@ impl RuntimeFileSystem {
                 Ok(())
             })
             .map_err(|_| "rootfs: package directory import failed")?;
+        let mut total = 0usize;
+        let _ = package.visit(|entry| {
+            if entry.kind == ENTRY_FILE {
+                total += 1;
+            }
+            Ok(())
+        });
+        let mut done = 0usize;
+        crate::splash::begin();
         package
             .visit(|entry| {
                 if entry.kind == ENTRY_FILE {
+                    done += 1;
+                    crate::splash::tick(done, total);
                     self.install_file(entry.path, entry.data)
                         .map_err(|_| super::package::PackageError::InvalidEntry)?;
                 }

@@ -422,3 +422,26 @@ unsafe fn config_write_unlocked(address: PciAddress, offset: u8, value: u32) {
     asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") selector, options(nostack, preserves_flags));
     asm!("out dx, eax", in("dx") 0xcfcu16, in("eax") value, options(nostack, preserves_flags));
 }
+
+/// Every function on the bus (hardware inventory).
+pub fn enumerate() -> alloc::vec::Vec<PciFunction> {
+    let mut found = alloc::vec::Vec::new();
+    find_function(|function| {
+        found.push(function);
+        false
+    });
+    found
+}
+
+/// Every function with the given vendor/device pair (e.g. several virtio-input
+/// devices).
+pub fn find_all_vendor_device(vendor_id: u16, device_id: u16) -> alloc::vec::Vec<PciFunction> {
+    let mut found = alloc::vec::Vec::new();
+    find_function(|function| {
+        if function.vendor_id == vendor_id && function.device_id == device_id {
+            found.push(function);
+        }
+        false
+    });
+    found
+}

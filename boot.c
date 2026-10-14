@@ -400,41 +400,9 @@ EFI_STATUS EFIAPI efi_main(
     }
     return EFI_SUCCESS;
 }
-// Freestanding memset implementation for the compiler/linker
-void* memset(void *dest, int val, size_t len) {
-    unsigned char *ptr = (unsigned char*)dest;
-    while (len-- > 0) {
-        *ptr++ = (unsigned char)val;
-    }
-    return dest;
-}
-// Freestanding memcpy implementation for compiler optimizations
-void* memcpy(void *dest, const void *src, size_t n) {
-    unsigned char *d = (unsigned char*)dest;
-    const unsigned char *s = (const unsigned char*)src;
-    while (n-- > 0) {
-        *d++ = *s++;
-    }
-    return dest;
-}
-
-// Freestanding memmove implementation to support overlapping memory regions
-void* memmove(void *dest, const void *src, size_t n) {
-    unsigned char *d = (unsigned char*)dest;
-    const unsigned char *s = (const unsigned char*)src;
-    if (d < s) {
-        while (n-- > 0) {
-            *d++ = *s++;
-        }
-    } else if (d > s) {
-        d += n;
-        s += n;
-        while (n-- > 0) {
-            *--d = *--s;
-        }
-    }
-    return dest;
-}
+// memset/memcpy/memmove/memcmp come from Rust compiler_builtins (rep-string
+// implementations). The previous byte-at-a-time C loops were linked into the
+// whole kernel and made every page clear and frame copy ~8-16x slower.
 
 // Freestanding MSVC __chkstk compiler built-in routine stub.
 // Since we are inside a small, flat UEFI stack environment, we can safely

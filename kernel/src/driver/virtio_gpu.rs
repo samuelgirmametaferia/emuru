@@ -238,6 +238,16 @@ struct VirtQueue {
     next_fence: u64,
     submitted_fence: u64,
     completed_fence: u64,
+    /// When false, the next command is submitted without the fence flag so the
+    /// host answers as soon as the command is decoded rather than after the GPU
+    /// finishes it. Rayleigh uses this for everything except frame pacing.
+    fence_commands: bool,
+    last_command_fenced: bool,
+    /// A command posted by `post_deferred` whose used-ring entry has not been
+    /// consumed yet (0 = none). The shared control buffer holds its response, so
+    /// `reap` must run before the buffer is reused.
+    deferred_fence: u64,
+    deferred_response_bytes: usize,
 }
 
 unsafe impl Send for VirtQueue {}
@@ -305,14 +315,19 @@ impl VirtQueue {
             next_fence: 1,
             submitted_fence: 0,
             completed_fence: 0,
+            fence_commands: true,
+            last_command_fenced: true,
+            deferred_fence: 0,
+            deferred_response_bytes: 0,
         })
     }
 
-    unsafe fn submit(
+    /// Posts the request/response chain and notifies the device without waiting.
+    unsafe fn post(
         &mut self,
         request_bytes: usize,
         response_bytes: usize,
-    ) -> Result<*mut u8, VirtioGpuError> {
+    ) -> Result<(), VirtioGpuError> {
         if request_bytes < 24
             || request_bytes > RESPONSE_OFFSET
             || response_bytes < 24
@@ -322,6 +337,7 @@ impl VirtQueue {
         {
             return Err(VirtioGpuError::InvalidResponse);
         }
+        self.reap()?;
         core::ptr::write_bytes(self.control.pointer.add(RESPONSE_OFFSET), 0, response_bytes);
         self.write_descriptor(
             0,
@@ -352,6 +368,66 @@ impl VirtQueue {
         );
         write_volatile(self.notify, CONTROL_QUEUE);
 
+        Ok(())
+    }
+
+    /// Consumes the outstanding deferred command, if any.
+    unsafe fn reap(&mut self) -> Result<(), VirtioGpuError> {
+        if self.deferred_fence == 0 {
+            return Ok(());
+        }
+        let response_bytes = self.deferred_response_bytes;
+        let fence_id = self.deferred_fence;
+        let response = self.wait_response(response_bytes)?;
+        self.deferred_fence = 0;
+        let flags = read_volatile(response.add(4) as *const u32);
+        let got = read_volatile(response.add(8) as *const u64);
+        if flags & GPU_FLAG_FENCE == 0 || got != fence_id {
+            return Err(VirtioGpuError::InvalidResponse);
+        }
+        self.completed_fence = got;
+        if read_volatile(response as *const u32) != GPU_RESP_OK_NODATA {
+            return Err(VirtioGpuError::InvalidResponse);
+        }
+        Ok(())
+    }
+
+    /// Posts a fenced command and returns immediately; the response is reaped
+    /// lazily by the next command that touches the control buffer.
+    unsafe fn submit_deferred(&mut self, request_bytes: usize) -> Result<(), VirtioGpuError> {
+        self.post(request_bytes, 24)?;
+        if self.last_command_fenced {
+            self.deferred_fence = self.submitted_fence;
+            self.deferred_response_bytes = 24;
+            Ok(())
+        } else {
+            let response = self.wait_response(24)?;
+            if read_volatile(response as *const u32) != GPU_RESP_OK_NODATA {
+                return Err(VirtioGpuError::InvalidResponse);
+            }
+            Ok(())
+        }
+    }
+
+    unsafe fn submit(
+        &mut self,
+        request_bytes: usize,
+        response_bytes: usize,
+    ) -> Result<*mut u8, VirtioGpuError> {
+        self.post(request_bytes, response_bytes)?;
+        let response = self.wait_response(response_bytes)?;
+        if self.last_command_fenced {
+            let flags = read_volatile(response.add(4) as *const u32);
+            let fence_id = read_volatile(response.add(8) as *const u64);
+            if flags & GPU_FLAG_FENCE == 0 || fence_id != self.submitted_fence {
+                return Err(VirtioGpuError::InvalidResponse);
+            }
+            self.completed_fence = fence_id;
+        }
+        Ok(response)
+    }
+
+    unsafe fn wait_response(&mut self, response_bytes: usize) -> Result<*mut u8, VirtioGpuError> {
         let expected = self.used_index.wrapping_add(1);
         let mut polls = 0usize;
         while read_volatile(self.ring.pointer.add(self.used_offset + 2) as *const u16) != expected {
@@ -371,13 +447,10 @@ impl VirtQueue {
             return Err(VirtioGpuError::InvalidResponse);
         }
         let response = self.control.pointer.add(RESPONSE_OFFSET);
-        let flags = read_volatile(response.add(4) as *const u32);
-        let fence_id = read_volatile(response.add(8) as *const u64);
-        if flags & GPU_FLAG_FENCE == 0 || fence_id != self.submitted_fence {
-            return Err(VirtioGpuError::InvalidResponse);
-        }
-        self.completed_fence = fence_id;
-        crate::trace::record(crate::trace::Event::GpuFence, fence_id);
+        crate::trace::record(
+            crate::trace::Event::GpuFence,
+            read_volatile(response.add(8) as *const u64),
+        );
         Ok(response)
     }
 
@@ -402,6 +475,7 @@ impl VirtQueue {
         if rects.is_empty() {
             return Ok(());
         }
+        self.reap()?;
         let max_rects = (self.depth as usize / 4).max(1);
         if self.depth < 4 {
             for rect in rects.iter().copied() {
@@ -588,11 +662,18 @@ impl VirtQueue {
     ) -> u64 {
         debug_assert!((24..=RESPONSE_OFFSET).contains(&request_bytes));
         debug_assert!(offset + request_bytes <= RESPONSE_OFFSET);
+        // The previous deferred response lives in the shared control buffer.
+        // A failure is left pending so the following submit reports it.
+        let _ = self.reap();
         // The control DMA region is 1 MiB so large VirGL batches fit, but most
         // commands are only tens of bytes. Clearing the entire region here made
         // every 2D transfer and flush write 1 MiB before notifying the device.
         core::ptr::write_bytes(self.control.pointer.add(offset), 0, request_bytes);
         write_volatile(self.control.pointer.add(offset) as *mut u32, command);
+        self.last_command_fenced = self.fence_commands;
+        if !self.fence_commands {
+            return 0;
+        }
         write_volatile(self.control.pointer.add(offset + 4) as *mut u32, GPU_FLAG_FENCE);
         let fence_id = self.next_fence;
         self.next_fence = self.next_fence.wrapping_add(1).max(1);
@@ -1710,4 +1791,251 @@ unsafe fn write_mmio_u64(
     }
     write_volatile(region.pointer.add(offset) as *mut u64, value);
     Ok(())
+}
+
+
+// ---------------------------------------------------------------------------
+// Raw VirGL access for the Rayleigh graphics engine.
+//
+// Rayleigh owns its own VirGL context, resources and command streams. These
+// functions expose exactly the transport operations it needs; validation of
+// what a process may name lives in `crate::rayleigh`, never here.
+// ---------------------------------------------------------------------------
+
+/// One guest-physical backing range for a host resource.
+#[derive(Debug, Clone, Copy)]
+pub struct RlBacking {
+    pub physical: u64,
+    pub bytes: u32,
+}
+
+/// Parameters of `VIRTIO_GPU_CMD_RESOURCE_CREATE_3D`.
+#[derive(Debug, Clone, Copy)]
+pub struct RlResourceDesc {
+    pub target: u32,
+    pub format: u32,
+    pub bind: u32,
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub array_size: u32,
+    pub last_level: u32,
+}
+
+/// A 3D transfer box in texels (bytes for buffers).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RlBox {
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+    pub w: u32,
+    pub h: u32,
+    pub d: u32,
+}
+
+/// Request bytes available for one SUBMIT_3D command stream.
+pub const RL_MAX_SUBMIT_DWORDS: usize = (RESPONSE_OFFSET - 64) / 4;
+
+pub fn rl_available() -> bool {
+    DEVICE
+        .lock()
+        .as_ref()
+        .is_some_and(|device| device.virgl && !device.presentation_faulted)
+}
+
+fn rl_device<R>(
+    operation: impl FnOnce(&mut VirtioGpuDevice) -> Result<R, VirtioGpuError>,
+) -> Result<R, VirtioGpuError> {
+    let mut devices = DEVICE.lock();
+    let device = devices.as_mut().ok_or(VirtioGpuError::UnsupportedDevice)?;
+    if !device.virgl {
+        return Err(VirtioGpuError::UnsupportedDevice);
+    }
+    device.queue.fence_commands = false;
+    let result = operation(device);
+    device.queue.fence_commands = true;
+    result
+}
+
+pub fn rl_create_context(context_id: u32) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe { device.queue.create_context(context_id) })
+}
+
+pub fn rl_destroy_context(context_id: u32) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe { device.queue.destroy_context(context_id) })
+}
+
+/// Makes an existing resource visible to another context (shared images).
+pub fn rl_attach_to_context(context_id: u32, resource_id: u32) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        device
+            .queue
+            .context_resource(GPU_CMD_CTX_ATTACH_RESOURCE, context_id, resource_id)
+    })
+}
+
+pub fn rl_detach_from_context(context_id: u32, resource_id: u32) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        device
+            .queue
+            .context_resource(GPU_CMD_CTX_DETACH_RESOURCE, context_id, resource_id)
+    })
+}
+
+pub fn rl_create_resource(
+    context_id: u32,
+    resource_id: u32,
+    desc: RlResourceDesc,
+) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        let queue = &mut device.queue;
+        queue.begin_context_command(GPU_CMD_RESOURCE_CREATE_3D, context_id, 72);
+        queue.write_control_u32(24, resource_id);
+        queue.write_control_u32(28, desc.target);
+        queue.write_control_u32(32, desc.format);
+        queue.write_control_u32(36, desc.bind);
+        queue.write_control_u32(40, desc.width);
+        queue.write_control_u32(44, desc.height);
+        queue.write_control_u32(48, desc.depth.max(1));
+        queue.write_control_u32(52, desc.array_size.max(1));
+        queue.write_control_u32(56, desc.last_level);
+        queue.write_control_u32(60, 0); // nr_samples
+        queue.write_control_u32(64, 0); // flags
+        queue.submit_nodata(72)?;
+        queue.context_resource(GPU_CMD_CTX_ATTACH_RESOURCE, context_id, resource_id)
+    })
+}
+
+/// Attaches scatter-gather backing. Addresses are translated through the
+/// device's IOMMU domain when one is active.
+pub fn rl_attach_backing(resource_id: u32, ranges: &[RlBacking]) -> Result<(), VirtioGpuError> {
+    const MAX_ENTRIES: usize = (RESPONSE_OFFSET - 32) / 16;
+    if ranges.is_empty() || ranges.len() > MAX_ENTRIES {
+        return Err(VirtioGpuError::InvalidPixels);
+    }
+    rl_device(|device| unsafe {
+        let domain = device._dma_domain.as_ref().map(|domain| domain.id);
+        let request = 32 + ranges.len() * 16;
+        let queue = &mut device.queue;
+        queue.begin_command(GPU_CMD_RESOURCE_ATTACH_BACKING, request);
+        queue.write_control_u32(24, resource_id);
+        queue.write_control_u32(28, ranges.len() as u32);
+        for (index, range) in ranges.iter().enumerate() {
+            let address = match domain {
+                Some(domain) => super::iommu::map(
+                    domain,
+                    PhysAddr::new(range.physical),
+                    range.bytes as usize,
+                )
+                .map_err(|_| VirtioGpuError::IommuFailure)?,
+                None => range.physical,
+            };
+            queue.write_control_u64(32 + index * 16, address);
+            queue.write_control_u32(40 + index * 16, range.bytes);
+        }
+        queue.submit_nodata(request)
+    })
+}
+
+pub fn rl_destroy_resource(context_id: u32, resource_id: u32) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        let _ = device
+            .queue
+            .context_resource(GPU_CMD_CTX_DETACH_RESOURCE, context_id, resource_id);
+        let _ = device.queue.detach_backing(resource_id);
+        device.queue.unref_resource(resource_id)
+    })
+}
+
+/// Copies guest backing into the host resource for the given box.
+pub fn rl_transfer_to_host(
+    context_id: u32,
+    resource_id: u32,
+    region: RlBox,
+    offset: u64,
+    stride: u32,
+) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        let queue = &mut device.queue;
+        queue.begin_context_command(GPU_CMD_TRANSFER_TO_HOST_3D, context_id, 72);
+        queue.write_control_u32(24, region.x);
+        queue.write_control_u32(28, region.y);
+        queue.write_control_u32(32, region.z);
+        queue.write_control_u32(36, region.w);
+        queue.write_control_u32(40, region.h);
+        queue.write_control_u32(44, region.d.max(1));
+        queue.write_control_u64(48, offset);
+        queue.write_control_u32(56, resource_id);
+        queue.write_control_u32(60, 0); // level
+        queue.write_control_u32(64, stride);
+        queue.write_control_u32(68, 0); // layer stride
+        queue.submit_nodata(72)
+    })
+}
+
+/// Deferred reaping of the frame-pacing no-op measured slower (QEMU queues the
+/// next flush behind the outstanding fence), so it is off by default.
+const DEFER_FENCED_NOOP: bool = false;
+
+/// Submits one VirGL command stream. `fenced` waits for host GPU completion.
+pub fn rl_submit(context_id: u32, dwords: &[u32], fenced: bool) -> Result<(), VirtioGpuError> {
+    if dwords.is_empty() || dwords.len() > RL_MAX_SUBMIT_DWORDS {
+        return Err(VirtioGpuError::InvalidPixels);
+    }
+    rl_device(|device| unsafe {
+        let queue = &mut device.queue;
+        queue.fence_commands = fenced;
+        let request = 32 + dwords.len() * 4;
+        queue.begin_context_command(GPU_CMD_SUBMIT_3D, context_id, request);
+        queue.write_control_u32(24, (dwords.len() * 4) as u32);
+        core::ptr::copy_nonoverlapping(
+            dwords.as_ptr(),
+            queue.control.pointer.add(32) as *mut u32,
+            dwords.len(),
+        );
+        fence(Ordering::Release);
+        if DEFER_FENCED_NOOP && fenced && dwords.len() <= 1 {
+            // The frame-pacing no-op: do not spin on the host fence timer; the
+            // next control command reaps the completion.
+            queue.submit_deferred(request)
+        } else {
+            queue.submit_nodata(request)
+        }
+    })
+}
+
+/// Points the display at a Rayleigh render target and shows `rect` of it.
+pub fn rl_set_scanout(resource_id: u32, width: u32, height: u32) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        let scanout = device.display.scanout;
+        device.queue.set_scanout(
+            scanout,
+            resource_id,
+            VirtioGpuRect { x: 0, y: 0, width, height },
+        )
+    })
+}
+
+pub fn rl_flush(resource_id: u32, rect: VirtioGpuRect) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        device.queue.flush(resource_id, rect)?;
+        device.presented_frames = device.presented_frames.saturating_add(1);
+        Ok(())
+    })
+}
+
+/// Restores the legacy 2D scanout (used if Rayleigh's owner disappears).
+pub fn rl_restore_legacy_scanout() -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        let scanout = device.display.scanout;
+        let rect = VirtioGpuRect {
+            x: 0,
+            y: 0,
+            width: device.display.width,
+            height: device.display.height,
+        };
+        let resource = device.scanout.resource_id;
+        device.queue.set_scanout(scanout, resource, rect)?;
+        device.queue.flush(resource, rect)
+    })
 }

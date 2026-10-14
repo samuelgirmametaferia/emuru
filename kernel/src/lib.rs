@@ -7,6 +7,7 @@ extern crate alloc;
 
 pub mod ark;
 pub mod display;
+pub mod events;
 pub mod driver;
 pub mod fs_service;
 pub mod gpu;
@@ -20,15 +21,21 @@ pub mod objects;
 pub mod panic;
 pub mod platform;
 pub mod process;
+pub mod rayleigh;
 pub mod scheduler;
 pub mod serial;
 pub mod shell;
+pub mod sleep;
+pub mod splash;
 pub mod storage;
+pub mod sysinfo;
 pub mod sync;
 pub mod test_harness;
 pub mod trace;
 pub mod user;
+pub mod usr;
 pub mod waitset;
+pub mod wm;
 // 1. C-compatible structs matching bootloader layouts
 #[repr(C)]
 pub struct FramebufferT {
@@ -66,7 +73,7 @@ pub struct BootInfoT {
 #[no_mangle]
 pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
     trace::record(trace::Event::KernelEntry, 0);
-    serial_log!("kernel_main: entry");
+    serial_log!("kernel_main: entry at {:#x}", kernel_main as *const () as usize);
 
     if !boot_info.is_null() && (*boot_info).magic == 0x53544C42 {
         serial_log!("kernel_main: boot_info valid");
@@ -146,6 +153,7 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
                     error
                 ),
             }
+            driver::virtio_input::probe();
             trace::phase_end(trace::BootPhase::DisplayAndDrivers);
 
             let package_size = usize::try_from((*boot_info).system_package_size)
@@ -201,6 +209,7 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
             test_harness::run_memory_tests(fb, hhdm_offset);
             serial_log!("kernel_main: test_harness done");
             }
+            rayleigh::init();
             trace::phase_begin(trace::BootPhase::Userspace);
             trace::record(trace::Event::UserspaceStart, 0);
             trace::phase_end(trace::BootPhase::Userspace);

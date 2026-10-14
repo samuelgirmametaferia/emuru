@@ -137,6 +137,7 @@ impl core::fmt::Write for StackWriter {
 pub unsafe fn run_fallback_console(title: &str, message: &str, extra: Option<&str>) -> ! {
     use core::fmt::Write;
     core::arch::asm!("cli", options(nomem, nostack, preserves_flags));
+    crate::serial_log!("EMURU PANIC: {} | {} | {}", title, message, extra.unwrap_or(""));
 
     if !GLOBAL_BOOT_INFO.is_null() {
         let fb = &(*GLOBAL_BOOT_INFO).framebuffer;

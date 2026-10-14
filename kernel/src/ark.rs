@@ -52,7 +52,7 @@ impl Write for Reply<'_> {
     }
 }
 
-pub fn request(request: &[u8], principal: PrincipalId, output: &mut [u8]) -> usize {
+pub fn request(request: &[u8], principal: PrincipalId, caller_pid: u64, output: &mut [u8]) -> usize {
     let request = core::str::from_utf8(request)
         .unwrap_or("")
         .trim_matches(|character: char| character == '\0' || character.is_ascii_whitespace());
@@ -64,7 +64,7 @@ pub fn request(request: &[u8], principal: PrincipalId, output: &mut [u8]) -> usi
         "help" => {
             let _ = write!(
                 reply,
-                "ark: status | inspect principal | inspect memory | inspect cpus | inspect scheduler | inspect authority | inspect storage | inspect drivers | inspect uptime | inspect latency"
+                "ark: status | inspect principal | inspect memory | inspect cpus | inspect scheduler | inspect authority | inspect storage | inspect drivers | inspect uptime | inspect latency | inspect process <pid> | terminate <pid>"
             );
         }
         "status" => {
@@ -144,6 +144,42 @@ pub fn request(request: &[u8], principal: PrincipalId, output: &mut [u8]) -> usi
                 average / per_us,
                 stats.max_cycles / per_us,
             );
+        }
+        _ if request.starts_with("terminate ") || request.starts_with("inspect process ") => {
+            let terminate = request.starts_with("terminate ");
+            let argument = request.rsplit(' ').next().unwrap_or("");
+            match argument.parse::<u64>() {
+                Err(_) => {
+                    let _ = write!(reply, "ark: expected a numeric pid");
+                }
+                // Containment (objects.md): a process may act on what it
+                // created, directly or transitively, and nothing else. There
+                // is no principal that can terminate arbitrary processes.
+                Ok(pid) if !crate::process::is_ancestor(caller_pid, pid) => {
+                    let _ = write!(
+                        reply,
+                        "denied: pid {} is not contained by caller pid {}; no ambient authority over other processes",
+                        pid, caller_pid
+                    );
+                }
+                Ok(pid) if terminate => match crate::process::request_termination(pid) {
+                    Ok(()) => {
+                        crate::serial_log!(
+                            "ark audit: principal={:#x} pid={} terminate pid={} approved (containment)",
+                            principal.get(),
+                            caller_pid,
+                            pid
+                        );
+                        let _ = write!(reply, "approved: pid {} terminating (contained by pid {})", pid, caller_pid);
+                    }
+                    Err(error) => {
+                        let _ = write!(reply, "ark: {}", error);
+                    }
+                },
+                Ok(pid) => {
+                    let _ = write!(reply, "pid {} is contained by caller pid {}; terminate approved by containment", pid, caller_pid);
+                }
+            }
         }
         "reboot" | "shutdown" | "mount" | "driver load" => {
             let _ = write!(

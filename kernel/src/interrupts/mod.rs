@@ -8,7 +8,7 @@ pub mod syscall;
 
 use crate::panic::run_fallback_console;
 use core::arch::global_asm;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static mut GLOBAL_CONSOLE: *mut fb_console::FallbackConsole = core::ptr::null_mut();
 static SYSTEM_TICKS: AtomicU64 = AtomicU64::new(0);
@@ -45,12 +45,17 @@ isr\vector:
     push 0 // dummy error code
     push rax; push rbx; push rcx; push rdx; push rsi; push rdi; push rbp;
     push r8; push r9; push r10; push r11; push r12; push r13; push r14; push r15;
+    // The CPU leaves RSP 8 bytes off the Win64 call alignment here (5 or 6
+    // frame words + 15 pushes). Realign explicitly: Rust code in the handler
+    // uses aligned SSE spills, and a misaligned frame turns every kernel fault
+    // report into a #GP inside the reporter itself.
     mov rcx, rsp
+    mov rbx, rsp
+    and rsp, -16
     mov rdx, \vector
     sub rsp, 32
     call common_exception_handler
-    // should not reach here
-    add rsp, 32
+    mov rsp, rbx
     pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8;
     pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax;
     add rsp, 8
@@ -70,12 +75,17 @@ isr\vector:
 8:
     push rax; push rbx; push rcx; push rdx; push rsi; push rdi; push rbp;
     push r8; push r9; push r10; push r11; push r12; push r13; push r14; push r15;
+    // The CPU leaves RSP 8 bytes off the Win64 call alignment here (5 or 6
+    // frame words + 15 pushes). Realign explicitly: Rust code in the handler
+    // uses aligned SSE spills, and a misaligned frame turns every kernel fault
+    // report into a #GP inside the reporter itself.
     mov rcx, rsp
+    mov rbx, rsp
+    and rsp, -16
     mov rdx, \vector
     sub rsp, 32
     call common_exception_handler
-    // should not reach here
-    add rsp, 32
+    mov rsp, rbx
     pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8;
     pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax;
     add rsp, 8
@@ -112,8 +122,8 @@ ISR_NO_ERR_CODE 20 // #VE Virtualization Exception
     jz 8f
     swapgs
 8:
-    // Build a complete CpuContext independently of the hardware frame. For a
-    // ring-0 interrupt the CPU omits RSP/SS; synthesize them explicitly.
+    // Build a complete CpuContext independently of the hardware frame. In
+    // long mode the CPU always pushes SS:RSP, for ring-0 interrupts too.
     sub rsp, 168
     mov [rsp + 0], r15;  mov [rsp + 8], r14;  mov [rsp + 16], r13;
     mov [rsp + 24], r12; mov [rsp + 32], r11; mov [rsp + 40], r10;
@@ -125,15 +135,6 @@ ISR_NO_ERR_CODE 20 // #VE Virtualization Exception
     mov rax, [r11 + 0];  mov [rsp + 128], rax
     mov rax, [r11 + 8];  mov [rsp + 136], rax
     mov rax, [r11 + 16]; mov [rsp + 144], rax
-    test byte ptr [rsp + 136], 3
-    jnz 1f
-    lea rax, [r11 + 24]
-    mov [rsp + 152], rax
-    xor eax, eax
-    mov ax, ss
-    mov [rsp + 160], rax
-    jmp 2f
-1:
     mov rax, [r11 + 24]; mov [rsp + 152], rax
     mov rax, [r11 + 32]; mov [rsp + 160], rax
 2:
@@ -144,19 +145,21 @@ ISR_NO_ERR_CODE 20 // #VE Virtualization Exception
     call \handler
     mov rsp, r12
 
-    // Construct a fresh IRET frame on the selected target stack. This changes
-    // kernel stacks correctly as well as returning across ring boundaries.
+    // Construct a fresh IRET frame for the selected target. Long-mode iretq
+    // always pops RIP, CS, RFLAGS, RSP and SS, so the frame is five words
+    // even for a ring-0 target; a three-word frame made iretq load RSP/SS
+    // from whatever lay above the target stack (RSP=0 on a fresh idle stack).
+    // A ring-0 target's frame goes just below its own stack pointer, which
+    // also switches kernel stacks; a ring-3 frame reuses the hardware slot.
     mov rdx, rsp
     test byte ptr [rdx + 136], 3
     jnz 3f
     mov rcx, [rdx + 152]
-    sub rcx, 24
-    mov rax, [rdx + 128]; mov [rcx + 0], rax
-    mov rax, [rdx + 136]; mov [rcx + 8], rax
-    mov rax, [rdx + 144]; mov [rcx + 16], rax
-    jmp 4f
+    sub rcx, 40
+    jmp 5f
 3:
     lea rcx, [rdx + 168]
+5:
     mov rax, [rdx + 128]; mov [rcx + 0], rax
     mov rax, [rdx + 136]; mov [rcx + 8], rax
     mov rax, [rdx + 144]; mov [rcx + 16], rax
@@ -378,6 +381,37 @@ impl core::fmt::Write for StackWriter {
     }
 }
 
+/// Set by the first kernel-mode fault; any later kernel fault (including one
+/// raised by the reporter itself) only prints the raw line and halts.
+static FAULT_REPORTING: AtomicBool = AtomicBool::new(false);
+
+unsafe fn raw_hex(value: u64) {
+    let mut digits = [0u8; 18];
+    digits[0] = b'0';
+    digits[1] = b'x';
+    let mut index = 0;
+    while index < 16 {
+        let nibble = ((value >> ((15 - index) * 4)) & 0xf) as u8;
+        digits[2 + index] = if nibble < 10 { b'0' + nibble } else { b'a' + nibble - 10 };
+        index += 1;
+    }
+    crate::panic::serial_write_bytes(&digits);
+}
+
+unsafe fn raw_fault_line(prefix: &[u8], vector: u64, error: u64, rip: u64, cr2: u64, rsp: u64) {
+    crate::panic::serial_write_bytes(prefix);
+    raw_hex(vector);
+    crate::panic::serial_write_bytes(b" error=");
+    raw_hex(error);
+    crate::panic::serial_write_bytes(b" rip=");
+    raw_hex(rip);
+    crate::panic::serial_write_bytes(b" cr2=");
+    raw_hex(cr2);
+    crate::panic::serial_write_bytes(b" rsp=");
+    raw_hex(rsp);
+    crate::panic::serial_write_bytes(b"\n");
+}
+
 #[no_mangle]
 pub unsafe extern "win64" fn common_exception_handler(context: *mut ExceptionContext, vector: u64) {
     use core::fmt::Write;
@@ -435,6 +469,29 @@ pub unsafe extern "win64" fn common_exception_handler(context: *mut ExceptionCon
         return;
     }
 
+    // Kernel-mode fault: the system is going down. Emit the essentials with
+    // raw port writes first (no formatting, no locks, no allocation) so the
+    // original fault is always recorded, and refuse to re-enter the reporter:
+    // a fault raised while reporting a fault halts this CPU instead of looping
+    // on the IST stack forever.
+    let mut cr2: u64;
+    core::arch::asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags));
+    let nested = FAULT_REPORTING.swap(true, Ordering::AcqRel);
+    raw_fault_line(
+        if nested { b"\n!!! NESTED KERNEL FAULT vector=" } else { b"\n!!! KERNEL FAULT vector=" },
+        vector,
+        (*context).error_code,
+        (*context).rip,
+        cr2,
+        (*context).rsp,
+    );
+    if nested {
+        let _ = crate::panic::serial_write_bytes(b"!!! fault while reporting a fault: CPU halted\n");
+        loop {
+            core::arch::asm!("cli; hlt", options(nomem, nostack));
+        }
+    }
+
     let mut msg_writer = StackWriter::new();
     let _ = core::write!(
         msg_writer,
@@ -447,8 +504,6 @@ pub unsafe extern "win64" fn common_exception_handler(context: *mut ExceptionCon
     let mut ext_writer = StackWriter::new();
 
     if vector == 14 {
-        let mut cr2: u64;
-        core::arch::asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags));
         let _ = core::write!(ext_writer, "Fault Address (CR2): 0x{:016X}\n", cr2);
     }
 
@@ -565,8 +620,13 @@ pub unsafe extern "C" fn timer_handler_rust(ctx_ptr: *mut crate::objects::CpuCon
     let _trace = crate::trace::PairGuard::new(
         crate::trace::Event::InterruptEnter, crate::trace::Event::InterruptExit, 32,
     );
+    crate::scheduler::percpu::note_kernel_entry();
     let tick = SYSTEM_TICKS.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     apic::lapic_eoi();
+    crate::sleep::on_tick();
+    if crate::scheduler::percpu::try_cpu_id() == Some(0) {
+        crate::driver::virtio_input::poll();
+    }
 
     if !crate::scheduler::preemption_enabled() {
         return;
@@ -579,6 +639,12 @@ pub unsafe extern "C" fn timer_handler_rust(ctx_ptr: *mut crate::objects::CpuCon
     // thread dispatch to such a CPU arrives through the explicit reschedule
     // IPI instead.
     if crate::scheduler::percpu::current_task(cpu_id).is_none() {
+        return;
+    }
+    // A pending capability-authorised termination takes effect at the first
+    // user-mode tick, so a process spinning without syscalls still stops.
+    if (*ctx_ptr).cs & 3 == 3 && crate::process::take_current_termination() {
+        crate::interrupts::syscall::terminate_current_killed(ctx_ptr);
         return;
     }
     // A modest fixed quantum until the local APIC timer becomes deadline-mode.

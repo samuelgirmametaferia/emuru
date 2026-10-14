@@ -8,7 +8,7 @@ only fixed-size writes to per-CPU rings.
 
 ## Capture and report
 
-In `emsh`:
+In the shell (the `trace` tool needs the trace-read right, which pid 1 hands down to shells and the shell grants only to `trace`):
 
 ```text
 trace export /data/latency.bin
@@ -46,7 +46,7 @@ For a targeted retained capture, build the benchmark-only image with
 `./x.sh trace-build`. It uses eight 262,144-record rings (64 MiB of zero-filled
 BSS), enough for more than 100,000 begin/end pairs on one CPU. Ordinary builds
 retain 64 compact 256-record rings (512 KiB total). The trace CPU-count query
-keeps `emsh` export compatible with both layouts.
+keeps `trace export` compatible with both layouts.
 
 Boot emits `boot-phase: id=N cycles=N` for memory, interrupts, display/drivers,
 storage, scheduler, SMP, and userspace handoff. The same begin/end records are

@@ -1,61 +1,45 @@
 {
   "format": 1,
   "entries": [
-    { "type": "directory", "path": "/system", "owner": "system" },
-    { "type": "directory", "path": "/system/bin", "owner": "system" },
-    { "type": "directory", "path": "/system/drivers", "owner": "system" },
-    { "type": "directory", "path": "/system/sdk", "owner": "system" },
-    { "type": "directory", "path": "/home", "owner": "user" },
-    { "type": "directory", "path": "/home/system", "owner": "user" },
-    { "type": "directory", "path": "/data", "owner": "user" },
     {
-      "type": "file",
-      "path": "/system/emsh",
-      "source": "kernel/user-bin/system_shell.elf",
-      "owner": "system",
-      "executable": true
+      "type": "directory",
+      "path": "/system",
+      "owner": "system"
     },
     {
-      "type": "file",
-      "path": "/system/bin/hello",
-      "source": "kernel/user-bin/hello.elf",
-      "owner": "system",
-      "executable": true
+      "type": "directory",
+      "path": "/system/bin",
+      "owner": "system"
     },
     {
-      "type": "file",
-      "path": "/system/bin/upper",
-      "source": "kernel/user-bin/upper.elf",
-      "owner": "system",
-      "executable": true
+      "type": "directory",
+      "path": "/system/apps",
+      "owner": "system"
     },
     {
-      "type": "file",
-      "path": "/system/bin/crash",
-      "source": "kernel/user-bin/crash.elf",
-      "owner": "system",
-      "executable": true
+      "type": "directory",
+      "path": "/system/drivers",
+      "owner": "system"
     },
     {
-      "type": "file",
-      "path": "/system/bin/fps",
-      "source": "kernel/user-bin/fps.elf",
-      "owner": "system",
-      "executable": true
+      "type": "directory",
+      "path": "/system/sdk",
+      "owner": "system"
     },
     {
-      "type": "file",
-      "path": "/system/bin/media",
-      "source": "kernel/user-bin/media.elf",
-      "owner": "system",
-      "executable": true
+      "type": "directory",
+      "path": "/home",
+      "owner": "user"
     },
     {
-      "type": "file",
-      "path": "/system/bin/libc-demo",
-      "source": "kernel/user-bin/libc-demo.elf",
-      "owner": "system",
-      "executable": true
+      "type": "directory",
+      "path": "/home/system",
+      "owner": "user"
+    },
+    {
+      "type": "directory",
+      "path": "/data",
+      "owner": "user"
     },
     {
       "type": "file",

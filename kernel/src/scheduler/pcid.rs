@@ -161,9 +161,31 @@ fn note_seen(pcid: usize, generation: u64) {
     slot.pcid.store(pcid as u16, Ordering::Release);
 }
 
+/// The boot (kernel-only) root. A CPU with no scheduled thread runs on it, so
+/// a CPU going idle never keeps a dead process's page tables loaded.
+static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
+
+pub fn kernel_root() -> u64 {
+    KERNEL_ROOT.load(Ordering::Acquire)
+}
+
+/// True while any CPU has `root` (address bits) loaded in CR3.
+pub fn root_in_use(root: u64) -> bool {
+    let root = root & CR3_ADDRESS_MASK;
+    ACTIVE_ROOT
+        .iter()
+        .any(|slot| slot.load(Ordering::Acquire) & CR3_ADDRESS_MASK == root)
+}
+
 pub unsafe fn register_current(cpu: usize) {
     let mut current: u64;
     core::arch::asm!("mov {}, cr3", out(reg) current, options(nomem, nostack, preserves_flags));
+    let _ = KERNEL_ROOT.compare_exchange(
+        0,
+        current & CR3_ADDRESS_MASK,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    );
     if let Some(slot) = ACTIVE_ROOT.get(cpu) {
         slot.store(
             current & (CR3_ADDRESS_MASK | CR3_PCID_MASK),

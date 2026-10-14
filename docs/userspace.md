@@ -1,30 +1,32 @@
-# Emuru Userspace v1
+# Emuru Userspace v2
 
-Emuru now boots a persistent ring-3 system shell and launches ordinary ELF64
-applications as independent scheduled processes. This is a vertical slice of
-the native object model; it is not a POSIX emulation layer.
+Emuru boots a supervising first process and runs ordinary ELF64 programs
+(built against libemuru, its C library) as independent scheduled processes.
+This is the native object model, not a POSIX emulation layer.
 
 ## Runtime graph
 
 ```text
-system shell (ring 3, first production task)
-  |-- ProcessLauncher capability -> spawn / wait / reap
-  |-- RootNamespace capability   -> open ObjectFS node
-  |-- FileHandle capabilities    -> explicit read/write offset
-  |-- Pipe capabilities          -> bounded read/write endpoints
-  |-- Display/Input/Console/Ark capabilities
+/system/init (pid 1 with a GPU; /system/console without one)
+  |-- holds the root of authority: files, launcher, GPU, input, ark (+ trace read)
   |
-  +-- /system/bin/hello (ProcessObject + AddressSpaceObject + Task)
-          stdout PipeObject
-  +-- /system/bin/upper (separate process; delegated stdin read endpoint)
-  +-- /system/bin/crash (fault-containment probe)
+  +-- /system/rices/<rice>/desktop      files, launcher, GPU, input, ark
+        +-- /system/apps/terminal       + trace read (handed down, never minted)
+              +-- /system/bin/sh        the one shell (also under the console)
+                    +-- /system/bin/ls, grep, ...   files only
+                    +-- /system/bin/trace           + ark with trace read
+                    +-- /system/apps/<gui app>      files, GPU, input, launcher, ark
 ```
 
-Every process has a private address space, a fixed-capacity capability space,
-a stable principal, a parent relationship, and a task-owned 32 KiB privileged
-stack. ELF segments receive their declared permissions; writable-executable
-segments are rejected. A separate bootstrap page carries only explicitly issued
-capabilities and arguments into the new process.
+Each arrow is a spawn that delegates an explicit subset of the parent's
+capabilities. A right can be passed down or dropped, never created. Every
+process has a private address space, a fixed-capacity capability space, a
+stable principal, a parent (its containment), and a task-owned privileged
+stack. ELF segments get their declared permissions, and writable-executable
+segments are rejected. The bootstrap page (`AppBootstrap`, version 2) carries
+only the issued capabilities plus an `ext` block with the argument string and
+the parent's environment (`PWD`, `PATH`, exported variables), which the C
+runtime turns into `argv`/`environ`.
 
 ## Syscall contract
 
@@ -48,36 +50,34 @@ arenas are not held across policy checks, copies, ObjectFS work, or IPC.
 
 ## Process and resource lifetime
 
-`spawn` loads an executable from the authorized `/system/bin` namespace,
-creates its objects, and enqueues its main task. `wait` parks the calling task
-without polling. Exit or a contained fault writes the result into the saved
-waiter context and makes it runnable. `reap` is separate and explicit: after the
-result is observed it returns the child's user pages, page tables, kernel stack,
-FPU state, process slot, task slot, and IPC endpoints.
+`spawn` loads an executable from `/system/bin` (tools), `/system/apps` (GUI
+programs) or `/system/rices/<name>/desktop`. It creates the process objects,
+enqueues the main task, and returns three things to the parent: the child's
+pid, the read end of its stdout pipe, and a **process-control capability**
+naming exactly that child. `wait` parks the caller without polling. Exit or
+a contained fault records the result. `reap` is separate and explicit: it
+returns the child's pages, page tables, kernel stack, FPU state and slots. It
+waits, briefly, until no CPU is still returning through the dead thread's
+stack.
+
+Termination is never ambient. A parent ends a child with its process-control
+capability (shell `Ctrl-C`, `kill %1`). Anything else goes through the ark
+broker (`terminate <pid>`), which approves only processes inside the
+caller's own containment. When a process dies, its children are re-parented
+to pid 1, which reaps them, and its pipe endpoints close, so readers see
+end-of-stream at once.
 
 Capability close advances the per-slot generation immediately. Pipe endpoints
-are reference counted; transfer requires a dedicated transfer right and grants
-the recipient read-only authority, never the parent's transfer right. The pipe
-buffer is reclaimed after the last reader and writer close. File handles are
-also reclaimed on close. Stable authority records are intentionally retained
-for now so concurrent stale-token checks never dereference freed policy memory;
-epoch-based authority-record reclamation is a later memory-footprint refinement.
+are reference counted, and transferring one moves read authority, never the
+parent's transfer right.
 
-## Current shell-visible slice
+## The shell and tools
 
-- `hello text` or `run /system/bin/hello text` launches and waits for a child.
-- `hello text | run /system/bin/upper` connects two separate processes through
-  a bounded `PipeObject` and transfers only the input-read capability.
-- `hello text > /home/system/result.txt` writes pipe output through a writable
-  `FileHandleObject` into ObjectFS.
-- `cat /home/system/result.txt` reads through a read-only file handle with
-  explicit offsets.
-- `run /system/bin/crash` produces a contained #UD result and leaves the shell
-  alive.
-
-Pipelines are deliberately limited to two external stages in v1, output
-redirection is truncating `>` only, and paths must be absolute. These limits are
-visible syntax contracts, not hidden guesses.
+`/system/bin/sh` serves every terminal: pipelines of up to 12 stages,
+`< > >> 2>&1`, `&& || ; &`, quoting, `$VAR ${VAR:-x} $(cmd) $((expr))`,
+globbing, `if/for/while`, aliases, history and Tab completion. About 65 tools
+cover files, text and system inspection, and state-reporting tools offer
+`--json` for agents. See [shell.md](shell.md).
 
 ## Verification
 
@@ -91,9 +91,7 @@ redirection/readback.
 
 ## Honest boundary
 
-The production ObjectFS service currently uses the real ObjectFS v2 format and
-transaction paths over a bounded RAM block object. Files and executable loading
-are real within a boot, but persistence across reboot requires the native block
-transport to replace that RAM backend. There is not yet general thread
-create/join, signals/job control, arbitrary pipeline depth, dynamic linking, or
-an ABI compatibility library.
+There is no general thread create/join, no signals (termination is the only
+control operation), no dynamic linking, and no POSIX compatibility layer. The
+shell's stdin forwarding is line-based (cooked), so full-screen programs that
+need raw keys inside the shell are not supported yet.

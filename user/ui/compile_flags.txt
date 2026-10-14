@@ -1,0 +1,3 @@
+-I../../libc/include
+-std=c11
+-ffreestanding

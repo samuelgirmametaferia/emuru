@@ -10,10 +10,12 @@ use crate::process::CreatedProcess;
 
 pub const IMAGE_CODE_ADDRESS: u64 = USER_ADDRESS_BASE + 0x0100_0000;
 pub const IMAGE_DATA_ADDRESS: u64 = USER_ADDRESS_BASE + 0x0120_0000;
-pub const IMAGE_STACK_ADDRESS: u64 = USER_ADDRESS_BASE + 0x0140_0000;
-pub const IMAGE_BOOTSTRAP_ADDRESS: u64 = USER_ADDRESS_BASE + 0x0160_0000;
+/// Stack and bootstrap live 8 GiB above the image so large ELF data/BSS
+/// segments can never collide with them.
+pub const IMAGE_STACK_ADDRESS: u64 = USER_ADDRESS_BASE + 0x2_0000_0000;
+pub const IMAGE_BOOTSTRAP_ADDRESS: u64 = USER_ADDRESS_BASE + 0x2_1000_0000;
 const PAGE_SIZE: usize = 4096;
-const MAX_ELF_SEGMENT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_ELF_SEGMENT_BYTES: u64 = 256 * 1024 * 1024;
 
 pub struct FlatImage<'a> {
     pub code: &'a [u8],

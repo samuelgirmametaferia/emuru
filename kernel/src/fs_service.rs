@@ -14,6 +14,7 @@ pub const FS_WRITE_OPERATION: u8 = 3;
 pub const FS_LIST_OPERATION: u8 = 4;
 pub const FS_MKDIR_OPERATION: u8 = 5;
 pub const FS_IS_DIRECTORY_OPERATION: u8 = 6;
+pub const FS_DELETE_OPERATION: u8 = 7;
 pub const ROOT_OPEN_RIGHT: u64 = 1 << 0;
 pub const ROOT_LIST_RIGHT: u64 = 1 << 1;
 pub const ROOT_CREATE_RIGHT: u64 = 1 << 2;
@@ -100,6 +101,10 @@ pub fn list(path: &str, output: &mut [u8]) -> Result<usize, &'static str> {
 
 pub fn create_directory(path: &str) -> Result<(), &'static str> {
     crate::storage::runtime::create_directory(path)
+}
+
+pub fn delete(path: &str) -> Result<(), &'static str> {
+    crate::storage::runtime::delete(path)
 }
 
 pub fn is_directory(path: &str) -> Result<bool, &'static str> {

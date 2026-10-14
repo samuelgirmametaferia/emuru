@@ -159,8 +159,17 @@ pub const SYSCALL_CAPABILITY_CLOSE: u64 = 8;
 pub const SYSCALL_SURFACE_CONTROL: u64 = 9;
 pub const SYSCALL_WAITSET_CONTROL: u64 = 10;
 pub const SYSCALL_TRACE_CONTROL: u64 = 11;
+/// Desktop-era syscalls use `rdi = operation, rsi = argument,
+/// r10 = request pointer, r8 = request length`.
+pub const SYSCALL_RAYLEIGH: u64 = 12;
+pub const SYSCALL_WINDOW: u64 = 13;
+pub const SYSCALL_MEMORY: u64 = 14;
+pub const SYSCALL_TIME: u64 = 15;
+pub const SYSCALL_SYSTEM: u64 = 16;
 pub const MAX_SYSCALL_BUFFER: usize = 4096;
 const MAX_FILE_TRANSFER: usize = 128 * 1024;
+/// Directory listings: up to 512 records of 140 bytes.
+const MAX_LIST_BYTES: usize = 512 * 140;
 
 const ERR_UNKNOWN_SYSCALL: u64 = (-38i64) as u64;
 const ERR_INVALID_ARGUMENT: u64 = (-22i64) as u64;
@@ -174,10 +183,29 @@ const ERR_BROKEN_PIPE: u64 = (-32i64) as u64;
 /// `rax=number, rdi=capability, rsi=operation, rdx=required rights,
 /// r10=user buffer, r8=length, r9=authenticated principal`.
 ///
+/// Ends the current process after a capability-authorised termination.
+pub unsafe fn terminate_current_killed(ctx_ptr: *mut CpuContext) {
+    crate::process::mark_killed();
+    let cpu_id = crate::scheduler::percpu::cpu_id();
+    if crate::scheduler::current_task_is_process_thread(cpu_id) {
+        crate::scheduler::terminate_current_from_context(cpu_id, ctx_ptr);
+    } else {
+        return_current_user_to_kernel(&mut *ctx_ptr, crate::process::KILLED_STATUS);
+    }
+}
+
 /// No argument is inferred from object type or from the user address.
 #[no_mangle]
 pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
     let ctx = &mut *ctx_ptr;
+    crate::scheduler::percpu::note_kernel_entry();
+    if crate::process::teardown_pending() {
+        crate::process::run_deferred_teardown();
+    }
+    if crate::process::take_current_termination() {
+        terminate_current_killed(ctx_ptr);
+        return;
+    }
     let syscall_number = ctx.rax;
     let _syscall_trace = crate::trace::PairGuard::new(
         crate::trace::Event::SyscallEnter,
@@ -359,7 +387,13 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             if ctx.rax > 0 && ctx.rax < (1u64 << 63) {
                 crate::trace::input_delivered(ctx.rax as usize);
             }
-            if ctx.rax == 0 && crate::input::park_current(ctx_ptr) {
+            // INPUT_READ blocks until a byte arrives; INPUT_EVENT polls and
+            // returns 0 so a caller can interleave other work (the console
+            // drains its shell between keystrokes).
+            if ctx.rax == 0
+                && ctx.rsi as u8 != crate::input::INPUT_EVENT_OPERATION
+                && crate::input::park_current(ctx_ptr)
+            {
                 return;
             }
         }
@@ -400,7 +434,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 .map_err(|_| ERR_BAD_ADDRESS)?;
                 crate::memory::copy_from_user(space, &mut request[..length], ctx.r10)
                     .map_err(|_| ERR_BAD_ADDRESS)?;
-                let written = crate::ark::request(&request[..length], subject, &mut response[..length]);
+                let written = crate::ark::request(&request[..length], subject, process.pid, &mut response[..length]);
                 #[cfg(feature = "syscall-trace")]
                 crate::serial_log!(
                     "ark request: pid={} principal={:#x} response={} bytes",
@@ -597,6 +631,73 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 return;
             };
             let operation = ctx.rsi as u8;
+            if operation == crate::init::PROCESS_KILL_OPERATION {
+                // The token is a process-control capability naming the target:
+                // termination is ordinary capability use, not a pid lookup.
+                ctx.rax = if ctx.rdx != crate::init::PROCESS_CONTROL_TERMINATE_RIGHT {
+                    ERR_INVALID_ARGUMENT
+                } else {
+                    match crate::process::current_handle()
+                        .ok_or("no current process")
+                        .and_then(|holder| {
+                            crate::process::authorize_control(holder, token, ctx.rdx)
+                        })
+                        .and_then(crate::process::request_termination)
+                    {
+                        Ok(()) => 0,
+                        Err(_) => ERR_PERMISSION,
+                    }
+                };
+                return;
+            }
+            if operation == crate::init::PROCESS_PIPE_OPERATION {
+                if ctx.rdx != crate::init::PROCESS_SPAWN_RIGHT || ctx.r8 != 16 {
+                    ctx.rax = ERR_INVALID_ARGUMENT;
+                    return;
+                }
+                let authorized = crate::process::with_current_access(|process, space| {
+                    crate::process::authorize_process_control(
+                        process,
+                        token,
+                        subject,
+                        operation,
+                        crate::objects::Rights::from_bits(crate::init::PROCESS_SPAWN_RIGHT),
+                    )
+                    .map_err(|_| ERR_PERMISSION)?;
+                    crate::memory::validate_user_range(
+                        space,
+                        ctx.r10,
+                        16,
+                        crate::objects::UserAccess::Write,
+                    )
+                    .map_err(|_| ERR_BAD_ADDRESS)
+                });
+                if !matches!(authorized, Some(Ok(()))) {
+                    ctx.rax = authorized.and_then(Result::err).unwrap_or(ERR_PERMISSION);
+                    return;
+                }
+                let Some(current) = crate::process::current_handle() else {
+                    ctx.rax = ERR_PERMISSION;
+                    return;
+                };
+                let Ok((read, write)) = crate::ipc::create_for_processes(current, current) else {
+                    ctx.rax = ERR_INVALID_ARGUMENT;
+                    return;
+                };
+                let mut tokens = [0u8; 16];
+                tokens[..8].copy_from_slice(&read.raw().to_le_bytes());
+                tokens[8..].copy_from_slice(&write.raw().to_le_bytes());
+                let copied = crate::process::with_current_access(|_, space| {
+                    crate::memory::copy_to_user(space, ctx.r10, &tokens)
+                        .map_err(|_| ERR_BAD_ADDRESS)
+                });
+                ctx.rax = match copied {
+                    Some(Ok(())) => 0,
+                    Some(Err(error)) => error,
+                    None => ERR_PERMISSION,
+                };
+                return;
+            }
             let required = match operation {
                 crate::init::PROCESS_SPAWN_OPERATION
                     if ctx.rdx == crate::init::PROCESS_SPAWN_RIGHT =>
@@ -636,7 +737,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     crate::objects::UserAccess::Write,
                 )
                 .map_err(|_| ERR_BAD_ADDRESS)?;
-                crate::memory::copy_from_user(space, &mut request_bytes, ctx.r10)
+                crate::memory::copy_from_user(space, &mut request_bytes[..request_size], ctx.r10)
                     .map_err(|_| ERR_BAD_ADDRESS)
             });
             if !matches!(checked, Some(Ok(()))) {
@@ -655,7 +756,8 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     ctx.rax = ERR_PERMISSION;
                     return;
                 };
-                if crate::init::spawn(parent, &mut request).is_err() {
+                if let Err(error) = crate::init::spawn(parent, &mut request) {
+                    crate::serial_log!("spawn rejected: {}", error);
                     ctx.rax = ERR_INVALID_ARGUMENT;
                     return;
                 }
@@ -664,7 +766,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     request,
                 );
                 let copied = crate::process::with_current_access(|_, space| {
-                    crate::memory::copy_to_user(space, ctx.r10, &request_bytes)
+                    crate::memory::copy_to_user(space, ctx.r10, &request_bytes[..request_size])
                         .map_err(|_| ERR_BAD_ADDRESS)
                 });
                 ctx.rax = match copied {
@@ -868,8 +970,11 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     crate::fs_service::FS_LIST_OPERATION
                         | crate::fs_service::FS_MKDIR_OPERATION
                         | crate::fs_service::FS_IS_DIRECTORY_OPERATION
+                        | crate::fs_service::FS_DELETE_OPERATION
                 ) {
-                    let required_right = if operation == crate::fs_service::FS_MKDIR_OPERATION {
+                    let required_right = if operation == crate::fs_service::FS_MKDIR_OPERATION
+                        || operation == crate::fs_service::FS_DELETE_OPERATION
+                    {
                         crate::fs_service::ROOT_CREATE_RIGHT
                     } else {
                         crate::fs_service::ROOT_LIST_RIGHT
@@ -923,6 +1028,8 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                         crate::fs_service::create_directory(path)
                             .map(|_| 0)
                             .unwrap_or(ERR_INVALID_ARGUMENT)
+                    } else if operation == crate::fs_service::FS_DELETE_OPERATION {
+                        crate::fs_service::delete(path).map(|_| 0).unwrap_or(ERR_PERMISSION)
                     } else if operation == crate::fs_service::FS_IS_DIRECTORY_OPERATION {
                         crate::fs_service::is_directory(path)
                             .map(|directory| directory as u64)
@@ -932,13 +1039,14 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                             ctx.rax = ERR_INVALID_ARGUMENT;
                             return;
                         };
-                        if output_bytes == 0 || output_bytes > MAX_SYSCALL_BUFFER {
+                        if output_bytes == 0 || output_bytes > MAX_LIST_BYTES {
                             ctx.rax = ERR_INVALID_ARGUMENT;
                             return;
                         }
-                        let mut output = [0u8; MAX_SYSCALL_BUFFER];
+                        let mut output = alloc::vec![0u8; output_bytes];
                         let listed = crate::fs_service::list(path, &mut output[..output_bytes]);
                         match listed {
+                            Ok(0) => 0,
                             Ok(count) => {
                                 let copied = crate::process::with_current_access(|_, space| {
                                     crate::memory::validate_user_range(
@@ -1389,6 +1497,30 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             } else {
                 ERR_PERMISSION
             };
+        }
+        SYSCALL_RAYLEIGH => {
+            ctx.rax = crate::rayleigh::syscall(ctx.rdi, ctx.r10, ctx.r8);
+        }
+        SYSCALL_WINDOW => crate::wm::syscall(ctx_ptr),
+        SYSCALL_MEMORY => {
+            ctx.rax = crate::usr::memory_syscall(ctx.rdi, ctx.rsi);
+        }
+        SYSCALL_TIME => match ctx.rdi {
+            0 => ctx.rax = crate::sleep::now_us(),
+            1 => crate::sleep::block(ctx_ptr, None, ctx.rsi),
+            2 => {
+                ctx.rax = 0;
+                let cpu = crate::scheduler::percpu::cpu_id();
+                if crate::scheduler::has_runnable_peer(cpu) {
+                    crate::scheduler::reschedule_from_interrupt(cpu, ctx_ptr);
+                }
+            }
+            3 => ctx.rax = crate::platform::rtc::unix_seconds(),
+            4 => ctx.rax = crate::scheduler::cycles_per_us(),
+            _ => ctx.rax = ERR_INVALID_ARGUMENT,
+        },
+        SYSCALL_SYSTEM => {
+            ctx.rax = crate::sysinfo::syscall(ctx.rdi, ctx.rsi, ctx.r10, ctx.r8);
         }
         _ => ctx.rax = ERR_UNKNOWN_SYSCALL,
     }

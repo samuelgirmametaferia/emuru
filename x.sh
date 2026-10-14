@@ -2,14 +2,31 @@
 set -e
 
 # Environment paths setup
-LLVM_PREFIX="$(brew --prefix llvm)"
-export LDFLAGS="-L${LLVM_PREFIX}/lib"
-export CPPFLAGS="-I${LLVM_PREFIX}/include"
-CLANG_BIN="${LLVM_PREFIX}/bin/clang"
-LLVM_AR="${LLVM_PREFIX}/bin/llvm-ar"
-LLD_LINK="$(brew --prefix lld)/bin/lld-link"
-LD_LLD="$(brew --prefix lld)/bin/ld.lld"
+if command -v brew >/dev/null 2>&1; then
+    LLVM_PREFIX="$(brew --prefix llvm)"
+    export LDFLAGS="-L${LLVM_PREFIX}/lib"
+    export CPPFLAGS="-I${LLVM_PREFIX}/include"
+    CLANG_BIN="${LLVM_PREFIX}/bin/clang"
+    LLVM_AR="${LLVM_PREFIX}/bin/llvm-ar"
+    LLD_LINK="$(brew --prefix lld)/bin/lld-link"
+    LD_LLD="$(brew --prefix lld)/bin/ld.lld"
+else
+    # Linux hosts: the distribution LLVM toolchain provides every tool.
+    CLANG_BIN="$(command -v clang)"
+    LLVM_AR="$(command -v llvm-ar)"
+    LLD_LINK="$(command -v lld-link)"
+    LD_LLD="$(command -v ld.lld)"
+fi
 WASM_LD="$(command -v wasm-ld)"
+# The kernel needs build-std, which requires a nightly toolchain.
+if command -v rustup >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/rustup" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+    CARGO="cargo +${EMURU_RUST_TOOLCHAIN:-nightly}"
+    RUSTUP="rustup"
+else
+    CARGO="cargo"
+    RUSTUP="true"
+fi
 run_project() {
     if [ ! -f "build/emuru-system.img" ]; then
         echo "Error: build/emuru-system.img not found. Please build the project first."
@@ -245,134 +262,92 @@ build_project() {
         mkdir build
     fi
 
-    echo "--- 0. Building Ring-3 System Shell ---"
-    mkdir -p kernel/user-bin
-    echo "--- 0.1 Building libemuru and libc demo ---"
-    for source in libc/src/crt0.c libc/src/syscall.c libc/src/string.c libc/src/stdlib.c libc/src/unistd.c libc/src/stdio.c; do
-      object="build/$(basename "${source%.c}").o"
-      $CLANG_BIN -target x86_64-unknown-none-elf -std=c11 -O2 \
-        -ffreestanding -fno-builtin -fno-stack-protector -fno-pic \
-        -mcmodel=large -mno-red-zone -Wall -Wextra -I libc/include \
-        -c "$source" -o "$object"
+    echo "--- 0. Building Ring-3 userspace (libemuru, tools, apps, rices) ---"
+    echo "--- 0.1 Building libemuru (ISO C library + Emuru object API) ---"
+    USER_CFLAGS=(-target x86_64-unknown-none-elf -std=c11 -O2 -ffreestanding -fno-builtin
+      -fno-stack-protector -fno-pic -mcmodel=large -mno-red-zone -msse2 -Wall -Wextra
+      -I libc/include)
+    mkdir -p build/libc build/ui build/apps
+    LIBC_OBJECTS=()
+    for source in libc/src/*.c; do
+      object="build/libc/$(basename "${source%.c}").o"
+      $CLANG_BIN "${USER_CFLAGS[@]}" -c "$source" -o "$object"
+      LIBC_OBJECTS+=("$object")
     done
-    $LLVM_AR rcs build/libemuru.a build/crt0.o build/syscall.o build/string.o \
-      build/stdlib.o build/unistd.o build/stdio.o
-    $CLANG_BIN -target x86_64-unknown-none-elf -std=c11 -O2 \
-      -ffreestanding -fno-builtin -fno-stack-protector -fno-pic \
-      -mcmodel=large -mno-red-zone -Wall -Wextra -I libc/include \
-      -c user/libc_demo.c -o build/libc_demo.o
-    $LD_LLD -nostdlib -static --build-id=none -T user/system_shell.ld \
-      -o kernel/user-bin/libc-demo.elf build/libc_demo.o build/libemuru.a
-    $CLANG_BIN \
-      -target x86_64-unknown-none-elf \
-      -std=c11 \
-      -O2 \
-      -ffreestanding \
-      -fno-builtin \
-      -fno-stack-protector \
-      -fno-pic \
-      -mcmodel=large \
-      -mno-red-zone \
-      -Wall -Wextra \
-      -c user/system_shell.c \
-      -o build/system_shell.o
-    $LD_LLD \
-      -nostdlib \
-      -static \
-      --build-id=none \
-      -T user/system_shell.ld \
-      -o kernel/user-bin/system_shell.elf \
-      build/system_shell.o
-    $CLANG_BIN \
-      -target x86_64-unknown-none-elf \
-      -std=c11 \
-      -O2 \
-      -ffreestanding \
-      -fno-builtin \
-      -fno-stack-protector \
-      -fno-pic \
-      -mcmodel=large \
-      -mno-red-zone \
-      -Wall -Wextra \
-      -c user/hello.c \
-      -o build/hello.o
-    $LD_LLD \
-      -nostdlib \
-      -static \
-      --build-id=none \
-      -T user/system_shell.ld \
-      -o kernel/user-bin/hello.elf \
-      build/hello.o
-    $CLANG_BIN \
-      -target x86_64-unknown-none-elf \
-      -std=c11 \
-      -O2 \
-      -ffreestanding \
-      -fno-builtin \
-      -fno-stack-protector \
-      -fno-pic \
-      -mcmodel=large \
-      -mno-red-zone \
-      -Wall -Wextra \
-      -c user/upper.c \
-      -o build/upper.o
-    $LD_LLD \
-      -nostdlib \
-      -static \
-      --build-id=none \
-      -T user/system_shell.ld \
-      -o kernel/user-bin/upper.elf \
-      build/upper.o
-    $CLANG_BIN \
-      -target x86_64-unknown-none-elf \
-      -std=c11 \
-      -O2 \
-      -ffreestanding \
-      -fno-builtin \
-      -fno-stack-protector \
-      -fno-pic \
-      -mcmodel=large \
-      -mno-red-zone \
-      -Wall -Wextra \
-      -c user/crash.c \
-      -o build/crash.o
-    $LD_LLD \
-      -nostdlib \
-      -static \
-      --build-id=none \
-      -T user/system_shell.ld \
-      -o kernel/user-bin/crash.elf \
-      build/crash.o
-    $CLANG_BIN \
-      -target x86_64-unknown-none-elf \
-      -std=c11 \
-      -O2 \
-      -ffreestanding \
-      -fno-builtin \
-      -fno-stack-protector \
-      -fno-pic \
-      -mcmodel=large \
-      -mno-red-zone \
-      -Wall -Wextra \
-      -c user/fps.c \
-      -o build/fps.o
-    $LD_LLD \
-      -nostdlib \
-      -static \
-      --build-id=none \
-      -T user/system_shell.ld \
-      -o kernel/user-bin/fps.elf \
-      build/fps.o
-    $CLANG_BIN \
-      -target x86_64-unknown-none-elf \
-      -std=c11 -O2 -ffreestanding -fno-builtin -fno-stack-protector \
-      -fno-pic -mcmodel=large -mno-red-zone -Wall -Wextra \
-      -c user/media.c -o build/media.o
-    $LD_LLD \
-      -nostdlib -static --build-id=none \
-      -T user/system_shell.ld \
-      -o kernel/user-bin/media.elf \
-      build/media.o
+    rm -f build/libemuru.a
+    $LLVM_AR rcs build/libemuru.a "${LIBC_OBJECTS[@]}"
+    UI_OBJECTS=()
+    for source in user/ui/*.c; do
+      object="build/ui/$(basename "${source%.c}").o"
+      $CLANG_BIN "${USER_CFLAGS[@]}" -c "$source" -o "$object"
+      UI_OBJECTS+=("$object")
+    done
+    rm -f build/libui.a
+    $LLVM_AR rcs build/libui.a "${UI_OBJECTS[@]}"
+    echo "--- 0.15 Building command-line tools and first-process programs ---"
+    mkdir -p build/cu build/bin
+    CU_OBJECTS=()
+    for source in user/bin/cu.c user/bin/cu_regex.c; do
+      object="build/cu/$(basename "${source%.c}").o"
+      $CLANG_BIN "${USER_CFLAGS[@]}" -I user/bin -c "$source" -o "$object"
+      CU_OBJECTS+=("$object")
+    done
+    rm -f build/libcu.a build/bin/*.elf
+    $LLVM_AR rcs build/libcu.a "${CU_OBJECTS[@]}"
+    for source in user/bin/*.c; do
+      name="$(basename "${source%.c}")"
+      case "$name" in cu|cu_regex) continue ;; esac
+      $CLANG_BIN "${USER_CFLAGS[@]}" -I user/bin -c "$source" -o "build/cu/$name.o"
+      $LD_LLD -nostdlib -static --build-id=none -T user/user.ld \
+        -o "build/bin/$name.elf" "build/cu/$name.o" build/libcu.a build/libemuru.a
+    done
+    echo "  -> $(ls build/bin/*.elf | wc -l) programs in build/bin"
+    echo "--- 0.2 Building desktop applications ---"
+    rm -f build/apps/*.o build/apps/*.elf
+    for source in user/apps/*.c; do
+      name="$(basename "${source%.c}")"
+      $CLANG_BIN "${USER_CFLAGS[@]}" -c "$source" -o "build/apps/$name.o"
+      $LD_LLD -nostdlib -static --build-id=none -T user/user.ld \
+        -o "build/apps/$name.elf" "build/apps/$name.o" build/libui.a build/libemuru.a
+    done
+    echo "--- 0.25 Building rices ---"
+    RICE_DIRS=()
+    for dir in rices/*/ ${EMURU_RICE_PATH:-../windows-rice}/; do
+      [ -f "${dir}rice.ini" ] && RICE_DIRS+=("${dir%/}")
+    done
+    rm -rf build/rices
+    for dir in "${RICE_DIRS[@]}"; do
+      rice_name="$(sed -n 's/^name=//p' "$dir/rice.ini" | head -1)"
+      echo "  rice: $rice_name ($dir)"
+      mkdir -p "build/rices/$rice_name/assets" "build/rices/$rice_name/obj"
+      RICE_OBJECTS=()
+      for source in "$dir"/*.c; do
+        object="build/rices/$rice_name/obj/$(basename "${source%.c}").o"
+        $CLANG_BIN "${USER_CFLAGS[@]}" -I user/ui -c "$source" -o "$object"
+        RICE_OBJECTS+=("$object")
+      done
+      $LD_LLD -nostdlib -static --build-id=none -T user/user.ld \
+        -o "build/rices/$rice_name/desktop.elf" "${RICE_OBJECTS[@]}" build/libui.a build/libemuru.a
+      cp "$dir/theme.ini" "$dir/rice.ini" "build/rices/$rice_name/"
+      if [ -f "$dir/bake.py" ]; then
+        python3 "$dir/bake.py" "build/rices/$rice_name/assets"
+      fi
+      if [ -d "$dir/assets" ]; then cp -r "$dir"/assets/. "build/rices/$rice_name/assets/"; fi
+    done
+    echo "--- 0.3 Baking SDF fonts, desktop assets and models ---"
+    if [ ! -f build/sdf/.stamp ] || [ tools/bake_sdf.py -nt build/sdf/.stamp ]; then
+      python3 tools/bake_sdf.py build/sdf && touch build/sdf/.stamp
+    fi
+    if [ ! -f build/assets/.stamp ] || [ tools/bake_assets.py -nt build/assets/.stamp ]; then
+      python3 tools/bake_assets.py build/assets && touch build/assets/.stamp
+    fi
+    if [ -f tools/bake_models.py ] && { [ ! -f build/models/.stamp ] || [ tools/bake_models.py -nt build/models/.stamp ]; }; then
+      python3 tools/bake_models.py build/models && touch build/models/.stamp
+    fi
+    if [ -f tools/bake_video.py ] && [ ! -f build/media/.stamp ]; then
+      python3 tools/bake_video.py build/media && touch build/media/.stamp
+    fi
+    python3 tools/gen_manifest.py . build/manifest.json "${EMURU_RICE:-lupine}"
 
     echo "--- 0.4 Compiling Filesystem WASM Drivers ---"
     mkdir -p build/drivers
@@ -388,7 +363,7 @@ build_project() {
 
     echo "--- 0.5 Building System Package ---"
     python3 tools/emuru_image.py package \
-      --manifest system/manifest.json \
+      --manifest build/manifest.json \
       --output build/system.pkg \
       --root . \
       --data-dir data \
@@ -397,7 +372,7 @@ build_project() {
     echo "--- 1. Building Rust Kernel ---"
     # Navigate to the rust crate, add target, and compile staticlib
     cd kernel
-    rustup target add x86_64-pc-windows-gnu
+    # build-std compiles core/alloc for the target; no prebuilt target std needed.
     KERNEL_FEATURES=""
     if [ "${EMURU_BOOT_TESTS:-0}" = "1" ]; then
       KERNEL_FEATURES="boot-tests,boot-verbose"
@@ -406,9 +381,9 @@ build_project() {
       KERNEL_FEATURES="${KERNEL_FEATURES:+${KERNEL_FEATURES},}trace-long"
     fi
     if [ -n "$KERNEL_FEATURES" ]; then
-      cargo build --target x86_64-pc-windows-gnu --release --features "$KERNEL_FEATURES"
+      $CARGO build --target x86_64-pc-windows-gnu --release --features "$KERNEL_FEATURES"
     else
-      cargo build --target x86_64-pc-windows-gnu --release
+      $CARGO build --target x86_64-pc-windows-gnu --release
     fi
     cd ..
 
@@ -469,7 +444,12 @@ build_project() {
       --output build/emuru-system.img \
       --size-mib "${EMURU_SYSTEM_DISK_MIB:-256}"
 
-        echo "--- 5. Creating UEFI Bootable ISO ---"
+    if ! command -v xorriso >/dev/null 2>&1; then
+        echo "xorriso not installed: skipping ISO (use 'run -img')."
+        echo "Successfully generated boot media, system.pkg, and the GPT NVMe system disk."
+        return 0
+    fi
+    echo "--- 5. Creating UEFI Bootable ISO ---"
     # Keep enough headroom for release builds with debug information and the
     # checked driver runtime. A fixed 2.88 MiB floppy image no longer fits the
     # EFI executable, so use a no-emulation 16 MiB FAT image.
@@ -533,11 +513,18 @@ elif [ "$1" = "perf" ]; then
     EMURU_BOOT_TESTS=1 build_project "$@"
     EMURU_TIMEOUT="${EMURU_TIMEOUT:-90}" EMURU_CPUS="${EMURU_CPUS:-6}" \
         run_project run -headless
+elif [ "$1" = "desktop" ]; then
+    # Linux: boots the desktop in a window with KVM and VirGL host-GPU
+    # acceleration (use `desktop -sw` for a CPU-only virtio-gpu).
+    if [ "$2" = "-sw" ]; then
+        exec python3 tools/emuru_vm.py --cpus "${EMURU_CPUS:-4}" --keep
+    fi
+    exec python3 tools/emuru_vm.py --gl --display gtk --cpus "${EMURU_CPUS:-4}" --keep
 elif [ "$1" = "boot-bench" ]; then
     python3 tools/emuru_boot_bench.py "${@:2}"
 elif [ "$1" = "trace-build" ]; then
     EMURU_LONG_TRACE=1 build_project "$@"
 else
-    echo "Usage: $0 build [-c] | trace-build | run [-headless|-g|-o|-utm] | test | perf | boot-bench [options]"
+    echo "Usage: $0 build [-c] | trace-build | desktop [-sw] | run [-headless|-g|-o|-utm] | test | perf | boot-bench [options]"
     exit 1
 fi

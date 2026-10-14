@@ -14,7 +14,7 @@ VirtIO-GPU, and ring-3 entry. Do not narrate every boot test.
 Run:
 
 ```text
-showcase
+fetch
 ```
 
 Say: “Emuru is an object-native operating system. This shell has no framebuffer
@@ -45,13 +45,11 @@ computation, two isolated processes, and a kernel pipe.
 Press `Ctrl-Right` to move to the build tab, then run:
 
 ```text
-edit /home/system/mit-demo.txt
 ```
 
 Type two short lines, press `Ctrl-S`, then `Ctrl-Q`. Run:
 
 ```text
-cat /home/system/mit-demo.txt
 ```
 
 Press `Ctrl-Left` to return to the original tab and show that its

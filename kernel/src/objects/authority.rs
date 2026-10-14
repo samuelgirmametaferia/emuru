@@ -913,6 +913,24 @@ impl<'records> CapabilitySpace<'records> {
         descriptors
     }
 
+    /// Like `active_descriptors`, but keeps each slot's token so a teardown
+    /// path can close specific capabilities (for example IPC endpoints at
+    /// process death, so readers observe end-of-stream immediately).
+    pub fn active_tokens(&self) -> Vec<(CapabilityToken, CapabilityDescriptor)> {
+        let _control = self.control.lock();
+        let mut tokens = Vec::new();
+        for (index, slot) in self.slots.iter().enumerate() {
+            let generation = slot.generation.load(Ordering::Acquire);
+            if !slot.authority.load(Ordering::Acquire).is_null() {
+                let token = CapabilityToken::new(index as u32, generation);
+                if let Ok(descriptor) = self.inspect(token) {
+                    tokens.push((token, descriptor));
+                }
+            }
+        }
+        tokens
+    }
+
     pub fn capacity(&self) -> usize {
         self.slots.len()
     }

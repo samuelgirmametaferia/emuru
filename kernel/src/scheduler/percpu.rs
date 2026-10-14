@@ -140,6 +140,51 @@ pub fn current_task(cpu_id: usize) -> Option<EmuruHandle> {
         .and_then(|cpu| decode_task(cpu.current_task.load(Ordering::Acquire)))
 }
 
+/// A terminated thread's kernel stack (and address space) stays in use by the
+/// CPU that dispatched away from it until that CPU's final `iretq`: the exit
+/// syscall and kill paths rewrite the context *on the dying stack* and return
+/// through it. `DEPARTING[cpu]` names that thread until the CPU provably left
+/// it, which is its next kernel entry (interrupts stay masked from the switch
+/// to the `iretq`). Reaping waits on this instead of freeing a live stack.
+static DEPARTING: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(NO_TASK) }; MAX_CPUS];
+static DEPARTING_COUNT: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_departing(cpu_id: usize, task: EmuruHandle) {
+    if let Some(slot) = DEPARTING.get(cpu_id) {
+        if slot.swap(task.as_u64(), Ordering::AcqRel) == NO_TASK {
+            DEPARTING_COUNT.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+}
+
+/// Called at kernel entry (syscall, timer, reschedule IPI). One atomic load on
+/// the fast path; the CPU lookup happens only while some departure is pending.
+#[inline]
+pub fn note_kernel_entry() {
+    if DEPARTING_COUNT.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let cpu = cpu_id();
+    let Some(slot) = DEPARTING.get(cpu) else { return };
+    let departing = slot.load(Ordering::Acquire);
+    // Still executing the dying thread (e.g. a timer tick inside its exit
+    // syscall): the stack is live, keep the mark.
+    if departing == NO_TASK || current_task(cpu).map(|task| task.as_u64()) == Some(departing) {
+        return;
+    }
+    if slot.compare_exchange(departing, NO_TASK, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        DEPARTING_COUNT.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// True while some CPU may still be executing on `task`'s kernel stack.
+pub fn is_departing(task: EmuruHandle) -> bool {
+    DEPARTING_COUNT.load(Ordering::Acquire) != 0
+        && DEPARTING
+            .iter()
+            .any(|slot| slot.load(Ordering::Acquire) == task.as_u64())
+}
+
 #[inline]
 pub fn set_current_task(cpu_id: usize, task: Option<EmuruHandle>) {
     if let Some(cpu) = PER_CPU_TABLE.get(cpu_id) {
@@ -186,14 +231,32 @@ pub fn is_cpu_online(cpu_id: usize) -> bool {
         .is_some_and(|cpu| cpu.online.load(Ordering::Acquire))
 }
 
-/// Each CPU exclusively uses its own idle context. The pointer remains stable
-/// for the kernel lifetime because the table is static.
+/// Save slot for the context a CPU leaves when it first dispatches a thread
+/// (its boot or worker path). It is only ever written, never resumed: idle is
+/// always entered through a fresh [`idle_frame`].
 pub unsafe fn idle_context_ptr(cpu_id: usize) -> *mut CpuContext {
     PER_CPU_TABLE
         .get(cpu_id)
         .unwrap_or(&PER_CPU_TABLE[0])
         .idle_context
         .get()
+}
+
+/// A freshly built frame that starts `idle_entry` (the deferred-work worker
+/// loop, which halts when there is nothing to do) at the top of this CPU's own
+/// idle stack. Built by value: no shared memory can be observed half-written
+/// by an interrupt, and no saved RSP can point into a since-freed stack.
+pub fn idle_frame(cpu_id: usize) -> CpuContext {
+    let cpu = PER_CPU_TABLE.get(cpu_id).unwrap_or(&PER_CPU_TABLE[0]);
+    let mut frame: CpuContext = unsafe { core::mem::zeroed() };
+    // Entered as if by `call`: RSP is 8 off 16-byte alignment, as the Win64
+    // ABI expects at a function's first instruction.
+    frame.rsp = cpu.idle_stack_base.load(Ordering::Acquire) + IDLE_STACK_SIZE as u64 - 8;
+    frame.rip = crate::scheduler::idle_entry as *const () as u64;
+    frame.rflags = 0x202;
+    frame.cs = 0x08;
+    frame.ss = 0x10;
+    frame
 }
 
 pub fn logical_id(cpu_id: usize) -> Option<usize> {

@@ -7,3 +7,6 @@ recovery/
 /recovery/post-sunday-extras/build/
 *.pyc
 .DS_Store
+
+shots/
+kernel/target/

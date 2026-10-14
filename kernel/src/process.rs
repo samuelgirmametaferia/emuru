@@ -26,6 +26,20 @@ static CURRENT_PROCESS: [AtomicU64; crate::scheduler::percpu::MAX_CPUS] =
     [const { AtomicU64::new(NO_PROCESS) }; crate::scheduler::percpu::MAX_CPUS];
 static NEXT_PID: AtomicU64 = AtomicU64::new(1);
 static CONSOLE_AUTHORITY: AtomicPtr<AuthorityRecord> = AtomicPtr::new(core::ptr::null_mut());
+/// One authority record per live process, minted lazily when a parent first
+/// receives a process-control capability. Retired at reap, so stale control
+/// tokens fail closed instead of naming a recycled pid.
+static CONTROL_AUTHORITIES: IrqSafeSpinlock<Option<BTreeMap<u64, &'static AuthorityRecord>>> =
+    IrqSafeSpinlock::new(None);
+/// The process that adopts orphans (the first process: init). Zero until set.
+static ADOPTER: AtomicU64 = AtomicU64::new(0);
+/// Pending terminations. A slot holds a pid; the owning thread exits at its
+/// next syscall entry or user-mode timer tick. Bounded and allocation-free.
+const KILL_SLOTS: usize = 32;
+static KILL_PENDING: [AtomicU64; KILL_SLOTS] = [const { AtomicU64::new(0) }; KILL_SLOTS];
+static KILL_COUNT: AtomicU64 = AtomicU64::new(0);
+/// Exit status reported for a terminated process (128 + SIGKILL, like a shell).
+pub const KILLED_STATUS: u64 = 137;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CreatedProcess {
@@ -309,6 +323,7 @@ pub fn authorize_process_control(
     if operation != crate::init::PROCESS_SPAWN_OPERATION
         && operation != crate::init::PROCESS_WAIT_OPERATION
         && operation != crate::init::PROCESS_REAP_OPERATION
+        && operation != crate::init::PROCESS_PIPE_OPERATION
     {
         return Err(crate::objects::AccessDenial::WrongContext);
     }
@@ -568,6 +583,14 @@ fn finish_current(state: ProcessState, result: u64) {
     let Some(handle) = current_handle() else {
         return;
     };
+    // Mark this CPU as still running on the dying thread *before* the state
+    // change makes the process reapable: a parent on another CPU may wait and
+    // reap within microseconds, while this CPU still has to return through the
+    // thread's kernel stack and page tables.
+    let cpu = crate::scheduler::percpu::cpu_id();
+    if let Some(task) = crate::scheduler::percpu::current_task(cpu) {
+        crate::scheduler::percpu::set_departing(cpu, task);
+    }
     let (pid, waiters) = {
         let mut processes = PROCESSES.lock();
         let Some(process) = processes.as_mut().and_then(|arena| arena.get_mut(handle)) else {
@@ -581,6 +604,10 @@ fn finish_current(state: ProcessState, result: u64) {
     // foreground application.  This also contains surfaces left behind by a
     // userspace fault or a missed explicit capability close.
     crate::gpu::close_surfaces_for_pid(pid);
+    // Windows, GPU objects and anonymous memory are released later, from an
+    // ordinary syscall context: process death can occur inside a fault
+    // handler where deep teardown work must not run.
+    queue_teardown(pid);
     for waiter in waiters {
         unsafe { crate::scheduler::wake_task_with_result(waiter, result) };
     }
@@ -704,6 +731,27 @@ pub unsafe fn reap_child(
         )
     };
 
+    // The CPU that ran the child's exit may still be returning through the
+    // child's kernel stack, or idling on its page tables. Freeing either under
+    // it corrupts a live frame (observed: iretq into a zeroed context). That
+    // CPU clears the mark at its next kernel entry, so this wait is bounded by
+    // one timer tick; if it ever is not, keep the zombie instead of crashing.
+    let root = ADDRESS_SPACES
+        .lock()
+        .as_ref()
+        .and_then(|arena| arena.get(address_space))
+        .map(|space| space.root())
+        .ok_or("process: stale address space")?;
+    let deadline = crate::sleep::now_us().saturating_add(250_000);
+    while crate::scheduler::percpu::is_departing(main_thread)
+        || crate::scheduler::pcid::root_in_use(root)
+    {
+        if crate::sleep::now_us() > deadline {
+            crate::serial_log!("process: pid {} still leaving a CPU; reap deferred", child_pid);
+            return Err("process: child still leaving a CPU");
+        }
+        core::hint::spin_loop();
+    }
     crate::scheduler::reap_terminated_task(main_thread)?;
     {
         let mut spaces = ADDRESS_SPACES.lock();
@@ -730,6 +778,7 @@ pub unsafe fn reap_child(
         .as_mut()
         .ok_or("process: pid index unavailable")?
         .remove(&child_pid);
+    retire_control_authority(child_handle);
     for descriptor in descriptors {
         release_descriptor(descriptor);
     }
@@ -761,4 +810,211 @@ pub unsafe fn issue_wrong_type_test_capability(
             authority,
         )
         .map_err(|_| "process: wrong-type capability issuance failed")
+}
+
+/// Authority record for process-control capabilities naming `process`.
+pub fn control_authority(
+    process: TypedHandle<ProcessObject>,
+) -> Result<&'static AuthorityRecord, &'static str> {
+    let mut map = CONTROL_AUTHORITIES.lock();
+    let map = map.get_or_insert_with(BTreeMap::new);
+    if let Some(record) = map.get(&process.as_u64()) {
+        return Ok(*record);
+    }
+    let policy = PolicyId::new(0x5052_4f43_4354_524c).unwrap();
+    let record: &'static AuthorityRecord = Box::leak(Box::new(
+        AuthorityRecord::new(process.as_raw(), policy, 1)
+            .map_err(|_| "process: control authority creation failed")?,
+    ));
+    map.insert(process.as_u64(), record);
+    Ok(record)
+}
+
+fn retire_control_authority(process: TypedHandle<ProcessObject>) {
+    if let Some(record) = CONTROL_AUTHORITIES
+        .lock()
+        .as_mut()
+        .and_then(|map| map.remove(&process.as_u64()))
+    {
+        record.retire();
+    }
+}
+
+/// Resolves a process-control capability held by `holder` to the pid it names.
+pub fn authorize_control(
+    holder: TypedHandle<ProcessObject>,
+    token: CapabilityToken,
+    required: u64,
+) -> Result<u64, &'static str> {
+    let grant = authorize_owned_capability(
+        holder,
+        token,
+        Rights::from_bits(required),
+        crate::objects::TYPE_ID_PROCESS,
+    )?;
+    pid_of(TypedHandle::from_raw_handle(grant.object)).ok_or("process: target has been reaped")
+}
+
+/// True when `ancestor` contains `pid` (directly or transitively). This is
+/// the containment relationship from objects.md, used by the ark broker.
+pub fn is_ancestor(ancestor: u64, pid: u64) -> bool {
+    let start = PROCESS_INDEX.lock().as_ref().and_then(|index| index.get(&pid).copied());
+    let processes = PROCESSES.lock();
+    let Some(arena) = processes.as_ref() else {
+        return false;
+    };
+    let mut current = start;
+    for _ in 0..64 {
+        let Some(handle) = current else { return false };
+        let Some(process) = arena.get(handle) else { return false };
+        let Some(parent) = process.parent else { return false };
+        let parent: TypedHandle<ProcessObject> = TypedHandle::from_raw_handle(parent);
+        match arena.get(parent) {
+            Some(object) if object.pid == ancestor => return true,
+            Some(_) => current = Some(parent),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Queues `pid` for termination. Running threads observe it at their next
+/// syscall or user-mode timer interrupt; nothing is torn down from here.
+pub fn request_termination(pid: u64) -> Result<(), &'static str> {
+    if pid == 0 {
+        return Err("process: invalid pid");
+    }
+    if KILL_PENDING.iter().any(|slot| slot.load(Ordering::Acquire) == pid) {
+        return Ok(());
+    }
+    for slot in KILL_PENDING.iter() {
+        if slot.compare_exchange(0, pid, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            KILL_COUNT.fetch_add(1, Ordering::AcqRel);
+            return Ok(());
+        }
+    }
+    Err("process: termination queue full")
+}
+
+/// Called on syscall entry and user-mode timer ticks. Returns true when the
+/// current process has a pending termination (the slot is consumed).
+#[inline]
+pub fn take_current_termination() -> bool {
+    if KILL_COUNT.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let Some(handle) = current_handle() else { return false };
+    let Some(pid) = pid_of(handle) else { return false };
+    for slot in KILL_PENDING.iter() {
+        if slot.compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            KILL_COUNT.fetch_sub(1, Ordering::AcqRel);
+            return true;
+        }
+    }
+    false
+}
+
+pub fn mark_killed() {
+    finish_current(ProcessState::Exited(KILLED_STATUS), KILLED_STATUS);
+}
+
+pub fn set_adopter(handle: TypedHandle<ProcessObject>) {
+    ADOPTER.store(handle.as_u64(), Ordering::Release);
+}
+
+/// At death: hand children to the adopter (so they are always reapable) and
+/// close pipe endpoints, so readers see end-of-stream without waiting for the
+/// dead process to be reaped.
+fn release_at_death(pid: u64) {
+    let adopter = ADOPTER.load(Ordering::Acquire);
+    let handle = PROCESS_INDEX.lock().as_ref().and_then(|index| index.get(&pid).copied());
+    let Some(handle) = handle else { return };
+    if adopter != 0 && adopter != handle.as_u64() {
+        let handles: alloc::vec::Vec<TypedHandle<ProcessObject>> = PROCESS_INDEX
+            .lock()
+            .as_ref()
+            .map(|index| index.values().copied().collect())
+            .unwrap_or_default();
+        let adopter_raw = EmuruHandle::from_raw(adopter);
+        let mut processes = PROCESSES.lock();
+        if let Some(arena) = processes.as_mut() {
+            for child in handles {
+                if let Some(object) = arena.get_mut(child) {
+                    if object.parent == Some(handle.as_raw()) {
+                        object.parent = Some(adopter_raw);
+                    }
+                }
+            }
+        }
+    }
+    let pipes: alloc::vec::Vec<CapabilityToken> = {
+        let processes = PROCESSES.lock();
+        let Some(process) = processes.as_ref().and_then(|arena| arena.get(handle)) else {
+            return;
+        };
+        // Teardown is deferred; act only on a process that is still dead
+        // (the in-kernel test harness re-runs programs in one process).
+        if !matches!(process.state, ProcessState::Exited(_) | ProcessState::Faulted { .. }) {
+            return;
+        }
+        process
+            .capabilities
+            .active_tokens()
+            .into_iter()
+            .filter(|(_, descriptor)| descriptor.object.type_id() == crate::objects::TYPE_ID_PIPE)
+            .map(|(token, _)| token)
+            .collect()
+    };
+    for token in pipes {
+        let _ = close_capability(handle, token);
+    }
+}
+
+pub fn pid_of(handle: TypedHandle<ProcessObject>) -> Option<u64> {
+    PROCESSES.lock().as_ref()?.get(handle).map(|process| process.pid)
+}
+
+const TEARDOWN_SLOTS: usize = 64;
+static TEARDOWN_QUEUE: [core::sync::atomic::AtomicU64; TEARDOWN_SLOTS] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; TEARDOWN_SLOTS];
+static TEARDOWN_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn queue_teardown(pid: u64) {
+    for slot in TEARDOWN_QUEUE.iter() {
+        if slot
+            .compare_exchange(0, pid, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            TEARDOWN_PENDING.store(true, Ordering::Release);
+            return;
+        }
+    }
+    // Queue full (64 simultaneous deaths): tear down inline as a fallback.
+    teardown_resources(pid);
+}
+
+fn teardown_resources(pid: u64) {
+    release_at_death(pid);
+    crate::wm::release_pid(pid);
+    crate::rayleigh::release_pid(pid);
+    crate::usr::release_pid(pid);
+    crate::sysinfo::note_exit(pid);
+}
+
+/// Cheap check used on every syscall entry.
+#[inline]
+pub fn teardown_pending() -> bool {
+    TEARDOWN_PENDING.load(Ordering::Acquire)
+}
+
+pub fn run_deferred_teardown() {
+    if !TEARDOWN_PENDING.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    for slot in TEARDOWN_QUEUE.iter() {
+        let pid = slot.swap(0, Ordering::AcqRel);
+        if pid != 0 {
+            teardown_resources(pid);
+        }
+    }
 }

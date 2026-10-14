@@ -189,7 +189,7 @@ pub unsafe fn run() {
     crate::serial_log!("storage self-tests: begin");
     partition_tests();
     crate::serial_log!("storage self-tests: partition suite PASS");
-    assert!(super::runtime::open("/system/emsh", false, false, true).is_err());
+    assert!(super::runtime::open("/system/console", false, false, true).is_err());
     let user_file = super::runtime::open(
         "/home/system/storage-authority-test",
         true,

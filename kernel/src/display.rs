@@ -1474,3 +1474,49 @@ impl DisplayListBuilder {
         Ok(bytes)
     }
 }
+
+/// Boot splash hook: `paint` draws into the backbuffer and returns the
+/// vertical band (top, bottom) it touched. The first paint (`full`) clears the
+/// whole screen and presents it entirely.
+pub fn splash_paint(full: bool, paint: impl FnOnce(&mut [u32], usize, usize) -> (usize, usize)) {
+    let mut display = DISPLAY.lock();
+    let Some(backend) = display.as_mut() else {
+        return;
+    };
+    let (width, height) = backend.dimensions();
+    if backend.backbuffer.len() < width * height {
+        return;
+    }
+    if full {
+        backend.backbuffer.fill(0x000b_0d10);
+    }
+    let (top, bottom) = paint(&mut backend.backbuffer[..width * height], width, height);
+    if full {
+        backend.full_damage = true;
+        backend.firmware_full_damage = true;
+    } else {
+        let rect = Rect { x: 0, y: top, w: width, h: bottom.saturating_sub(top) };
+        backend.damage(rect);
+    }
+    backend.present();
+}
+
+/// Presents a complete frame produced by the software Rayleigh backend.
+pub fn present_full_frame(pixels: &[u32], width: u32, height: u32) {
+    let mut display = DISPLAY.lock();
+    let Some(backend) = display.as_mut() else {
+        return;
+    };
+    let (screen_width, screen_height) = backend.dimensions();
+    if screen_width != width as usize || screen_height != height as usize {
+        return;
+    }
+    let count = screen_width * screen_height;
+    if pixels.len() < count {
+        return;
+    }
+    backend.backbuffer[..count].copy_from_slice(&pixels[..count]);
+    backend.full_damage = true;
+    backend.firmware_full_damage = true;
+    backend.present();
+}

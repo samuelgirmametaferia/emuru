@@ -12,6 +12,7 @@ pub mod pci;
 pub mod svga;
 mod tests;
 pub mod virtio_gpu;
+pub mod virtio_input;
 pub mod virtio_iommu;
 pub mod wasm;
 

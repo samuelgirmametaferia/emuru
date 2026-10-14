@@ -1,4 +1,4 @@
-//! Persistent ELF64 system shell launcher.
+//! First-process launcher (init or the text console) and boot smoke tests.
 
 use crate::process::CreatedProcess;
 
@@ -23,184 +23,72 @@ struct ShellBootstrap {
     reserved: u32,
 }
 
-#[repr(C, packed)]
-struct FpsBootstrap {
-    magic: u64,
-    console_capability: u64,
-    stdin_capability: u64,
-    stdout_capability: u64,
-    principal: u64,
-    argument_length: u32,
-    reserved: u32,
-    argument: [u8; 128],
-    gpu_capability: u64,
-    filesystem_capability: u64,
-    input_capability: u64,
-    cycles_per_us: u64,
-    display_width: u32,
-    display_height: u32,
-}
-
-#[repr(C, packed)]
-struct MediaBootstrap {
-    magic: u64,
-    console_capability: u64,
-    stdin_capability: u64,
-    stdout_capability: u64,
-    principal: u64,
-    argument_length: u32,
-    reserved: u32,
-    argument: [u8; 128],
-    gpu_capability: u64,
-    filesystem_capability: u64,
-    input_capability: u64,
-    cycles_per_us: u64,
-    display_width: u32,
-    display_height: u32,
-}
-
-/// ABI prefix shared by every ordinary libc application.  Extended launch
-/// contracts append fields after this prefix, so a libc program never gains
-/// authority merely because a newer launcher has more fields to offer.
-#[repr(C, packed)]
-struct LibcBootstrap {
-    magic: u64,
-    console_capability: u64,
-    stdin_capability: u64,
-    stdout_capability: u64,
-    principal: u64,
-    argument_length: u32,
-    reserved: u32,
-    argument: [u8; 128],
-}
-
-unsafe fn libc_smoke_test() -> Result<(), &'static str> {
+/// Runs a packaged libc program synchronously with explicit capabilities and
+/// requires a clean exit. Used by the boot suite only.
+unsafe fn run_smoke_program(
+    path: &str,
+    arguments: &[u8],
+    grant: impl FnOnce(&CreatedProcess, &mut crate::init::AppBootstrap) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
     let created = crate::process::create()?;
-    let bootstrap = LibcBootstrap {
-        magic: crate::init::APP_BOOT_MAGIC,
-        console_capability: created.console.raw(),
-        stdin_capability: 0,
-        stdout_capability: 0,
-        principal: created.principal.get(),
-        argument_length: 0,
-        reserved: 0,
-        argument: [0; 128],
-    };
-    let bytes = core::slice::from_raw_parts(
-        &bootstrap as *const LibcBootstrap as *const u8,
-        core::mem::size_of::<LibcBootstrap>(),
-    );
-    let image = crate::storage::runtime::read("/system/bin/libc-demo")?;
-    let loaded = crate::loader::load_elf(created, &image, 16, bytes)?;
+    let mut bootstrap = crate::init::AppBootstrap::new(&created, 0);
+    bootstrap.set_arguments(arguments)?;
+    grant(&created, &mut bootstrap)?;
+    let image = crate::storage::runtime::read(path)?;
+    let loaded = crate::loader::load_elf(created, &image, 16, bootstrap.as_bytes())?;
     let result = crate::loader::run(loaded);
     if result != 0
         || crate::process::state(created.process) != Some(crate::objects::ProcessState::Exited(0))
     {
-        return Err("libc: ring-3 runtime demo failed");
+        crate::serial_log!("smoke: {} exited with {:#x}", path, result);
+        return Err("smoke: ring-3 program failed");
     }
+    Ok(())
+}
+
+unsafe fn gpu_grant(created: &CreatedProcess) -> Result<u64, &'static str> {
+    Ok(crate::process::issue_object_capability(
+        created.process,
+        crate::objects::Rights::from_bits(
+            crate::gpu::SURFACE_CREATE_RIGHTS | crate::gpu::GPU_RIGHT_ADAPTER_QUERY,
+        ),
+        crate::gpu::adapter_authority(),
+    )?
+    .raw())
+}
+
+unsafe fn libc_smoke_test() -> Result<(), &'static str> {
+    run_smoke_program("/system/bin/libc-demo", b"", |_, _| Ok(()))?;
     crate::serial_log!("libc: CRT, allocator, strings, stdio, capability console: PASS");
     Ok(())
 }
 
 unsafe fn media_smoke_test() -> Result<(), &'static str> {
-    let info = crate::display::info().ok_or("media: display unavailable")?;
-    let created = crate::process::create()?;
-    let gpu = crate::process::issue_object_capability(
-        created.process,
-        crate::objects::Rights::from_bits(
-            crate::gpu::SURFACE_CREATE_RIGHTS | crate::gpu::GPU_RIGHT_ADAPTER_QUERY,
-        ),
-        crate::gpu::adapter_authority(),
-    )?;
-    let filesystem = crate::process::issue_object_capability(
-        created.process,
-        crate::objects::Rights::from_bits(crate::fs_service::ROOT_OPEN_RIGHT),
-        crate::fs_service::root_authority(),
-    )?;
-    let input = crate::process::issue_object_capability(
-        created.process,
-        crate::objects::Rights::from_bits(crate::input::INPUT_READ_RIGHT),
-        crate::input::authority(),
-    )?;
-    let argument_text = b"--test=/data/emuru-demo.mp4";
-    let mut argument = [0u8; 128];
-    argument[..argument_text.len()].copy_from_slice(argument_text);
-    let bootstrap = MediaBootstrap {
-        magic: crate::init::APP_BOOT_MAGIC,
-        console_capability: created.console.raw(),
-        stdin_capability: 0,
-        stdout_capability: 0,
-        principal: created.principal.get(),
-        argument_length: argument_text.len() as u32,
-        reserved: 0,
-        argument,
-        gpu_capability: gpu.raw(),
-        filesystem_capability: filesystem.raw(),
-        input_capability: input.raw(),
-        cycles_per_us: crate::scheduler::cycles_per_us(),
-        display_width: info.width,
-        display_height: info.height,
-    };
-    let bytes = core::slice::from_raw_parts(
-        &bootstrap as *const MediaBootstrap as *const u8,
-        core::mem::size_of::<MediaBootstrap>(),
-    );
-    let image = crate::storage::runtime::read("/system/bin/media")?;
-    let loaded = crate::loader::load_elf(created, &image, 16, bytes)?;
-    let result = crate::loader::run(loaded);
-    crate::process::close_capability(created.process, input)?;
-    crate::process::close_capability(created.process, filesystem)?;
-    crate::process::close_capability(created.process, gpu)?;
-    if result != 0
-        || crate::process::state(created.process) != Some(crate::objects::ProcessState::Exited(0))
-    {
-        return Err("media: first-frame ring-3 decode/present failed");
-    }
+    run_smoke_program("/system/bin/media", b"--test=/data/emuru-demo.mp4", |created, boot| {
+        boot.gpu_capability = gpu_grant(created)?;
+        boot.filesystem_capability = crate::process::issue_object_capability(
+            created.process,
+            crate::objects::Rights::from_bits(crate::fs_service::ROOT_OPEN_RIGHT),
+            crate::fs_service::root_authority(),
+        )?
+        .raw();
+        boot.input_capability = crate::process::issue_object_capability(
+            created.process,
+            crate::objects::Rights::from_bits(crate::input::INPUT_READ_RIGHT),
+            crate::input::authority(),
+        )?
+        .raw();
+        Ok(())
+    })?;
     crate::serial_log!("PERF_REPORT media first-frame decode/present PASS");
     Ok(())
 }
 
 unsafe fn fps_smoke_test() -> Result<(), &'static str> {
-    let info = crate::display::info().ok_or("fps: display unavailable")?;
-    let created = crate::process::create()?;
-    let gpu = crate::process::issue_object_capability(
-        created.process,
-        crate::objects::Rights::from_bits(
-            crate::gpu::SURFACE_CREATE_RIGHTS | crate::gpu::GPU_RIGHT_ADAPTER_QUERY,
-        ),
-        crate::gpu::adapter_authority(),
-    )?;
-    let argument = [0u8; 128];
-    let bootstrap = FpsBootstrap {
-        magic: crate::init::APP_BOOT_MAGIC,
-        console_capability: created.console.raw(),
-        stdin_capability: 0,
-        stdout_capability: 0,
-        principal: created.principal.get(),
-        argument_length: 0,
-        reserved: 0,
-        argument,
-        gpu_capability: gpu.raw(),
-        filesystem_capability: 0,
-        input_capability: 0,
-        cycles_per_us: crate::scheduler::cycles_per_us(),
-        display_width: info.width,
-        display_height: info.height,
-    };
-    let bytes = core::slice::from_raw_parts(
-        &bootstrap as *const FpsBootstrap as *const u8,
-        core::mem::size_of::<FpsBootstrap>(),
-    );
-    let image = crate::storage::runtime::read("/system/bin/fps")?;
-    let loaded = crate::loader::load_elf(created, &image, 16, bytes)?;
-    let result = crate::loader::run(loaded);
-    crate::process::close_capability(created.process, gpu)?;
-    if result != 0
-        || crate::process::state(created.process) != Some(crate::objects::ProcessState::Exited(0))
-    {
-        return Err("fps: ring-3 telemetry client failed");
-    }
-    Ok(())
+    run_smoke_program("/system/bin/fps", b"--once", |created, boot| {
+        boot.gpu_capability = gpu_grant(created)?;
+        Ok(())
+    })
 }
 
 unsafe fn load_image(
@@ -237,7 +125,7 @@ unsafe fn load_image(
         &bootstrap as *const ShellBootstrap as *const u8,
         core::mem::size_of::<ShellBootstrap>(),
     );
-    let loaded = match crate::loader::load_elf(created, image, 16, bootstrap_bytes) {
+    let loaded = match crate::loader::load_elf(created, image, 64, bootstrap_bytes) {
         Ok(loaded) => loaded,
         Err(error) => {
             let _ = crate::process::close_capability(created.process, shell_caps.display);
@@ -254,7 +142,7 @@ pub unsafe fn smoke_test() -> Result<(), &'static str> {
     let presentation_before = crate::driver::virtio_gpu::presentation_stats();
     let acceleration_before = crate::driver::svga::stats();
     let queue_before = crate::display::presentation_queue_stats();
-    let image = crate::storage::runtime::read("/system/emsh")?;
+    let image = crate::storage::runtime::read("/system/console")?;
     let (created, loaded, display_lease) = load_image(SHELL_FLAG_SMOKE_TEST, &image)?;
     let result = crate::loader::run(loaded);
     crate::process::close_capability(created.process, display_lease)?;
@@ -341,11 +229,32 @@ pub unsafe fn smoke_test() -> Result<(), &'static str> {
 /// same preemption, syscall, fault, and lifecycle paths as every application.
 pub unsafe fn launch() -> ! {
     crate::scheduler::reset_task_runtime();
-    let loaded_shell =
-        crate::storage::runtime::read("/system/emsh").and_then(|image| load_image(0, &image));
+    // With VirGL, pid 1 is `/system/init`: it starts the chosen rice,
+    // restarts it if it dies, performs rice switches and reaps orphans.
+    // Without a GPU backend pid 1 is the text console: a terminal emulator
+    // running /system/bin/sh, the same shell every graphical terminal runs.
+    let read = |path: &str| crate::storage::runtime::read(path).ok();
+    let graphical = crate::rayleigh::backend() == crate::rayleigh::BACKEND_VIRGL;
+    let (path, image) = if graphical {
+        ("/system/init", read("/system/init"))
+    } else {
+        ("/system/console", read("/system/console"))
+    };
+    // A graphical image without init still has the console to fall back to.
+    let (path, image) = match image {
+        Some(image) => (path, Some(image)),
+        None => ("/system/console", read("/system/console")),
+    };
+    let loaded_shell = match image {
+        Some(image) => load_image(0, &image),
+        None => Err("shell: no first process image"),
+    };
+    crate::serial_log!("first process: {}", path);
     match loaded_shell {
         Ok((_created, loaded, _display_lease)) => match crate::loader::spawn(loaded, 32) {
             Ok(spawned) => {
+                crate::process::set_adopter(spawned.created.process);
+                crate::sysinfo::note_spawn(spawned.created.pid, 0, path.rsplit('/').next().unwrap_or(path));
                 crate::serial_log!(
                     "system shell scheduled: pid={} tid={}",
                     spawned.created.pid,

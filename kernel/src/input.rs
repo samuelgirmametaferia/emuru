@@ -150,6 +150,7 @@ pub fn handle_scancode(scancode: u8) {
     let extended = EXTENDED.swap(false, Ordering::AcqRel);
     let released = scancode & 0x80 != 0;
     let code = scancode & 0x7f;
+    crate::events::key_from_set1(extended, code, !released);
     match (extended, code) {
         (false, 0x2a | 0x36) => {
             SHIFT.store(!released, Ordering::Release);

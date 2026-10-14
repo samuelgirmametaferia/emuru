@@ -92,6 +92,13 @@ unsafe fn calibrate_tsc() {
         }
     }
 
+    // PIT-referenced measurement taken while the LAPIC timer was calibrated.
+    let pit = crate::interrupts::apic::PIT_TSC_PER_US.load(Ordering::Acquire);
+    if (100..=20_000).contains(&pit) {
+        CYCLES_PER_US.store(pit, Ordering::Release);
+        crate::serial_log!("calibrated cycles_per_us = {} source=pit", pit);
+        return;
+    }
     // Compatibility path for older virtual CPUs and hardware without leaf
     // 0x15 crystal-frequency information.
     let start_ticks = crate::interrupts::get_system_ticks();
@@ -120,6 +127,17 @@ pub unsafe extern "win64" fn idle_loop() -> ! {
     loop {
         core::arch::asm!("hlt", options(nomem, nostack, preserves_flags));
     }
+}
+
+/// Where a CPU goes when it has no runnable thread: the deferred-work loop
+/// (surface and presentation workers), which halts when idle. Every CPU, not
+/// just the APs at boot, must keep serving that work after it has run threads.
+#[no_mangle]
+pub unsafe extern "win64" fn idle_entry() -> ! {
+    // Idle never keeps a departed process's page tables loaded: its parent
+    // may free them as soon as it reaps the process.
+    pcid::switch_to(pcid::kernel_root());
+    executor::run_worker(percpu::cpu_id() as u8)
 }
 
 /// Configures control registers to enable SSE instructions and state saving (FXSAVE/FXRSTOR).
@@ -864,7 +882,8 @@ unsafe fn schedule_internal(cpu_id: usize) {
         drop(rq);
         drop(tasks);
 
-        switch_context(old_ctx_ptr, idle_context);
+        let idle = percpu::idle_frame(cpu_id);
+        switch_context(old_ctx_ptr, &idle);
     }
 }
 
@@ -920,6 +939,7 @@ pub unsafe extern "C" fn resched_handler_rust(ctx_ptr: *mut CpuContext) {
     let _interrupt_trace = crate::trace::PairGuard::new(
         crate::trace::Event::InterruptEnter, crate::trace::Event::InterruptExit, 128,
     );
+    percpu::note_kernel_entry();
     crate::interrupts::apic::lapic_eoi();
     reschedule_from_interrupt(percpu::cpu_id(), ctx_ptr);
 }
@@ -951,6 +971,11 @@ pub(crate) unsafe fn reschedule_from_interrupt(cpu_id: usize, ctx_ptr: *mut CpuC
                 // making the task runnable until that object signals it.
                 old_task.context = *ctx_ptr;
                 save_extended_state(&mut old_task.fpu_state);
+            } else if old_task.state == TaskState::Terminated {
+                // This CPU keeps executing on the dead thread's kernel stack
+                // (and, until the switch below, its page tables) up to the
+                // final iretq. Keep the reaper away until the next entry.
+                percpu::set_departing(cpu_id, old_h);
             }
         }
     }
@@ -1015,7 +1040,11 @@ pub(crate) unsafe fn reschedule_from_interrupt(cpu_id: usize, ctx_ptr: *mut CpuC
         percpu::set_current_task(cpu_id, None);
         crate::process::set_current(cpu_id, None);
         crate::interrupts::gdt::set_rsp0(cpu_id, 0);
-        *ctx_ptr = *percpu::idle_context_ptr(cpu_id);
+        // `ctx_ptr` lives on the departing thread's kernel stack, which is
+        // only guaranteed mapped under that thread's own tables: the final
+        // iretq must still read it through them. `idle_entry` moves to the
+        // kernel root once it runs on the (globally mapped) idle stack.
+        *ctx_ptr = percpu::idle_frame(cpu_id);
     }
 }
 

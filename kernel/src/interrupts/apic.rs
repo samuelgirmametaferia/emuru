@@ -12,6 +12,65 @@ macro_rules! apic_debug {
 }
 
 static LAPIC_BASE: AtomicU64 = AtomicU64::new(0);
+/// LAPIC timer counts (divide-by-16) per millisecond, measured against the PIT.
+static TIMER_COUNT_PER_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// TSC cycles per microsecond, measured against the PIT at the same time.
+pub static PIT_TSC_PER_US: AtomicU64 = AtomicU64::new(0);
+
+unsafe fn outb(port: u16, value: u8) {
+    core::arch::asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
+}
+
+unsafe fn inb(port: u16) -> u8 {
+    let value: u8;
+    core::arch::asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags));
+    value
+}
+
+/// Measures the LAPIC timer and TSC rates against PIT channel 2 (1.193182 MHz),
+/// which exists on every PC-compatible platform and in QEMU. The previous fixed
+/// initial count produced ~16 ms ticks under KVM and ~100 ms on real hardware.
+unsafe fn calibrate_with_pit(lapic: u64) {
+    const PIT_HZ: u64 = 1_193_182;
+    const WINDOW_MS: u64 = 20;
+    let count = (PIT_HZ * WINDOW_MS / 1000) as u16;
+    // Gate channel 2 on, speaker off.
+    outb(0x61, (inb(0x61) & !0x02) | 0x01);
+    // Channel 2, lobyte/hibyte, mode 0 (interrupt on terminal count), binary.
+    outb(0x43, 0xb0);
+    outb(0x42, (count & 0xff) as u8);
+    outb(0x42, (count >> 8) as u8);
+    // One-shot LAPIC count-down from the maximum.
+    write_reg(lapic, 0x3E0, 0x03);
+    write_reg(lapic, 0x320, 1 << 16); // masked, one-shot
+    write_reg(lapic, 0x380, u32::MAX);
+    let tsc_start = crate::scheduler::executor::read_tsc();
+    // Restart the gate so the countdown begins now.
+    let gate = inb(0x61);
+    outb(0x61, gate & !0x01);
+    outb(0x61, gate | 0x01);
+    let mut spins = 0u64;
+    while inb(0x61) & 0x20 == 0 {
+        spins += 1;
+        if spins > 200_000_000 {
+            break;
+        }
+    }
+    let tsc_end = crate::scheduler::executor::read_tsc();
+    let remaining = read_reg(lapic, 0x390);
+    let elapsed_counts = (u32::MAX - remaining) as u64;
+    let per_ms = (elapsed_counts / WINDOW_MS).clamp(1000, u32::MAX as u64) as u32;
+    TIMER_COUNT_PER_MS.store(per_ms, Ordering::Release);
+    PIT_TSC_PER_US.store((tsc_end - tsc_start) / (WINDOW_MS * 1000), Ordering::Release);
+}
+
+/// Programs this CPU's LAPIC timer for a periodic 1 kHz tick.
+unsafe fn start_periodic_timer(lapic: u64) {
+    let per_ms = TIMER_COUNT_PER_MS.load(Ordering::Acquire);
+    write_reg(lapic, 0x3E0, 0x03);
+    write_reg(lapic, 0x320, (1 << 17) | 32);
+    write_reg(lapic, 0x380, if per_ms != 0 { per_ms } else { 1_000_000 });
+}
 
 unsafe fn get_apic_base() -> u64 {
     let low: u32;
@@ -59,16 +118,14 @@ pub unsafe fn init(hhdm_offset: u64) {
     const LVT_DELIVERY_EXTINT: u32 = 0b111 << 8;
     write_reg(lapic_virt, 0x350, LVT_DELIVERY_EXTINT);
 
-    // 3. Initialize LAPIC Timer
-    // Set Divide Configuration Register (offset 0x3E0) to Divide by 16 (0x03)
-    write_reg(lapic_virt, 0x3E0, 0x03);
-
-    // Set LVT Timer Register (offset 0x320) to Periodic mode (bit 17 = 1) with Vector 32 (0x20)
-    let timer_vector = 32u32;
-    write_reg(lapic_virt, 0x320, (1 << 17) | timer_vector);
-
-    // Set Timer Initial Count Register (offset 0x380)
-    write_reg(lapic_virt, 0x380, 1000000);
+    // 3. Initialize the LAPIC timer at a calibrated 1 kHz.
+    calibrate_with_pit(lapic_virt);
+    crate::serial_log!(
+        "APIC: timer calibrated against PIT: {} counts/ms, TSC {} cycles/us",
+        TIMER_COUNT_PER_MS.load(Ordering::Acquire),
+        PIT_TSC_PER_US.load(Ordering::Acquire)
+    );
+    start_periodic_timer(lapic_virt);
 
     // Mask APIC LVT Error Register (offset 0x370) to prevent delivery error interrupts
     write_reg(lapic_virt, 0x370, 0x10000);
@@ -363,4 +420,8 @@ pub unsafe fn apic_enable_local() {
 
     // Mask APIC LVT Error Register (offset 0x370) to prevent delivery error interrupts
     write_reg(lapic_base, 0x370, 0x10000);
+
+    // Every CPU ticks at the same calibrated rate so timeouts and preemption
+    // work wherever a task runs.
+    start_periodic_timer(lapic_base);
 }
