@@ -161,7 +161,27 @@ class Mesh:
     def tri(self, material, a, b, c):
         self.groups.setdefault(material, []).extend((a, b, c))
 
+    def validate(self, tolerance=0.002):
+        """Every triangle's winding must agree with its vertex normals, or the
+        GPU's back-face culling hides it (a shield rim vanished this way)."""
+        bad = 0
+        total = 0
+        for ids in self.groups.values():
+            for i in range(0, len(ids), 3):
+                (pa, na, _), (pb, nb, _), (pc, nc, _) = (self.vertices[j] for j in ids[i:i + 3])
+                u = [pb[k] - pa[k] for k in range(3)]
+                v = [pc[k] - pa[k] for k in range(3)]
+                g = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+                if sum(c * c for c in g) < 1e-14:
+                    continue
+                total += 1
+                if sum(g[k] * (na[k] + nb[k] + nc[k]) for k in range(3)) < 0:
+                    bad += 1
+        if bad > tolerance * total:
+            raise SystemExit(f"mesh validation failed: {bad}/{total} triangles wound against their normals")
+
     def write(self, path):
+        self.validate()
         indices, groups = [], []
         for material in sorted(self.groups):
             ids = self.groups[material]
@@ -402,11 +422,18 @@ def bevel(mesh, material, outer, inner, z_outer, z_inner, color, facing=1):
         u = [p[1][k] - p[0][k] for k in range(3)]
         v = [p[3][k] - p[0][k] for k in range(3)]
         normal = normalize((u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]))
-        if normal[2] * facing < 0:
+        flipped = normal[2] * facing < 0
+        if flipped:
             normal = tuple(-c for c in normal)
         ids = [mesh.vertex(q, normal, color) for q in p]
-        mesh.tri(material, ids[0], ids[1], ids[2])
-        mesh.tri(material, ids[0], ids[2], ids[3])
+        # Winding must agree with the normal: the renderer culls back faces,
+        # and a flipped normal alone left every back-facing bevel invisible.
+        if flipped:
+            mesh.tri(material, ids[0], ids[2], ids[1])
+            mesh.tri(material, ids[0], ids[3], ids[2])
+        else:
+            mesh.tri(material, ids[0], ids[1], ids[2])
+            mesh.tri(material, ids[0], ids[2], ids[3])
 
 
 def open_book(mesh, glyphs, center, left_text, right_text, page_w=0.37, page_h=0.47, tilt=0.14):
