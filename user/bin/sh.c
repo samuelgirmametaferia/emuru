@@ -692,12 +692,14 @@ static unsigned grants_for(const char *abs, const char *name) {
     for (int i = 0; spawners[i]; ++i)
         if (!strcmp(name, spawners[i])) { g |= EMURU_GRANT_LAUNCHER; if (env->ark) g |= EMURU_GRANT_ARK; }
     static const char *brokered[] = { "ark", "ps", "top", "audit", "capabilities", "trace", "whoami", "id",
-                                      "users", "power", "shutdown", "reboot", "lock", "unlock", "fsck", "defrag", "pgrep",
+                                      "users", "power", "shutdown", "reboot", "lock", "unlock", "fsck", "defrag",
                                       "df", 0 };
     for (int i = 0; brokered[i]; ++i)
         if (!strcmp(name, brokered[i]) && env->ark) g |= EMURU_GRANT_ARK;
     if (!strcmp(name, "trace") && env->ark) g |= EMURU_GRANT_TRACE;
-    if (!strcmp(name, "fps") || !strcmp(name, "media") || !strncmp(abs, "/system/apps/", 13) ||
+    /* app opens GUI apps (it hands on GPU and input); gpu queries Rayleigh. */
+    if (!strcmp(name, "app") || !strcmp(name, "gpu") || !strcmp(name, "fps") || !strcmp(name, "media") ||
+        !strncmp(abs, "/system/apps/", 13) ||
         !strncmp(abs, "/home/", 6)) {
         if (env->gpu) g |= EMURU_GRANT_GPU;
         if (env->input) g |= EMURU_GRANT_INPUT;

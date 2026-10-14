@@ -81,7 +81,18 @@ basename dirname pwd`.
 Text: `grep sed head tail wc sort uniq cut tr tee rev tac nl seq echo printf
 diff hexdump xxd xargs yes`.
 System: `ps top kill(builtin) free uptime uname hostname whoami id date sleep
-time env lscpu lspci fetch neofetch ark capabilities`.
+time env lscpu lspci fetch neofetch capabilities`.
+
+Emuru:
+- `ark`: authority (see [ark.md](ark.md)).
+- `desk`: wallpaper, widgets, cursor, workspaces and click behaviour, live in every rice.
+- `app`: the app registry (`app`, `app info NAME`, `app open NAME`).
+- `rice`: list and switch desktops.
+- `gpu`: Rayleigh device and live rates.
+- `fsck`: verifies every block.
+- `defrag`: needs elevation.
+- `power off|reboot`.
+- `selftest`: 57 checks over the shell and tools.
 Demos: `hello upper crash fps media libc-demo`.
 
 Each tool takes `--help`. Tools that report state accept `--json` (`ls`, `stat`,

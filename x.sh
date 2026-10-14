@@ -299,7 +299,7 @@ build_project() {
       case "$name" in cu|cu_regex) continue ;; esac
       $CLANG_BIN "${USER_CFLAGS[@]}" -I user/bin -c "$source" -o "build/cu/$name.o"
       $LD_LLD -nostdlib -static --build-id=none -T user/user.ld \
-        -o "build/bin/$name.elf" "build/cu/$name.o" build/libcu.a build/libemuru.a
+        -o "build/bin/$name.elf" "build/cu/$name.o" build/libcu.a build/libui.a build/libemuru.a
     done
     echo "  -> $(ls build/bin/*.elf | wc -l) programs in build/bin"
     echo "--- 0.2 Building desktop applications ---"
