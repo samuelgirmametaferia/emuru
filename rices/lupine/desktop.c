@@ -1288,10 +1288,12 @@ static void key(const emuru_input_event *e) {
         return;
     }
     if (pressed && (e->modifiers & EMURU_MOD_ALT) && code == EMURU_KEY_F4) {
+        if (e->value != 1) return;   /* act on the press, never on auto-repeat */
         if (d.focused >= 0) close_window(&d.windows[d.focused]);
         return;
     }
     if (pressed && super) {
+        if (e->value != 1) return;   /* act on the press, never on auto-repeat */
         d.meta_used = 1;
         int shift = (e->modifiers & EMURU_MOD_SHIFT) != 0;
         if (code >= 2 && code <= 5) {                       /* 1..4 */

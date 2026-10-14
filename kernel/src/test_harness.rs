@@ -575,6 +575,13 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
     unsafe {
         crate::storage::run_self_tests();
     }
+    crate::ark::crypto::self_test().expect("ark crypto known-answer tests");
+    {
+        let start = crate::scheduler::executor::read_tsc();
+        let _ = crate::ark::crypto::pbkdf2_sha256(b"benchmark", b"emuru-salt-16byt", crate::ark::identity::PBKDF2_ITERATIONS);
+        let us = (crate::scheduler::executor::read_tsc() - start) / crate::scheduler::cycles_per_us().max(1);
+        serial_log!("ark: crypto KAT PASS; PBKDF2-SHA256 x{} = {} us", crate::ark::identity::PBKDF2_ITERATIONS, us);
+    }
     serial_log!("test step 4/8: PASS");
 
     // --- STEP 5: Scheduler & Capability Budgets Verification ---

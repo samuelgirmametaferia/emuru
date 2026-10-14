@@ -29,6 +29,9 @@ pub const SPAWN_FLAG_ARK: u16 = 1 << 7;
 /// SPAWN_FLAG_ARK). The parent must itself hold trace-read: a right can be
 /// handed down, never minted.
 pub const SPAWN_FLAG_TRACE: u16 = 1 << 8;
+/// Hands the parent's live elevation lease to the child. Without it a child
+/// always starts unelevated, even inside an elevated shell.
+pub const SPAWN_FLAG_LEASE: u16 = 1 << 9;
 pub const SPAWN_REQUEST_VERSION: u16 = 2;
 
 /// Rights on the ark capability a spawn delegates.
@@ -187,7 +190,8 @@ pub unsafe fn spawn(
                 | SPAWN_FLAG_LAUNCHER
                 | SPAWN_FLAG_FILESYSTEM_WRITE
                 | SPAWN_FLAG_ARK
-                | SPAWN_FLAG_TRACE)
+                | SPAWN_FLAG_TRACE
+                | SPAWN_FLAG_LEASE)
             != 0
         || request.flags & SPAWN_FLAG_FILESYSTEM_WRITE != 0
             && request.flags & SPAWN_FLAG_FILESYSTEM_READ == 0
@@ -275,6 +279,11 @@ pub unsafe fn spawn(
     }
     let created = crate::process::create()?;
     crate::process::set_parent(created.process, parent)?;
+    crate::process::inherit_identity(
+        parent,
+        created.process,
+        request.flags & SPAWN_FLAG_LEASE != 0,
+    );
     let stdin = if request.flags & SPAWN_FLAG_STDIN_PIPE != 0 {
         let source = crate::objects::CapabilityToken::from_raw(request.stdin_capability)
             .ok_or("init: invalid stdin capability")?;

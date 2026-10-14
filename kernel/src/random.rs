@@ -45,9 +45,9 @@ fn rdrand64() -> Option<u64> {
 pub fn u64() -> u64 {
     if let Some(value) = rdrand64() {
         let previous = STATE.fetch_xor(value, Ordering::AcqRel);
-        return mix(value ^ previous ^ crate::time::read_tsc());
+        return mix(value ^ previous ^ crate::scheduler::executor::read_tsc());
     }
-    let tsc = crate::time::read_tsc();
+    let tsc = crate::scheduler::executor::read_tsc();
     let apic = crate::scheduler::percpu::try_cpu_id().unwrap_or(0) as u64;
     let previous = STATE.fetch_add(
         0x9e37_79b9_7f4a_7c15u64 ^ tsc.rotate_left(17),

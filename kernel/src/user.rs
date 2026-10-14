@@ -326,7 +326,7 @@ pub unsafe fn run_hostile_suite() {
         crate::ark::ARK_REQUEST_OPERATION as u64,
         crate::ark::ARK_REQUEST_RIGHT,
         STACK_ADDRESS,
-        8,
+        64,
     );
     install_code(created, &wrong_ark, 0);
     assert_eq!(

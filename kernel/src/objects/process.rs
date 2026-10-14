@@ -406,6 +406,16 @@ pub struct ProcessObject {
     pub state: ProcessState,
     pub parent: Option<EmuruHandle>,
     pub main_thread: Option<EmuruHandle>,
+    /// Ark session: the principal (human, agent or system) this process acts
+    /// for. Inherited at spawn; changed only by the broker (login).
+    pub session: AtomicU64,
+    /// Principal that started the session (system for an auto-login desktop).
+    pub session_origin: AtomicU64,
+    /// Elevation lease expiry (µs since boot), 0 when not elevated. Handed to
+    /// a child only when the spawn names SPAWN_FLAG_LEASE.
+    pub lease_until: AtomicU64,
+    /// Session that this process's next spawns run as (auto-login), 0 = own.
+    pub spawn_session: AtomicU64,
     waiters: Vec<EmuruHandle>,
     next_tid: AtomicU64,
     pins: AtomicU32,
@@ -442,6 +452,12 @@ impl ProcessObject {
             state: ProcessState::Created,
             parent: None,
             main_thread: None,
+            // Kernel-created processes (pid 1, boot tests) act for the system
+            // principal; spawned children inherit their parent's session.
+            session: AtomicU64::new(crate::ark::identity::SYSTEM),
+            session_origin: AtomicU64::new(crate::ark::identity::SYSTEM),
+            lease_until: AtomicU64::new(0),
+            spawn_session: AtomicU64::new(0),
             waiters: Vec::with_capacity(4),
             next_tid: AtomicU64::new(1),
             pins: AtomicU32::new(0),

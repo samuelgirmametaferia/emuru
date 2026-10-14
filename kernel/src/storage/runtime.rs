@@ -141,6 +141,10 @@ pub fn stats() -> Option<(crate::storage::fs::FsStats, u32)> {
     ROOT.lock().as_ref().map(|root| (root.filesystem.stats(), ROOT_BLOCK_SIZE))
 }
 
+pub fn exists(path: &str) -> bool {
+    ROOT.lock().as_ref().is_some_and(|root| root.resolve(path).is_ok())
+}
+
 pub fn read(path: &str) -> Result<Vec<u8>, &'static str> {
     let mut root = ROOT.lock();
     root.as_mut().ok_or("rootfs: unavailable")?.read_file(path)
@@ -158,6 +162,23 @@ pub fn write(path: &str, bytes: &[u8], create: bool) -> Result<(), &'static str>
         .filesystem
         .write_file(&runtime.capabilities, runtime.access, id, bytes)
         .map_err(|_| "rootfs: write failed")
+}
+
+/// Kernel-only write that creates missing parent directories, used for the
+/// broker's private store under /system/ark (never reachable from userspace).
+pub fn write_private(path: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    let mut root = ROOT.lock();
+    let runtime = root.as_mut().ok_or("rootfs: unavailable")?;
+    let split = path.rfind('/').ok_or("rootfs: invalid path")?;
+    let mut prefix = 0;
+    while let Some(next) = path[prefix + 1..split.max(prefix + 1)].find('/') {
+        prefix += 1 + next;
+        runtime.ensure_directory(&path[..prefix])?;
+    }
+    if split > 0 {
+        runtime.ensure_directory(&path[..split])?;
+    }
+    runtime.install_file(path, bytes)
 }
 
 pub fn open(

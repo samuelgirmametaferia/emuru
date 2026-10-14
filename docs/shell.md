@@ -33,8 +33,20 @@ Objects under `/system` are read-only for everyone. `capabilities` and
 Job control also uses capabilities. Spawning a process returns a
 **process-control capability** naming exactly that child, so `Ctrl-C` and
 `kill %1` terminate through it. To end anything else, `kill PID` asks the
-**ark broker** (`terminate PID`), which approves only processes inside the
-caller's own containment.
+**ark broker**, whose `proc.terminate` policy approves:
+- your own session's processes;
+- anything except pid 1, when the owner is elevated.
+
+Identity and elevation are shell builtins because they read passwords or change
+this shell's own session:
+- `ark setup NAME`
+- `login NAME` / `su NAME`
+- `ark elevate [SECONDS]`
+- `ark drop`
+- `ark passwd`
+- `ark user add NAME`
+
+Commands started from an elevated shell inherit its lease. See [ark.md](ark.md).
 
 ## Language
 

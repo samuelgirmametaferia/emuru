@@ -948,10 +948,12 @@ static void key(const emuru_input_event *e) {
         return;
     }
     if (pressed && (e->modifiers & EMURU_MOD_ALT) && code == EMURU_KEY_F4) {
+        if (e->value != 1) return;   /* act on the press, never on auto-repeat */
         if (d.focused >= 0) close_window(&d.windows[d.focused]);
         return;
     }
     if (pressed && (e->modifiers & EMURU_MOD_ALT) && code == EMURU_KEY_TAB) {
+        if (e->value != 1) return;   /* act on the press, never on auto-repeat */
         for (int k = 0; k < d.count; ++k) {
             int index = d.order[k];
             if (index != d.focused) { d.windows[index].minimized = 0; focus(index); break; }
@@ -959,6 +961,7 @@ static void key(const emuru_input_event *e) {
         return;
     }
     if (pressed && (e->modifiers & EMURU_MOD_META)) {
+        if (e->value != 1) return;   /* act on the press, never on auto-repeat */
         d.meta_used = 1;
         if (code == EMURU_KEY_ENTER) launch(APP_TERMINAL);
         else if (code == EMURU_KEY_UP && d.focused >= 0) maximize(&d.windows[d.focused], 1);
@@ -969,6 +972,7 @@ static void key(const emuru_input_event *e) {
         return;
     }
     if (pressed && (e->modifiers & EMURU_MOD_CTRL) && (e->modifiers & EMURU_MOD_ALT) && code == 20 /* T */) {
+        if (e->value != 1) return;   /* act on the press, never on auto-repeat */
         launch(APP_TERMINAL);
         return;
     }

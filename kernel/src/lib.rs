@@ -21,6 +21,7 @@ pub mod objects;
 pub mod panic;
 pub mod platform;
 pub mod process;
+pub mod random;
 pub mod rayleigh;
 pub mod scheduler;
 pub mod serial;

@@ -7,6 +7,8 @@
 #include <string.h>
 #include <math.h>
 #include <emuru/object.h>
+#include <emuru/ark.h>
+#include <emuru/bootstrap.h>
 #include "kit.h"
 
 #define SAMPLES 90
@@ -25,11 +27,81 @@ static int history_len;
 static emuru_system_info sys;
 static int tab;
 static uint64_t selected_pid;
-static int sort_key, sort_desc;          /* 0 name, 1 pid, 2 parent, 3 running */
+static int sort_key, sort_desc;          /* 0 name, 1 pid, 2 parent, 3 running, 4 session */
 static float scroll_y;
 static uint64_t last_sample;
 static uint64_t last_present_count;
 static float fps;
+/* Ark session per pid (who each process acts for), from the broker. */
+static struct { uint64_t pid; char user[24]; int elevated; } sessions[64];
+static int session_count;
+static char status_text[200];
+static int status_ok;
+static uint64_t status_at;
+
+static void sample_sessions(void) {
+    static char reply[4096];
+    session_count = 0;
+    if (!emuru_env()->ark || emuru_ark_simple(ARK_PROCESSES, 0, 0, 0, reply, sizeof(reply)) < 0) return;
+    for (char *line = reply; *line && session_count < 64;) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        unsigned long pid;
+        char user[24] = "", flag[16] = "";
+        if (sscanf(line, "%lu\t%23s\t%15s", &pid, user, flag) >= 2) {
+            sessions[session_count].pid = pid;
+            snprintf(sessions[session_count].user, sizeof(sessions[0].user), "%s", user);
+            sessions[session_count].elevated = !strcmp(flag, "elevated");
+            session_count++;
+        }
+        if (!nl) break;
+        line = nl + 1;
+    }
+}
+
+static const char *user_of(uint64_t pid) {
+    for (int i = 0; i < session_count; ++i)
+        if (sessions[i].pid == pid) return sessions[i].user;
+    return "?";
+}
+
+static void set_status(int ok, const char *text) {
+    snprintf(status_text, sizeof(status_text), "%s", text);
+    size_t n = strlen(status_text);
+    while (n && status_text[n - 1] == '\n') status_text[--n] = 0;
+    status_ok = ok;
+    status_at = emuru_time_us();
+}
+
+/* End a process, or its whole tree (children first). The broker applies the
+ * proc.terminate policy: your own session's processes, or anything but pid 1
+ * while the owner is elevated. Its answer is shown verbatim. */
+static void end_task(uint64_t pid, int tree) {
+    if (!pid) return;
+    if (!emuru_env()->ark) { set_status(0, "Task Manager holds no ark capability"); return; }
+    uint64_t doomed[64];
+    int count = 0;
+    doomed[count++] = pid;
+    for (int i = 0; tree && i < count; ++i)
+        for (int k = 0; k < proc_count && count < 64; ++k)
+            if (procs[k].parent == doomed[i] && procs[k].pid != emuru_env()->pid) doomed[count++] = procs[k].pid;
+    char reply[256] = "";
+    long r = 0;
+    int ended = 0;
+    for (int i = count - 1; i >= 0; --i) {
+        r = emuru_ark_simple(ARK_TERMINATE, doomed[i], 0, 0, reply, sizeof(reply));
+        if (r == 0) ended++;
+        else break;
+    }
+    if (r == 0 && count > 1) {
+        char t[64];
+        snprintf(t, sizeof(t), "ended %d processes", ended);
+        set_status(1, t);
+    } else {
+        set_status(r == 0, reply[0] ? reply : "denied");
+    }
+    last_sample = 0;
+}
 
 static void sample(void) {
     uint64_t now = emuru_time_us();
@@ -37,6 +109,7 @@ static void sample(void) {
     emuru_system_query(&sys);
     proc_count = (int)emuru_system_processes(procs, 64);
     if (proc_count < 0) proc_count = 0;
+    sample_sessions();
     rl_stats st;
     rl_statistics(&st);
     float dt = last_sample ? (now - last_sample) / 1e6f : 0.5f;
@@ -60,6 +133,7 @@ static int by(const void *pa, const void *pb) {
     case 0: r = emuru_strcasecmp(a->name, b->name); break;
     case 1: r = a->pid < b->pid ? -1 : a->pid > b->pid; break;
     case 2: r = a->parent < b->parent ? -1 : a->parent > b->parent; break;
+    case 4: r = strcmp(user_of(a->pid), user_of(b->pid)); break;
     default: r = a->started_us < b->started_us ? 1 : a->started_us > b->started_us ? -1 : 0; break;   /* oldest first = longest running */
     }
     if (!r) r = a->pid < b->pid ? -1 : 1;
@@ -102,14 +176,15 @@ static void head_cell(ui_app *a, ui_gfx *g, ui_rect r, const char *label, int ke
 }
 
 static void draw_processes(ui_app *a, ui_gfx *g, float w, float h) {
-    int show_parent = w >= 440, show_run = w >= 340;
-    float run_w = show_run ? 96 : 0, parent_w = show_parent ? 80 : 0, pid_w = 72;
-    float cols_w = pid_w + parent_w + run_w;
+    int show_parent = w >= 560, show_run = w >= 340, show_user = w >= 440;
+    float run_w = show_run ? 96 : 0, parent_w = show_parent ? 80 : 0, pid_w = 72, user_w = show_user ? 112 : 0;
+    float cols_w = user_w + pid_w + parent_w + run_w;
     float top = TAB_H + HEAD_H, view = h - top - FOOT_H, list_w = w - SCROLL_W;
     ui_fill(g, 0, TAB_H, w, HEAD_H, K.panel);
     ui_fill(g, 0, top - 1, w, 1, K.border);
     head_cell(a, g, (ui_rect){ 8, TAB_H, list_w - cols_w - 8, HEAD_H }, "Name", 0, 0);
     float x = list_w - cols_w;
+    if (show_user) { head_cell(a, g, (ui_rect){ x, TAB_H, user_w, HEAD_H }, "Session", 4, 0); x += user_w; }
     head_cell(a, g, (ui_rect){ x, TAB_H, pid_w, HEAD_H }, "PID", 1, 2);
     x += pid_w;
     if (show_parent) { head_cell(a, g, (ui_rect){ x, TAB_H, parent_w, HEAD_H }, "Parent", 2, 2); x += parent_w; }
@@ -131,8 +206,12 @@ static void draw_processes(ui_app *a, ui_gfx *g, float w, float h) {
         kit_row_bg(g, r, selected_pid == p->pid, over, i & 1);
         kit_label(g, K.body, (ui_rect){ 12, r.y, list_w - cols_w - 20, ROW_H }, 0, K.text, p->name);
         char t[32];
-        snprintf(t, sizeof(t), "%lu", (unsigned long)p->pid);
         float cx = list_w - cols_w;
+        if (show_user) {
+            kit_label(g, K.body, (ui_rect){ cx, r.y, user_w - 8, ROW_H }, 0, K.dim, user_of(p->pid));
+            cx += user_w;
+        }
+        snprintf(t, sizeof(t), "%lu", (unsigned long)p->pid);
         ui_text_box(g, K.body, (ui_rect){ cx, r.y, pid_w - 8, ROW_H }, 2, K.text, t);
         cx += pid_w;
         if (show_parent) {
@@ -154,7 +233,18 @@ static void draw_processes(ui_app *a, ui_gfx *g, float w, float h) {
     char summary[128];
     snprintf(summary, sizeof(summary), "%d processes  \xc2\xb7  %u CPUs  \xc2\xb7  %lu / %lu MB", proc_count, sys.cpus,
              (unsigned long)((sys.memory_total - sys.memory_free) >> 20), (unsigned long)(sys.memory_total >> 20));
-    kit_label(g, K.small, (ui_rect){ KIT_PAD, h - FOOT_H, w - 2 * KIT_PAD, FOOT_H }, 0, K.dim, summary);
+    float bw = 96, by = h - FOOT_H + 3, bh = FOOT_H - 6;
+    int can = selected_pid != 0;
+    if (kit_button_ex(a, g, 0x7a51, (ui_rect){ w - KIT_PAD - bw, by, bw, bh }, "End task", 0, KIT_PRIMARY, can, 0) ||
+        (can && a->key_pressed == EMURU_KEY_DELETE))
+        end_task(selected_pid, 0);
+    if (kit_button_ex(a, g, 0x7a52, (ui_rect){ w - KIT_PAD - 2 * bw - 8, by, bw, bh }, "End tree", 0, KIT_BUTTON, can, 0))
+        end_task(selected_pid, 1);
+    float text_w = w - 2 * KIT_PAD - 2 * bw - 16;
+    if (status_text[0] && emuru_time_us() - status_at < 6000000)
+        kit_label(g, K.small, (ui_rect){ KIT_PAD, h - FOOT_H, text_w, FOOT_H }, 0, status_ok ? K.ok : K.danger, status_text);
+    else
+        kit_label(g, K.small, (ui_rect){ KIT_PAD, h - FOOT_H, text_w, FOOT_H }, 0, K.dim, summary);
 }
 
 static void draw_performance(ui_app *a, ui_gfx *g, float w, float h) {

@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <emuru/bootstrap.h>
+#include <emuru/ark.h>
 
 #define LINE_MAX_BYTES 1024
 #define MAX_STAGES 12
@@ -672,11 +673,14 @@ static int find_in_path(const char *name, char *out, size_t size) {
 /* The grant policy: least authority by role. */
 static unsigned grants_for(const char *abs, const char *name) {
     const emuru_environment *env = emuru_env();
-    unsigned g = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE;
+    /* LEASE hands on this shell's elevation, if live: `ark elevate` then
+     * `rm ~/Locked/x` works for the lease's lifetime, in this terminal only. */
+    unsigned g = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LEASE;
     static const char *spawners[] = { "sh", "xargs", "env", "time", "watch", "timeout", "nohup", "nice", 0 };
     for (int i = 0; spawners[i]; ++i)
         if (!strcmp(name, spawners[i])) { g |= EMURU_GRANT_LAUNCHER; if (env->ark) g |= EMURU_GRANT_ARK; }
-    static const char *brokered[] = { "ark", "ps", "top", "audit", "capabilities", "trace", 0 };
+    static const char *brokered[] = { "ark", "ps", "top", "audit", "capabilities", "trace", "whoami", "id",
+                                      "users", "power", "shutdown", "reboot", "lock", "unlock", 0 };
     for (int i = 0; brokered[i]; ++i)
         if (!strcmp(name, brokered[i]) && env->ark) g |= EMURU_GRANT_ARK;
     if (!strcmp(name, "trace") && env->ark) g |= EMURU_GRANT_TRACE;
@@ -716,6 +720,7 @@ static int is_assignment(const char *w) {
 }
 
 static int is_builtin(const char *name);
+static int is_builtin_cmd(cmd_t *c);
 static int run_builtin(cmd_t *c);
 
 static void alias_expand(char **first, flist *words) {
@@ -814,7 +819,7 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
     /* A window program typed alone at the prompt opens its window and hands
      * the prompt back, as a launcher would (it is an ordinary job: `jobs`,
      * `kill %N` and `fg` apply). */
-    if (!background && interactive && n == 1 && cmds[0].argc && !is_builtin(cmds[0].argv[0]) &&
+    if (!background && interactive && n == 1 && cmds[0].argc && !is_builtin_cmd(&cmds[0]) &&
         !cmds[0].in_file && !cmds[0].out_file) {
         char app[CU_PATH];
         if (find_in_path(cmds[0].argv[0], app, sizeof(app)) && !strncmp(app, "/system/apps/", 13)) background = 1;
@@ -842,7 +847,7 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
         cmd_t *c = &cmds[i];
         int last = i == n - 1;
         if (!c->argc) continue;
-        if (is_builtin(c->argv[0])) {
+        if (is_builtin_cmd(c)) {
             sink_t capture = { 0 };
             capture.capture = 1;
             sink_t *saved = out_sink;
@@ -1226,12 +1231,26 @@ static int builtin_unalias(cmd_t *c) {
 static const char *builtin_names[] = {
     "cd", "export", "unset", "set", "exit", "history", "alias", "unalias", "type", "which", "test", "[",
     "true", "false", ":", "read", "kill", "jobs", "fg", "wait", "source", ".", "break", "continue", "clear",
-    "help", "shift", "return", "cls", 0
+    "help", "shift", "return", "cls", "login", "su", 0
 };
 
 static int is_builtin(const char *name) {
     for (int i = 0; builtin_names[i]; ++i) if (!strcmp(builtin_names[i], name)) return 1;
     return 0;
+}
+
+/* `ark` subcommands that read a password or change *this shell's* session or
+ * elevation lease run inside the shell; every other `ark` subcommand is the
+ * /system/bin/ark tool. */
+static int is_session_ark(char **argv, int argc) {
+    if (argc < 2 || strcmp(argv[0], "ark")) return 0;
+    const char *s = argv[1];
+    return !strcmp(s, "setup") || !strcmp(s, "login") || !strcmp(s, "elevate") || !strcmp(s, "drop") ||
+           !strcmp(s, "passwd") || (!strcmp(s, "user") && argc > 2 && !strcmp(argv[2], "add"));
+}
+
+static int is_builtin_cmd(cmd_t *c) {
+    return c->argc && (is_builtin(c->argv[0]) || is_session_ark(c->argv, c->argc));
 }
 
 static int test_eval(char **a, int n);
@@ -1314,13 +1333,16 @@ static int builtin_kill(cmd_t *c) {
                 }
         }
         if (!done) {
-            /* Not one of our jobs: ask the authority broker. It approves
-             * only processes inside the caller's own containment. */
-            char request[64], reply[512];
-            snprintf(request, sizeof(request), "terminate %llu", (unsigned long long)pid);
-            long r = emuru_ark(request, reply, sizeof(reply));
-            if (r < 0) { errf("kill: %s: not permitted", a); status = 1; }
-            else if (strstr(reply, "denied") || strstr(reply, "refused")) { errf("kill: %s: %s", a, reply); status = 1; }
+            /* Not one of our jobs: ask the authority broker, which applies
+             * the proc.terminate policy (same session, or owner elevated). */
+            char reply[512];
+            long r = emuru_ark_simple(ARK_TERMINATE, pid, 0, 0, reply, sizeof(reply));
+            if (r < 0) {
+                size_t len = strlen(reply);
+                while (len && reply[len - 1] == '\n') reply[--len] = 0;
+                errf("kill: %s: %s", a, reply[0] ? reply : "not permitted");
+                status = 1;
+            }
         }
     }
     return status;
@@ -1354,6 +1376,105 @@ static int builtin_read(cmd_t *c) {
     line[n] = 0;
     emuru_setenv(name, line);
     return 0;
+}
+
+/* Reads a line without echo (passwords). Ctrl-C or Ctrl-D cancels. */
+static int read_secret(const char *prompt, char *out, size_t size) {
+    outf("%s", prompt);
+    size_t n = 0;
+    unsigned char b;
+    for (;;) {
+        int r = input_poll(&b);
+        if (r < 0) { out[0] = 0; return -1; }
+        if (r == 0) { service_jobs(); emuru_sleep_us(2000); continue; }
+        if (b == '\r' || b == '\n') break;
+        if (b == 0x03 || b == 0x04) { memset(out, 0, size); outf("^C\n"); return -1; }
+        if (b == 0x15) { n = 0; continue; }
+        if (b == 0x7f) { if (n) --n; continue; }
+        if (b >= 32 && n < size - 1) out[n++] = (char)b;
+    }
+    out[n] = 0;
+    outf("\n");
+    return 0;
+}
+
+static int ark_report(long r, const char *reply) {
+    if (reply[0]) {
+        if (r < 0) errf("%s", reply); else outf("%s", reply);
+    } else if (r < 0) {
+        errf("ark: denied (%ld)", r);
+    }
+    return r < 0 ? 1 : 0;
+}
+
+static void ark_adopt_user(const char *name) {
+    char home[96];
+    snprintf(home, sizeof(home), "/home/%s", name);
+    emuru_setenv("USER", name);
+    emuru_setenv("HOME", home);
+    if (cu_stat(home, 0) == 1) { emuru_setenv("PWD", home); }
+}
+
+/* login NAME / su NAME / ark login NAME: this shell (and what it starts) now
+ * acts for NAME. ark setup NAME: first boot, claim the machine. */
+static int builtin_session(cmd_t *c) {
+    const char *verb = c->argv[0];
+    int ark = !strcmp(verb, "ark");
+    const char *sub = ark ? c->argv[1] : verb;
+    const char *arg = c->argc > (ark ? 2 : 1) ? c->argv[ark ? 2 : 1] : 0;
+    char reply[1024] = "", pw[128], pw2[128];
+    long r;
+    if (!emuru_env()->ark) { errf("%s: this shell holds no ark capability", sub); return 126; }
+    if (!strcmp(sub, "drop")) {
+        r = emuru_ark_simple(ARK_DROP, 0, 0, 0, reply, sizeof(reply));
+        return ark_report(r, reply);
+    }
+    if (!strcmp(sub, "elevate")) {
+        uint64_t seconds = arg ? (uint64_t)strtoull(arg, 0, 10) : 0;
+        if (read_secret("password: ", pw, sizeof(pw)) < 0) return 1;
+        r = emuru_ark_call(ARK_ELEVATE, seconds, 0, pw, strlen(pw), 0, reply, sizeof(reply));
+        memset(pw, 0, sizeof(pw));
+        return ark_report(r, reply);
+    }
+    if (!strcmp(sub, "login") || !strcmp(sub, "su")) {
+        if (!arg) { errf("usage: %s NAME", sub); return 2; }
+        if (read_secret("password: ", pw, sizeof(pw)) < 0) return 1;
+        r = emuru_ark_call(ARK_LOGIN, 0, arg, pw, strlen(pw), 0, reply, sizeof(reply));
+        memset(pw, 0, sizeof(pw));
+        if (r == 0) ark_adopt_user(arg);
+        return ark_report(r, reply);
+    }
+    if (!strcmp(sub, "setup") || (!strcmp(sub, "user") && c->argc > 3)) {
+        const char *name = !strcmp(sub, "setup") ? arg : c->argv[3];
+        if (!name) { errf("usage: ark setup NAME | ark user add NAME"); return 2; }
+        if (read_secret("new password: ", pw, sizeof(pw)) < 0) return 1;
+        if (read_secret("again: ", pw2, sizeof(pw2)) < 0) { memset(pw, 0, sizeof(pw)); return 1; }
+        if (strcmp(pw, pw2)) { memset(pw, 0, sizeof(pw)); memset(pw2, 0, sizeof(pw2)); errf("ark: passwords differ"); return 1; }
+        r = emuru_ark_call(!strcmp(sub, "setup") ? ARK_SETUP : ARK_USER_ADD, 0, name, pw, strlen(pw), 0,
+                           reply, sizeof(reply));
+        memset(pw, 0, sizeof(pw)); memset(pw2, 0, sizeof(pw2));
+        if (r == 0 && !strcmp(sub, "setup")) ark_adopt_user(name);
+        return ark_report(r, reply);
+    }
+    if (!strcmp(sub, "user")) { errf("usage: ark user add NAME"); return 2; }
+    if (!strcmp(sub, "passwd")) {
+        /* Own password: old + new. Someone else's: the owner, elevated. */
+        int self = !arg || !strcmp(arg, getenv("USER") ? getenv("USER") : "");
+        pw[0] = 0;
+        if (self && read_secret("current password: ", pw, sizeof(pw)) < 0) return 1;
+        if (read_secret("new password: ", pw2, sizeof(pw2)) < 0) { memset(pw, 0, sizeof(pw)); return 1; }
+        char again[128];
+        if (read_secret("again: ", again, sizeof(again)) < 0 || strcmp(again, pw2)) {
+            errf("ark: passwords differ");
+            r = -22;
+        } else {
+            r = emuru_ark_call(ARK_PASSWD, 0, self ? "" : arg, pw, strlen(pw), pw2, reply, sizeof(reply));
+        }
+        memset(pw, 0, sizeof(pw)); memset(pw2, 0, sizeof(pw2)); memset(again, 0, sizeof(again));
+        return r == -22 && !reply[0] ? 1 : ark_report(r, reply);
+    }
+    errf("%s: unknown session command", sub);
+    return 2;
 }
 
 static int builtin_help(cmd_t *c) {
@@ -1408,6 +1529,7 @@ static int run_builtin(cmd_t *c) {
     }
     if (!strcmp(name, "read")) return builtin_read(c);
     if (!strcmp(name, "kill")) return builtin_kill(c);
+    if (!strcmp(name, "login") || !strcmp(name, "su") || is_session_ark(c->argv, c->argc)) return builtin_session(c);
     if (!strcmp(name, "jobs")) {
         for (int i = 0; i < MAX_JOBS; ++i)
             if (jobs[i].used) outf("[%d]  Running  %s\n", jobs[i].id, jobs[i].text);
@@ -1478,7 +1600,7 @@ static int run_simple(const tok *t, int from, int to, int background) {
                 else if (t[i].kind == T_PIPE) emuru_strlcat(text, "| ", sizeof(text));
                 else if (t[i].kind == T_GT || t[i].kind == T_GTGT) emuru_strlcat(text, "> ", sizeof(text));
             }
-            if (count == 1 && cmds[0].argc && is_builtin(cmds[0].argv[0]) && !cmds[0].out_file && !background) {
+            if (count == 1 && cmds[0].argc && is_builtin_cmd(&cmds[0]) && !cmds[0].out_file && !background) {
                 status = run_builtin(&cmds[0]);
             } else {
                 status = run_pipeline(cmds, count, background, text);

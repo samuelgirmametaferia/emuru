@@ -150,12 +150,24 @@ int cu_list(const char *abs, cu_entry **out) {
     }
 }
 
+long cu_last_error;
+
+const char *cu_reason(void) {
+    switch (cu_last_error) {
+    case EMURU_EPERM: return "denied by an ark guard (see: ark check PATH, ark elevate)";
+    case EMURU_EINVAL: return "missing parent, not empty, or invalid name";
+    default: return "failed";
+    }
+}
+
 int cu_mkdir(const char *abs) {
-    return emuru_namespace_create_directory(emuru_root_namespace(), abs) < 0 ? -1 : 0;
+    cu_last_error = emuru_namespace_create_directory(emuru_root_namespace(), abs);
+    return cu_last_error < 0 ? -1 : 0;
 }
 
 int cu_remove(const char *abs) {
-    return emuru_namespace_delete(emuru_root_namespace(), abs) < 0 ? -1 : 0;
+    cu_last_error = emuru_namespace_delete(emuru_root_namespace(), abs);
+    return cu_last_error < 0 ? -1 : 0;
 }
 
 char *cu_read_file(const char *abs, size_t *length) {

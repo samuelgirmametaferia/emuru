@@ -27,6 +27,7 @@ enum {
     SPAWN_CONSOLE = 1 << 0, SPAWN_STDIN_PIPE = 1 << 1, SPAWN_GPU = 1 << 2,
     SPAWN_FS_READ = 1 << 3, SPAWN_INPUT = 1 << 4, SPAWN_LAUNCHER = 1 << 5,
     SPAWN_FS_WRITE = 1 << 6, SPAWN_ARK = 1 << 7, SPAWN_TRACE = 1 << 8,
+    SPAWN_LEASE = 1 << 9,
 };
 /* Rights on the process-control capability spawn returns to the parent. */
 enum { PROCESS_CONTROL_TERMINATE_RIGHT = 1, PROCESS_CONTROL_INSPECT_RIGHT = 2 };

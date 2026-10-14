@@ -14,6 +14,7 @@
 #include <string.h>
 #include <emuru/object.h>
 #include <emuru/bootstrap.h>
+#include <emuru/ark.h>
 #include <emuru/window.h>
 
 #define DISPLAY_MAGIC 0x49554d45u
@@ -307,6 +308,12 @@ static int start_shell(session_t *s) {
     emuru_setenv("HOME", "/home/system");
     emuru_setenv("PWD", "/home/system");
     emuru_setenv("USER", "system");
+    char who[128];
+    if (emuru_env()->ark && emuru_ark_simple(ARK_AUTOLOGIN, 0, 0, 0, who, sizeof(who)) == 0 && !strncmp(who, "session=", 8)) {
+        char *end = strchr(who, '\n');
+        if (end) *end = 0;
+        emuru_setenv("USER", who + 8);
+    }
     emuru_setenv("PATH", "/system/bin:/system/apps");
     emuru_pipe rd, wr;
     if (emuru_pipe_create(&rd, &wr) < 0) return -1;

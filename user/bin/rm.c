@@ -15,7 +15,7 @@ static int remove_path(const char *shown, const char *abs, int recursive) {
     }
     if (kind == 1 && !recursive) { cu_error("rm", "cannot remove '%s': is a directory (use -r)", shown); return 1; }
     if (kind == 1 ? remove_tree(abs) : cu_remove(abs)) {
-        cu_error("rm", "cannot remove '%s' (no write capability?)", shown);
+        cu_error("rm", "cannot remove '%s': %s", shown, cu_reason());
         return 1;
     }
     if (rverbose) printf("removed '%s'\n", shown);

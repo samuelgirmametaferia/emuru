@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
             continue;
         }
         if (cu_stat(abs, 0)) { cu_error("mkdir", "cannot create '%s': exists", argv[i]); status = 1; continue; }
-        if (cu_mkdir(abs)) { cu_error("mkdir", "cannot create '%s' (missing parent or no write capability)", argv[i]); status = 1; continue; }
+        if (cu_mkdir(abs)) { cu_error("mkdir", "cannot create '%s': %s", argv[i], cu_reason()); status = 1; continue; }
         if (verbose) printf("mkdir: created directory '%s'\n", argv[i]);
     }
     return status;

@@ -35,6 +35,9 @@ int cu_stat(const char *abs, uint64_t *size);
 int cu_list(const char *abs, cu_entry **out);
 int cu_mkdir(const char *abs);
 int cu_remove(const char *abs);
+/* Last namespace error from cu_mkdir/cu_remove, and a sentence for it. */
+extern long cu_last_error;
+const char *cu_reason(void);
 /* Whole file into a NUL-terminated heap buffer. */
 char *cu_read_file(const char *abs, size_t *length);
 int cu_write_file(const char *abs, const void *data, size_t length, int append);

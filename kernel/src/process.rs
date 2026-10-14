@@ -855,27 +855,107 @@ pub fn authorize_control(
     pid_of(TypedHandle::from_raw_handle(grant.object)).ok_or("process: target has been reaped")
 }
 
-/// True when `ancestor` contains `pid` (directly or transitively). This is
-/// the containment relationship from objects.md, used by the ark broker.
-pub fn is_ancestor(ancestor: u64, pid: u64) -> bool {
-    let start = PROCESS_INDEX.lock().as_ref().and_then(|index| index.get(&pid).copied());
-    let processes = PROCESSES.lock();
-    let Some(arena) = processes.as_ref() else {
-        return false;
-    };
-    let mut current = start;
-    for _ in 0..64 {
-        let Some(handle) = current else { return false };
-        let Some(process) = arena.get(handle) else { return false };
-        let Some(parent) = process.parent else { return false };
-        let parent: TypedHandle<ProcessObject> = TypedHandle::from_raw_handle(parent);
-        match arena.get(parent) {
-            Some(object) if object.pid == ancestor => return true,
-            Some(_) => current = Some(parent),
-            None => return false,
-        }
+/// Ark identity of a process: (pid, session, session origin, lease expiry).
+#[derive(Debug, Clone, Copy)]
+pub struct Identity {
+    pub pid: u64,
+    pub session: u64,
+    pub origin: u64,
+    pub lease_until: u64,
+    pub spawn_session: u64,
+}
+
+impl Identity {
+    pub fn elevated(&self) -> bool {
+        self.lease_until > crate::sleep::now_us()
     }
-    false
+    /// Principals this process can present to a policy: its session, plus
+    /// the session's authenticated form while an elevation lease is live.
+    pub fn approvals(&self) -> alloc::vec::Vec<u64> {
+        let mut out = alloc::vec![self.session];
+        if self.elevated() {
+            out.push(self.session | crate::ark::identity::AUTH_BIT);
+        }
+        out
+    }
+}
+
+fn identity_of_object(process: &ProcessObject) -> Identity {
+    Identity {
+        pid: process.pid,
+        session: process.session.load(Ordering::Acquire),
+        origin: process.session_origin.load(Ordering::Acquire),
+        lease_until: process.lease_until.load(Ordering::Acquire),
+        spawn_session: process.spawn_session.load(Ordering::Acquire),
+    }
+}
+
+pub fn identity(handle: TypedHandle<ProcessObject>) -> Option<Identity> {
+    PROCESSES.lock().as_ref()?.get(handle).map(identity_of_object)
+}
+
+pub fn current_identity() -> Option<Identity> {
+    identity(current_handle()?)
+}
+
+pub fn handle_of_pid(pid: u64) -> Option<TypedHandle<ProcessObject>> {
+    PROCESS_INDEX.lock().as_ref()?.get(&pid).copied()
+}
+
+pub fn identity_of_pid(pid: u64) -> Option<Identity> {
+    identity(handle_of_pid(pid)?)
+}
+
+/// Changes the ark session of a process. Only the broker calls this, after
+/// authenticating the principal (login) or for a freshly created child.
+pub fn set_session(handle: TypedHandle<ProcessObject>, session: u64, origin: u64) {
+    if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(handle)) {
+        process.session.store(session, Ordering::Release);
+        process.session_origin.store(origin, Ordering::Release);
+        process.lease_until.store(0, Ordering::Release);
+    }
+}
+
+pub fn set_lease(handle: TypedHandle<ProcessObject>, until: u64) {
+    if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(handle)) {
+        process.lease_until.store(until, Ordering::Release);
+    }
+}
+
+pub fn set_spawn_session(handle: TypedHandle<ProcessObject>, session: u64) {
+    if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(handle)) {
+        process.spawn_session.store(session, Ordering::Release);
+    }
+}
+
+/// Spawn-time inheritance: the child acts for the parent's session (or the
+/// session the parent was explicitly told to start), and receives the
+/// parent's elevation lease only when the spawn asks for it.
+pub fn inherit_identity(parent: TypedHandle<ProcessObject>, child: TypedHandle<ProcessObject>, pass_lease: bool) {
+    let Some(p) = identity(parent) else { return };
+    let (session, origin) = if p.spawn_session != 0 {
+        (p.spawn_session, p.session)
+    } else {
+        (p.session, p.origin)
+    };
+    if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(child)) {
+        process.session.store(session, Ordering::Release);
+        process.session_origin.store(origin, Ordering::Release);
+        let lease = if pass_lease && p.spawn_session == 0 && p.elevated() { p.lease_until } else { 0 };
+        process.lease_until.store(lease, Ordering::Release);
+    }
+}
+
+/// Live processes as (pid, identity), for ark listings.
+pub fn identities() -> alloc::vec::Vec<Identity> {
+    let handles: alloc::vec::Vec<TypedHandle<ProcessObject>> = PROCESS_INDEX
+        .lock()
+        .as_ref()
+        .map(|index| index.values().copied().collect())
+        .unwrap_or_default();
+    let processes = PROCESSES.lock();
+    let Some(arena) = processes.as_ref() else { return alloc::vec::Vec::new() };
+    handles.into_iter().filter_map(|h| arena.get(h)).map(identity_of_object).collect()
 }
 
 /// Queues `pid` for termination. Running threads observe it at their next

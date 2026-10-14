@@ -1,5 +1,6 @@
 #include <emuru/bootstrap.h>
 #include <emuru/object.h>
+#include <emuru/ark.h>
 #include <string.h>
 
 long emuru_syscall(uint64_t number, uint64_t capability, uint64_t operation,
@@ -269,20 +270,35 @@ long emuru_process_terminate(const emuru_process *process) {
                          PROCESS_CONTROL_TERMINATE_RIGHT, &request, sizeof(request), principal());
 }
 
-long emuru_ark(const char *request, char *reply, size_t capacity) {
+long emuru_ark_call(unsigned op, uint64_t arg, const char *a, const void *b, size_t b_len,
+                    const char *c, char *reply, size_t capacity) {
     const emuru_environment *env = emuru_env();
     if (!env->ark) return EMURU_EPERM;
-    char buffer[512];
-    size_t n = strlen(request);
-    if (n >= sizeof(buffer)) return EMURU_EINVAL;
+    static unsigned char buffer[8192];
+    size_t la = a ? strlen(a) : 0, lc = c ? strlen(c) : 0;
+    if (24 + la + b_len + lc > sizeof(buffer) || la > 0xffff || b_len > 0xffff || lc > 0xffff)
+        return EMURU_EINVAL;
     memset(buffer, 0, sizeof(buffer));
-    memcpy(buffer, request, n);
+    buffer[0] = 2;                                   /* version */
+    buffer[2] = (unsigned char)op; buffer[3] = (unsigned char)(op >> 8);
+    for (int i = 0; i < 8; ++i) buffer[8 + i] = (unsigned char)(arg >> (i * 8));
+    buffer[16] = (unsigned char)la; buffer[17] = (unsigned char)(la >> 8);
+    buffer[18] = (unsigned char)b_len; buffer[19] = (unsigned char)(b_len >> 8);
+    buffer[20] = (unsigned char)lc; buffer[21] = (unsigned char)(lc >> 8);
+    if (la) memcpy(buffer + 24, a, la);
+    if (b_len) memcpy(buffer + 24 + la, b, b_len);
+    if (lc) memcpy(buffer + 24 + la + b_len, c, lc);
     long r = emuru_syscall(SYS_ARK, env->ark, 1, 1, buffer, sizeof(buffer), env->principal);
-    if (r < 0) return r;
-    size_t len = (size_t)r < capacity ? (size_t)r : capacity - 1;
-    memcpy(reply, buffer, len);
-    reply[len] = 0;
-    return (long)len;
+    /* Secrets travel in b and c; do not leave them in our memory. */
+    size_t text = (size_t)buffer[4] | (size_t)buffer[5] << 8 | (size_t)buffer[6] << 16;
+    if (text > sizeof(buffer) - 8) text = 0;
+    if (reply && capacity) {
+        size_t n = text < capacity ? text : capacity - 1;
+        memcpy(reply, buffer + 8, n);
+        reply[n] = 0;
+    }
+    memset(buffer, 0, sizeof(buffer));
+    return r;
 }
 
 /* ---- memory / time / system -------------------------------------------- */

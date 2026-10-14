@@ -25,6 +25,7 @@
 #include <string.h>
 #include <emuru/object.h>
 #include <emuru/bootstrap.h>
+#include <emuru/ark.h>
 
 #define MAX_PROCS 128
 #define REQUEST_PATH "/home/system/.rice"
@@ -130,10 +131,9 @@ static void stop_desktop(desktop_t *d) {
         for (long k = 0; k < list_count; ++k)
             if (list[k].parent == doomed[i] && list[k].pid != self_pid && count < MAX_PROCS) doomed[count++] = list[k].pid;
     for (int i = count - 1; i > 0; --i) {
-        char request[48], reply[256];
-        snprintf(request, sizeof(request), "terminate %llu", (unsigned long long)doomed[i]);
-        long r = emuru_ark(request, reply, sizeof(reply));
-        if (r < 0 || strncmp(reply, "approved", 8)) emuru_log("init: %s -> %s", request, r < 0 ? "no broker" : reply);
+        char reply[256];
+        long r = emuru_ark_simple(ARK_TERMINATE, doomed[i], 0, 0, reply, sizeof(reply));
+        if (r < 0) emuru_log("init: terminate %llu -> %s", (unsigned long long)doomed[i], reply);
         else if (!wait_gone(doomed[i], 1500000)) emuru_log("init: pid %llu still running", (unsigned long long)doomed[i]);
     }
     emuru_process_terminate(&d->proc);
@@ -149,6 +149,15 @@ static int start_desktop(desktop_t *d, const char *rice) {
     emuru_setenv("PWD", "/home/system");
     emuru_setenv("USER", "system");
     emuru_setenv("PATH", "/system/bin:/system/apps");
+    /* The desktop runs as the machine owner when they opted into auto-login;
+     * on a fresh machine it runs as the system until `ark setup`. Either way
+     * init itself stays the system principal. */
+    char who[128];
+    if (env->ark && emuru_ark_simple(ARK_AUTOLOGIN, 0, 0, 0, who, sizeof(who)) == 0 && !strncmp(who, "session=", 8)) {
+        char *end = strchr(who, '\n');
+        if (end) *end = 0;
+        emuru_setenv("USER", who + 8);
+    }
     unsigned grants = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER |
                       EMURU_GRANT_GPU | EMURU_GRANT_INPUT | (env->ark ? EMURU_GRANT_ARK | EMURU_GRANT_TRACE : 0);
     memset(&d->proc, 0, sizeof(d->proc));

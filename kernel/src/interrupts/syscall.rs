@@ -171,6 +171,42 @@ const MAX_FILE_TRANSFER: usize = 128 * 1024;
 /// Directory listings: up to 512 records of 140 bytes.
 const MAX_LIST_BYTES: usize = 512 * 140;
 
+/// Ark guard check for a file operation by the current process.
+/// `/system/ark` is never reachable; other paths follow their nearest guard.
+fn guard_path(path: &str, ops: u32) -> Result<(), u64> {
+    if ops == 0 {
+        return Ok(());
+    }
+    let identity = crate::process::current_identity().ok_or(ERR_PERMISSION)?;
+    let approvals = identity.approvals();
+    let mut bit = 1u32;
+    while bit <= ops {
+        if ops & bit != 0 {
+            if let Err(guard) = crate::ark::identity::check(path, bit, &approvals) {
+                crate::ark::identity::audit(
+                    identity.session,
+                    identity.pid,
+                    false,
+                    &alloc::format!(
+                        "{} {} (guard {})",
+                        match bit {
+                            1 => "read",
+                            2 => "write",
+                            4 => "create",
+                            _ => "delete",
+                        },
+                        path,
+                        guard
+                    ),
+                );
+                return Err(ERR_PERMISSION);
+            }
+        }
+        bit <<= 1;
+    }
+    Ok(())
+}
+
 const ERR_UNKNOWN_SYSCALL: u64 = (-38i64) as u64;
 const ERR_INVALID_ARGUMENT: u64 = (-22i64) as u64;
 const ERR_PERMISSION: u64 = (-13i64) as u64;
@@ -410,12 +446,10 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 ctx.rax = ERR_INVALID_ARGUMENT;
                 return;
             };
-            if length == 0 || length > crate::ark::MAX_ARK_BUFFER || ctx.rdx == 0 {
+            if length < 32 || length > crate::ark::MAX_ARK_BUFFER || ctx.rdx == 0 {
                 ctx.rax = ERR_INVALID_ARGUMENT;
                 return;
             }
-            let mut request = [0u8; crate::ark::MAX_ARK_BUFFER];
-            let mut response = [0u8; crate::ark::MAX_ARK_BUFFER];
             let result = crate::process::with_current_access(|process, space| {
                 crate::process::authorize_ark(
                     process,
@@ -432,24 +466,48 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     crate::objects::UserAccess::Write,
                 )
                 .map_err(|_| ERR_BAD_ADDRESS)?;
-                crate::memory::copy_from_user(space, &mut request[..length], ctx.r10)
+                let mut request = alloc::vec![0u8; length];
+                crate::memory::copy_from_user(space, &mut request, ctx.r10)
                     .map_err(|_| ERR_BAD_ADDRESS)?;
-                let written = crate::ark::request(&request[..length], subject, process.pid, &mut response[..length]);
-                #[cfg(feature = "syscall-trace")]
-                crate::serial_log!(
-                    "ark request: pid={} principal={:#x} response={} bytes",
-                    process.pid,
-                    subject.get(),
-                    written
-                );
-                if written != 0 {
-                    crate::memory::copy_to_user(space, ctx.r10, &response[..written])
-                        .map_err(|_| ERR_BAD_ADDRESS)?;
-                }
-                Ok::<u64, u64>(written as u64)
+                Ok::<alloc::vec::Vec<u8>, u64>(request)
             });
-            ctx.rax = match result {
-                Some(Ok(written)) => written,
+            let request = match result {
+                Some(Ok(request)) => request,
+                Some(Err(error)) => {
+                    ctx.rax = error;
+                    return;
+                }
+                None => {
+                    ctx.rax = ERR_PERMISSION;
+                    return;
+                }
+            };
+            // The broker runs outside the process pin: password derivation
+            // takes a few hundred milliseconds and must not hold any lock.
+            let (Some(handle), Some(caller)) =
+                (crate::process::current_handle(), crate::process::current_identity())
+            else {
+                ctx.rax = ERR_PERMISSION;
+                return;
+            };
+            let outcome = match crate::ark::broker::parse(&request) {
+                Some(parsed) => crate::ark::broker::execute(&parsed, caller, handle),
+                None => crate::ark::broker::Outcome {
+                    status: crate::ark::broker::ERR_INVALID,
+                    text: alloc::string::String::from("ark: malformed request (version 2 expected)"),
+                },
+            };
+            let mut reply = alloc::vec![0u8; length];
+            let text = outcome.text.as_bytes();
+            let n = core::cmp::min(text.len(), length.saturating_sub(8));
+            reply[..4].copy_from_slice(&outcome.status.to_le_bytes());
+            reply[4..8].copy_from_slice(&(n as u32).to_le_bytes());
+            reply[8..8 + n].copy_from_slice(&text[..n]);
+            let copied = crate::process::with_current_access(|_, space| {
+                crate::memory::copy_to_user(space, ctx.r10, &reply).map_err(|_| ERR_BAD_ADDRESS)
+            });
+            ctx.rax = match copied {
+                Some(Ok(())) => outcome.status as i64 as u64,
                 Some(Err(error)) => error,
                 None => ERR_PERMISSION,
             };
@@ -947,6 +1005,22 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     ctx.rax = ERR_PERMISSION;
                     return;
                 };
+                let mut guarded = 0;
+                if request.flags & crate::fs_service::OPEN_READ != 0 {
+                    guarded |= crate::ark::identity::OP_READ;
+                }
+                if request.flags & (crate::fs_service::OPEN_WRITE | crate::fs_service::OPEN_TRUNCATE) != 0 {
+                    guarded |= crate::ark::identity::OP_WRITE;
+                }
+                if request.flags & crate::fs_service::OPEN_CREATE != 0
+                    && !crate::storage::runtime::exists(path)
+                {
+                    guarded |= crate::ark::identity::OP_CREATE;
+                }
+                if let Err(error) = guard_path(path, guarded) {
+                    ctx.rax = error;
+                    return;
+                }
                 let Ok(file_token) = crate::fs_service::open(process, path, request.flags) else {
                     ctx.rax = ERR_INVALID_ARGUMENT;
                     return;
@@ -1024,6 +1098,15 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                         ctx.rax = ERR_INVALID_ARGUMENT;
                         return;
                     };
+                    let guarded = match operation {
+                        crate::fs_service::FS_MKDIR_OPERATION => crate::ark::identity::OP_CREATE,
+                        crate::fs_service::FS_DELETE_OPERATION => crate::ark::identity::OP_DELETE,
+                        _ => crate::ark::identity::OP_READ,
+                    };
+                    if let Err(error) = guard_path(path, guarded) {
+                        ctx.rax = error;
+                        return;
+                    }
                     ctx.rax = if operation == crate::fs_service::FS_MKDIR_OPERATION {
                         crate::fs_service::create_directory(path)
                             .map(|_| 0)

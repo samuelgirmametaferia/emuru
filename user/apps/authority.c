@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <emuru/ark.h>
 #include <math.h>
 #include <emuru/object.h>
 #include <emuru/bootstrap.h>
@@ -66,8 +67,18 @@ static uint64_t decision_at;
 /* ---- broker ---------------------------------------------------------------- */
 static int ask(const char *request, char *reply, size_t n) {
     if (!have_ark) { snprintf(reply, n, "this app holds no ark capability"); return -1; }
-    long r = emuru_ark(request, reply, n);
-    if (r < 0) { snprintf(reply, n, "ark error %ld", r); return -1; }
+    /* The app speaks a small text language in its log; each phrase maps to
+     * exactly one typed broker operation. */
+    unsigned long pid = 0;
+    long r;
+    if (sscanf(request, "inspect process %lu", &pid) == 1)
+        r = emuru_ark_simple(ARK_INSPECT_PROCESS, pid, 0, 0, reply, n);
+    else if (sscanf(request, "terminate %lu", &pid) == 1)
+        r = emuru_ark_simple(ARK_TERMINATE, pid, 0, 0, reply, n);
+    else if (!strncmp(request, "inspect ", 8))
+        r = emuru_ark_simple(ARK_INSPECT, 0, request + 8, 0, reply, n);
+    else { snprintf(reply, n, "unknown request"); return -1; }
+    if (r < 0 && !reply[0]) snprintf(reply, n, "ark error %ld", r);
     return 0;
 }
 
@@ -138,7 +149,7 @@ static void sample(int force) {
         snprintf(req, sizeof(req), "inspect process %lu", (unsigned long)procs[i].pid);
         if (ask(req, verdict_text[i], sizeof(verdict_text[i])) < 0) { verdict[i] = V_UNKNOWN; continue; }
         verdict[i] = !strncmp(verdict_text[i], "denied", 6) ? V_OUTSIDE
-                   : strstr(verdict_text[i], "contained") ? V_CONTAINED : V_UNKNOWN;
+                   : strstr(verdict_text[i], "control=") ? V_CONTAINED : V_UNKNOWN;
     }
     reap_workers();
     build_tree();

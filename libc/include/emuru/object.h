@@ -69,6 +69,7 @@ enum {
     EMURU_GRANT_INPUT = SPAWN_INPUT,
     EMURU_GRANT_ARK = SPAWN_ARK,      /* attenuated: broker requests only */
     EMURU_GRANT_TRACE = SPAWN_TRACE,  /* + kernel trace read; dropped if we lack it */
+    EMURU_GRANT_LEASE = SPAWN_LEASE,  /* + our live ark elevation lease, if any */
 };
 long emuru_process_spawn(const char *path, const char *arguments, unsigned grants,
                          emuru_pipe input, emuru_process *out);
@@ -76,9 +77,7 @@ long emuru_process_wait(uint64_t pid);
 long emuru_process_reap(uint64_t pid);
 /* Terminates the process named by a process-control capability. */
 long emuru_process_terminate(const emuru_process *process);
-/* Sends one request to the ark authority broker; the reply (NUL-terminated)
- * is written to `reply`. Returns its length or a negative error. */
-long emuru_ark(const char *request, char *reply, size_t capacity);
+/* The ark broker is declared in <emuru/ark.h>. */
 
 /* ---- any object ----------------------------------------------------------- */
 void emuru_object_close(uint64_t token);
