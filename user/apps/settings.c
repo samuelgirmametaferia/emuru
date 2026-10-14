@@ -233,24 +233,31 @@ static void page_personal_extra(ui_app *a, ui_gfx *g, cursor *c) {
     float tw = 176, th = 99, gap = 12;
     int cols = (int)((c->w + gap) / (tw + gap));
     if (cols < 1) cols = 1;
-    for (int i = -1; i < wall_count; ++i) {
-        int k = i + 1;
+    for (int i = -2; i < wall_count; ++i) {
+        int k = i + 2;
         ui_rect r = { c->x + (k % cols) * (tw + gap), c->y + (k / cols) * (th + 34), tw, th };
         char path[96] = "";
         if (i >= 0) snprintf(path, sizeof(path), "/system/assets/wall-%s.img", walls[i].name);
-        int chosen = i < 0 ? !prefs.wallpaper[0] : !strcmp(prefs.wallpaper, path);
+        if (i == -1) snprintf(path, sizeof(path), "%s", DESK_LIVE_GALAXY);
+        int chosen = i == -2 ? !prefs.wallpaper[0] : !strcmp(prefs.wallpaper, path);
         int over = ui_inside(a, r);
         if (i >= 0 && walls[i].loaded)
             ui_image(g, walls[i].thumb.handle, (float)walls[i].thumb.width, (float)walls[i].thumb.height,
                      (ui_rect){ 0, 0, (float)walls[i].thumb.width, (float)walls[i].thumb.height }, r, 0xffffffff);
-        else {
+        else if (i == -1) {
+            /* Live: a small static impression of the galaxy. */
+            ui_gradient(g, r.x, r.y, r.w, r.h, 0xff07081a, 0xff020205);
+            ui_shadow(g, r.x + r.w * 0.30f, r.y + r.h * 0.28f, r.w * 0.40f, r.h * 0.44f, r.h * 0.22f, r.h * 0.20f, 0x90ffcf8a);
+            ui_shadow(g, r.x + r.w * 0.16f, r.y + r.h * 0.18f, r.w * 0.68f, r.h * 0.64f, r.h * 0.32f, r.h * 0.26f, 0x507aa0ff);
+            ui_icon(g, K.icons, ICON_PLAY, (ui_rect){ r.x + r.w - 30, r.y + 4, 26, 26 }, 0xccffffff);
+        } else {
             kit_box(g, r, K.surface);
             ui_icon(g, K.icons_big, ICON_DESKTOP, r, K.dim);
         }
         ui_border(g, r.x - (chosen ? 3 : 1), r.y - (chosen ? 3 : 1), r.w + (chosen ? 6 : 2), r.h + (chosen ? 6 : 2),
                   chosen ? 3 : 1, chosen ? K.accent : over ? K.dim : K.border);
         char label[40];
-        snprintf(label, sizeof(label), "%s", i < 0 ? "Rice default" : walls[i].name);
+        snprintf(label, sizeof(label), "%s", i == -2 ? "Rice default" : i == -1 ? "Galaxy (live)" : walls[i].name);
         if (label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 32);
         ui_text_box(g, K.small, (ui_rect){ r.x, r.y + r.h + 4, r.w, 22 }, 1, chosen ? K.text : K.dim, label);
         if (over && a->mouse_pressed) {
@@ -258,7 +265,7 @@ static void page_personal_extra(ui_app *a, ui_gfx *g, cursor *c) {
             save_prefs();
         }
     }
-    c->y += ((wall_count + cols) / cols) * (th + 34) + 8;
+    c->y += ((wall_count + 1 + cols) / cols) * (th + 34) + 8;
 
     heading(g, c, "Widgets");
     static const struct { const char *label, *hint; unsigned bit; } widgets[] = {

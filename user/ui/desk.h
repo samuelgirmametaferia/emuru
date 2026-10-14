@@ -147,6 +147,17 @@ typedef struct {
  * and says what the rice should do next. Returns 0 if `id` is not ours. */
 int desk_menu_act(int id, desk_settings *s, const desk_app *apps, int app_count, desk_action *out);
 
+/* ---- live wallpaper: the GPU galaxy ------------------------------------- */
+/* One star field per process, built on first use (needs the VirGL backend:
+ * returns 0 in software). Draws into [x,y,w,h] of a target whose full size
+ * is target_w x target_h. A wallpaper setting of "live:galaxy" selects it. */
+typedef struct desk_galaxy desk_galaxy;
+desk_galaxy *desk_galaxy_create(void);
+int desk_galaxy_points(void);
+void desk_galaxy_draw(desk_galaxy *gx, ui_gfx *g, float x, float y, float w, float h, float target_w, float target_h,
+                      float time_s, float yaw, float tilt, float zoom);
+#define DESK_LIVE_GALAXY "live:galaxy"
+
 /* ---- lock screen -------------------------------------------------------- */
 typedef struct {
     int locked;

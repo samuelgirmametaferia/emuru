@@ -126,6 +126,7 @@ static struct {
     char wallpaper_path[128];
     int cursor_dark, menu_window;
     float power_x;
+    desk_galaxy *galaxy;
 } d;
 
 #define HARBOR_WIDGETS 0
@@ -762,7 +763,8 @@ static void apply_settings(void) {
         d.wallpaper = d.own_wallpaper;
         snprintf(d.wallpaper_path, sizeof(d.wallpaper_path), "%s", d.settings.wallpaper);
         rl_image_info chosen;
-        if (d.wallpaper_path[0] && load_image(d.wallpaper_path, &chosen, 0) == 0) d.wallpaper = chosen;
+        if (!strcmp(d.wallpaper_path, DESK_LIVE_GALAXY)) d.galaxy = desk_galaxy_create();
+        else if (d.wallpaper_path[0] && load_image(d.wallpaper_path, &chosen, 0) == 0) d.wallpaper = chosen;
     }
     if (d.cursor_dark != d.settings.cursor_dark || !d.cursors.handle) {
         if (d.cursors.handle) rl_destroy(d.cursors.handle);
@@ -816,7 +818,12 @@ static void render(void) {
     uint64_t now = emuru_time_us();
     ui_gfx *g = &d.g;
     ui_gfx_begin(g, d.display, d.width, d.height, 1, 0xffdfe7ee);
-    if (d.wallpaper.handle)
+    if (d.galaxy && !strcmp(d.wallpaper_path, DESK_LIVE_GALAXY)) {
+        ui_gradient(g, 0, 0, (float)d.width, (float)d.height, 0xff05060c, 0xff020205);
+        desk_galaxy_draw(d.galaxy, g, 0, 0, (float)d.width, (float)d.height, (float)d.width, (float)d.height,
+                         now / 1e6f * 0.6f, now / 1e6f * 0.015f, 1.05f, 1.15f);
+        d.dirty = 1;
+    } else if (d.wallpaper.handle)
         ui_image(g, d.wallpaper.handle, (float)d.wallpaper.width, (float)d.wallpaper.height,
                  (ui_rect){ 0, 0, (float)d.wallpaper.width, (float)d.wallpaper.height },
                  (ui_rect){ 0, 0, (float)d.width, (float)d.height }, 0xffffffff);
