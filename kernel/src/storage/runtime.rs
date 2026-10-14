@@ -141,6 +141,43 @@ pub fn stats() -> Option<(crate::storage::fs::FsStats, u32)> {
     ROOT.lock().as_ref().map(|root| (root.filesystem.stats(), ROOT_BLOCK_SIZE))
 }
 
+/// fsck: (report, paths of corrupt files, paths of orphans).
+pub fn check() -> Result<(crate::storage::fs::FsCheck, Vec<Vec<u8>>, Vec<Vec<u8>>), &'static str> {
+    let mut root = ROOT.lock();
+    let runtime = root.as_mut().ok_or("rootfs: unavailable")?;
+    let report = runtime
+        .filesystem
+        .check(&runtime.capabilities, runtime.access)
+        .map_err(|_| "rootfs: check failed")?;
+    let corrupt = report.corrupt.iter().map(|id| runtime.filesystem.path_of(*id)).collect();
+    let orphans = report.orphans.iter().map(|id| runtime.filesystem.path_of(*id)).collect();
+    Ok((report, corrupt, orphans))
+}
+
+/// Defragments every multi-extent file. Returns (candidates, rewritten,
+/// fragmentation before, after) where fragmentation is free-space basis points.
+/// Each file is a separate transaction, so the lock is retaken per file and
+/// other filesystem users interleave.
+pub fn defragment_all(dry_run: bool) -> Result<(usize, usize, u32, u32), &'static str> {
+    let (candidates, before) = {
+        let root = ROOT.lock();
+        let runtime = root.as_ref().ok_or("rootfs: unavailable")?;
+        (runtime.filesystem.fragmented_files(), runtime.filesystem.stats().fragmentation)
+    };
+    let mut rewritten = 0;
+    if !dry_run {
+        for id in &candidates {
+            let mut root = ROOT.lock();
+            let runtime = root.as_mut().ok_or("rootfs: unavailable")?;
+            if let Ok(true) = runtime.filesystem.defragment_file(&runtime.capabilities, runtime.access, *id) {
+                rewritten += 1;
+            }
+        }
+    }
+    let after = ROOT.lock().as_ref().map(|r| r.filesystem.stats().fragmentation).unwrap_or(before);
+    Ok((candidates.len(), rewritten, before, after))
+}
+
 pub fn exists(path: &str) -> bool {
     ROOT.lock().as_ref().is_some_and(|root| root.resolve(path).is_ok())
 }

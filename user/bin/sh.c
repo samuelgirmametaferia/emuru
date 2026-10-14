@@ -680,7 +680,8 @@ static unsigned grants_for(const char *abs, const char *name) {
     for (int i = 0; spawners[i]; ++i)
         if (!strcmp(name, spawners[i])) { g |= EMURU_GRANT_LAUNCHER; if (env->ark) g |= EMURU_GRANT_ARK; }
     static const char *brokered[] = { "ark", "ps", "top", "audit", "capabilities", "trace", "whoami", "id",
-                                      "users", "power", "shutdown", "reboot", "lock", "unlock", 0 };
+                                      "users", "power", "shutdown", "reboot", "lock", "unlock", "fsck", "defrag",
+                                      "df", 0 };
     for (int i = 0; brokered[i]; ++i)
         if (!strcmp(name, brokered[i]) && env->ark) g |= EMURU_GRANT_ARK;
     if (!strcmp(name, "trace") && env->ark) g |= EMURU_GRANT_TRACE;
@@ -2164,6 +2165,16 @@ int main(int argc, char **argv) {
     positional[0] = script_name;
     positional_count = 1;
     terminal_sink.capture = 0;
+    /* Familiar names for the authority commands. */
+    static const char *defaults[][2] = {
+        { "shutdown", "power off" }, { "reboot", "power reboot" }, { "lock", "ark lock" },
+        { "unlock", "ark unlock" }, { "users", "ark users" }, { "sudo", "ark elevate" },
+    };
+    for (size_t k = 0; k < sizeof(defaults) / sizeof(defaults[0]) && alias_count < 64; ++k) {
+        aliases[alias_count].name = strdup(defaults[k][0]);
+        aliases[alias_count].value = strdup(defaults[k][1]);
+        alias_count++;
+    }
 
     int status = 0;
     int i = 1;

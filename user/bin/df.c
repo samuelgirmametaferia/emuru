@@ -31,5 +31,6 @@ int main(int argc, char **argv) {
     printf("\n%llu objects, %llu transactions, %llu checkpoints, journal %llu/%llu blocks\n",
            (unsigned long long)s.objects, (unsigned long long)s.transactions, (unsigned long long)s.checkpoints,
            (unsigned long long)s.journal_used, (unsigned long long)s.journal_total);
+    printf("free space %u.%02u%% fragmented (defrag --dry-run for files)\n", s.fragmentation_bp / 100, s.fragmentation_bp % 100);
     return 0;
 }

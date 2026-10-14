@@ -32,6 +32,9 @@ enum {
     ARK_INSPECT = 19,     /* a=topic                                                 */
     ARK_POWER = 20,       /* arg: 1 power off, 2 reboot                              */
     ARK_USER_FLAGS = 21,  /* a=name arg: 1 autologin on, 2 off                       */
+    ARK_FS_STATS = 22,    /* volume statistics (key=value)                           */
+    ARK_FS_CHECK = 23,    /* fsck: verify every block (owner)                        */
+    ARK_FS_DEFRAG = 24,   /* arg 1 = dry run (owner); else rewrite (owner, elevated) */
 };
 
 /* Returns 0 or a negative error (-13 denied, -22 invalid, -2 unknown, -17

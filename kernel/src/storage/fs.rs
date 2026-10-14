@@ -153,6 +153,18 @@ struct FsNode {
     integrity: Vec<BlockIntegrity>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct FsCheck {
+    pub objects: u64,
+    pub files: u64,
+    pub directories: u64,
+    pub blocks: u64,
+    pub extents: u64,
+    pub fragmented: u64,
+    pub corrupt: Vec<ObjectId>,
+    pub orphans: Vec<ObjectId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryEntry {
     pub id: ObjectId,
@@ -771,6 +783,72 @@ impl ObjectFileSystem {
         self.nodes.remove(&id);
         self.unreference_extents(&node.extents)?;
         Ok(())
+    }
+
+    /// Full consistency pass (fsck): every reachable file's blocks are read,
+    /// decrypted and checked against their CRC32C; nodes whose parent is
+    /// missing are reported as orphans. Read-only.
+    pub fn check(
+        &mut self,
+        capabilities: &CapabilitySpace<'_>,
+        access: FsAccess,
+    ) -> Result<FsCheck, FsError> {
+        self.authorize(capabilities, access, Rights::from_bits(RIGHT_FS_READ | RIGHT_FS_ADMIN))?;
+        let mut report = FsCheck::default();
+        let ids: Vec<ObjectId> = self.nodes.keys().copied().collect();
+        for id in ids {
+            let node = self.nodes.get(&id).cloned().ok_or(FsError::NotFound)?;
+            report.objects += 1;
+            if let Some(parent) = node.parent {
+                if !self.nodes.contains_key(&parent) {
+                    report.orphans.push(id);
+                }
+            }
+            match node.kind {
+                ObjectKind::Directory => report.directories += 1,
+                ObjectKind::File => {
+                    report.files += 1;
+                    report.extents += node.extents.len() as u64;
+                    if node.extents.len() > 1 {
+                        report.fragmented += 1;
+                    }
+                    report.blocks += node.integrity.len() as u64;
+                    if self.read_file_unchecked(id).is_err() {
+                        report.corrupt.push(id);
+                    }
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    /// Files stored in more than one extent, for the defragmenter.
+    pub fn fragmented_files(&self) -> Vec<ObjectId> {
+        self.nodes
+            .values()
+            .filter(|n| n.kind == ObjectKind::File && n.extents.len() > 1)
+            .map(|n| n.id)
+            .collect()
+    }
+
+    /// "/a/b" for an object, walking parents (diagnostics only).
+    pub fn path_of(&self, mut id: ObjectId) -> Vec<u8> {
+        let mut parts: Vec<Vec<u8>> = Vec::new();
+        for _ in 0..64 {
+            let Some(node) = self.nodes.get(&id) else { break };
+            let Some(parent) = node.parent else { break };
+            parts.push(node.name.clone());
+            id = parent;
+        }
+        let mut out = Vec::new();
+        for part in parts.iter().rev() {
+            out.push(b'/');
+            out.extend_from_slice(part);
+        }
+        if out.is_empty() {
+            out.push(b'/');
+        }
+        out
     }
 
     /// Rewrites a fragmented file into one contiguous extent where space

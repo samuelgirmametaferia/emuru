@@ -31,6 +31,9 @@ pub const OP_AUTOLOGIN: u16 = 18;
 pub const OP_INSPECT: u16 = 19;
 pub const OP_POWER: u16 = 20;
 pub const OP_USER_FLAGS: u16 = 21;
+pub const OP_FS_STATS: u16 = 22;
+pub const OP_FS_CHECK: u16 = 23;
+pub const OP_FS_DEFRAG: u16 = 24;
 
 pub const ERR_PERM: i32 = -13;
 pub const ERR_INVALID: i32 = -22;
@@ -403,6 +406,61 @@ pub fn execute(
             id::flush_audit();
             crate::platform::power(request.arg == 2);
             fail(ERR_AGAIN, "ark: the platform ignored the power request")
+        }
+        OP_FS_STATS => match crate::storage::runtime::stats() {
+            Some((st, block)) => ok(format!(
+                "block_size={}\ntotal_blocks={}\nfree_blocks={}\nobjects={}\ntransaction={}\njournal_used={}\njournal_total={}\njournal_bank={}\ncheckpoints={}\nfragmentation_bp={}\n",
+                block, st.total_blocks, st.free_blocks, st.object_count, st.transaction, st.log_blocks_used,
+                st.log_blocks_total, st.active_journal_bank, st.checkpoints, st.fragmentation
+            )),
+            None => fail(ERR_NOENT, "ark: no root filesystem"),
+        },
+        // fs.check: the owner's session (it reads every file, but reports only
+        // counts and the paths of damaged objects).
+        OP_FS_CHECK => {
+            if !is_owner_session(&caller) && caller.session != SYSTEM {
+                audit(false, "fsck");
+                return fail(ERR_PERM, "ark: fs.check belongs to the owner's session");
+            }
+            match crate::storage::runtime::check() {
+                Ok((r, corrupt, orphans)) => {
+                    audit(true, &format!("fsck: {} corrupt, {} orphans", corrupt.len(), orphans.len()));
+                    let mut out = format!(
+                        "objects={}\nfiles={}\ndirectories={}\nblocks_verified={}\nextents={}\nfragmented_files={}\ncorrupt={}\norphans={}\n",
+                        r.objects, r.files, r.directories, r.blocks, r.extents, r.fragmented, corrupt.len(), orphans.len()
+                    );
+                    for p in corrupt {
+                        let _ = writeln!(out, "corrupt_path={}", core::str::from_utf8(&p).unwrap_or("?"));
+                    }
+                    for p in orphans {
+                        let _ = writeln!(out, "orphan_path={}", core::str::from_utf8(&p).unwrap_or("?"));
+                    }
+                    ok(out)
+                }
+                Err(e) => fail(ERR_AGAIN, e),
+            }
+        }
+        // fs.defrag: rewriting the volume needs the owner, elevated; a dry run
+        // (arg = 1) only needs the owner's session.
+        OP_FS_DEFRAG => {
+            let dry = request.arg == 1;
+            let allowed = if dry { is_owner_session(&caller) } else { owner_elevated(&caller) };
+            if !allowed && caller.session != SYSTEM {
+                audit(false, "defrag");
+                return fail(ERR_PERM, "ark: fs.defrag needs the owner, elevated (run 'ark elevate'); --dry-run needs the owner");
+            }
+            match crate::storage::runtime::defragment_all(dry) {
+                Ok((candidates, rewritten, before, after)) => {
+                    if !dry {
+                        audit(true, &format!("defrag: {} of {} files rewritten", rewritten, candidates));
+                    }
+                    ok(format!(
+                        "fragmented_files={}\nrewritten={}\nfree_space_fragmentation_before_bp={}\nfree_space_fragmentation_after_bp={}\ndry_run={}\n",
+                        candidates, rewritten, before, after, dry as u8
+                    ))
+                }
+                Err(e) => fail(ERR_AGAIN, e),
+            }
         }
         OP_INSPECT => inspect(a, &caller),
         _ => {
