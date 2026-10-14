@@ -5,6 +5,12 @@
  * window chrome, the taskbar, Start and the cursor in one Rayleigh command
  * buffer. Applications never touch the screen: they render into their own
  * images and the kernel brokers input/resize/close messages.
+ *
+ * Apps declare their own name, icon and colour (/system/apps/NAME.app); every
+ * icon here is drawn from that declaration in one tile style. Task View
+ * (Win+Tab or the taskbar button) shows the open windows and the virtual
+ * desktops; Win+Ctrl+Left/Right switch desktops, Win+L locks, right-click
+ * the desktop for widgets, wallpaper and power.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +20,8 @@
 #include <emuru/object.h>
 #include <emuru/bootstrap.h>
 #include <ui.h>
+#include <desk.h>
+#include <emuru/window.h>
 
 #define MAX_WINDOWS 48
 #define TASKBAR_H 40
@@ -26,35 +34,22 @@ enum { CURSOR_ARROW, CURSOR_IBEAM, CURSOR_WE, CURSOR_NS, CURSOR_NWSE, CURSOR_NES
 enum { HIT_NONE, HIT_CLIENT, HIT_TITLE, HIT_MIN, HIT_MAX, HIT_CLOSE,
        HIT_N, HIT_S, HIT_E, HIT_W, HIT_NE, HIT_NW, HIT_SE, HIT_SW };
 
-typedef struct {
-    const char *name, *path, *arguments;
-    uint32_t icon, color;
-    unsigned grants;
-} app_entry;
-
-static const app_entry apps[] = {
-    { "Harvard", "/system/apps/harvard", "", ICON_SCHOOL, 0xffa51c30, EMURU_GRANT_FILES_READ },
-    /* The terminal's shell may inspect and end what it starts (ark broker) and,
-     * for developers, read kernel traces if this desktop was given that right. */
-    { "Terminal", "/system/apps/terminal", "", ICON_TERMINAL, 0xff2d2d30,
-      EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER | EMURU_GRANT_ARK |
-      EMURU_GRANT_TRACE },
-    { "Notes", "/system/apps/notes", "", ICON_NOTE, 0xff1e88e5, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "File Explorer", "/system/apps/files", "", ICON_FOLDER, 0xffe8a317,
-      EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER },
-    { "3D Studio", "/system/apps/studio3d", "", ICON_VIEW_3D, 0xff6b2fb3, EMURU_GRANT_FILES_READ },
-    { "Video Player", "/system/apps/video", "", ICON_PLAY_CIRCLE, 0xffd83b01, EMURU_GRANT_FILES_READ },
-    { "Calculator", "/system/apps/calculator", "", ICON_CALCULATOR, 0xff3a3a3a, 0 },
-    { "Task Manager", "/system/apps/taskmgr", "", ICON_MONITORING, 0xff107c10, EMURU_GRANT_FILES_READ },
-    { "Paint", "/system/apps/paint", "", ICON_BRUSH, 0xffc239b3, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Settings", "/system/apps/settings", "", ICON_SETTINGS, 0xff515c6b, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Edit", "/system/apps/edit", "", ICON_DOCUMENT, 0xff2b579a, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Authority", "/system/apps/authority", "", ICON_LOCK, 0xff8a1538,
-      EMURU_GRANT_FILES_READ | EMURU_GRANT_LAUNCHER | EMURU_GRANT_ARK },
-};
-#define APP_COUNT (int)(sizeof(apps) / sizeof(apps[0]))
-static const int pinned[] = { 3, 1, 2, 0, 4, 5 };
-static const int desktop_icons[] = { 0, 3, 1, 2, 4, 5 };
+/* Apps declare themselves in /system/apps/<name>.app (desk.h). */
+static desk_app apps[DESK_MAX_APPS];
+static int app_count;
+#define APP_COUNT app_count
+static const char *pinned_commands[] = { "files", "terminal", "edit", "harvard", "studio", "video" };
+static const char *desktop_commands[] = { "harvard", "files", "terminal", "edit", "studio", "settings" };
+static const char *tile_commands[] = { "harvard", "studio", "terminal", "edit", "files", "video", "calc", "tasks",
+                                       "paint", "settings" };
+#define PINNED_COUNT 6
+#define DESKTOP_ICON_COUNT 6
+static int pinned[PINNED_COUNT], desktop_icons[DESKTOP_ICON_COUNT], tile_apps[10];
+#define MAX_DESKS 9
+static int app_by_command(const char *command) {
+    for (int i = 0; i < app_count; ++i) if (!strcmp(apps[i].command, command)) return i;
+    return -1;
+}
 
 typedef struct {
     int used;
@@ -69,6 +64,7 @@ typedef struct {
     int app;               /* index into apps, -1 unknown */
     uint64_t opened_us, closing_us;
     float anim;            /* 0..1 open/restore animation */
+    int desk;              /* virtual desktop */
 } managed;
 
 static struct {
@@ -107,10 +103,23 @@ static struct {
     uint64_t launched[64];    /* pids of apps we started, with their app index */
     int launched_app[64], launched_gone[64];
     int tray_hover;
+    int desk, desk_count;     /* virtual desktops */
+    int taskview_open;
+    desk_settings settings;
+    desk_menu menu;
+    desk_lock lock;
+    rl_image_info bloom;
+    char wallpaper_path[128];
+    int cursor_dark, menu_window, menu_slot_app;
+    float user_x;
 } d;
 
+static const desk_rice_info windows_info = { "windows", "Bloom (default)", DESK_W_BAR_STATS, 0 };
+static int point_in(ui_rect r);
+static int shown(const managed *w) { return w->used && !w->minimized && w->desk == d.desk; }
+
 static ui_font *f_regular, *f_small, *f_semibold, *f_title, *f_clock;
-static ui_font *i20, *i24, *i32, *i48, *i16;
+static ui_font *i20, *i32, *i48, *i16;
 
 /* ------------------------------------------------------------------------ */
 
@@ -136,16 +145,14 @@ static void toast(const char *title, const char *body) {
 }
 
 static void launch(int app) {
+    if (app < 0 || app >= app_count) return;
     emuru_process process;
-    emuru_pipe none = { 0 };
-    const app_entry *a = &apps[app];
-    unsigned grants = a->grants | EMURU_GRANT_GPU | EMURU_GRANT_FILES_READ;
-    if (!emuru_env()->ark) grants &= ~(unsigned)EMURU_GRANT_ARK;   /* delegate only what we hold */
-    long r = emuru_process_spawn(a->path, a->arguments, grants, none, &process);
-    emuru_log("desktop: launch %s -> %ld", a->path, r);
+    long r = desk_launch(&apps[app], "", &process);
+    emuru_log("desktop: launch %s -> %ld", apps[app].exec, r);
     if (r < 0) {
         char body[128];
-        snprintf(body, sizeof(body), "%s could not be started (error %ld).", a->name, r);
+        snprintf(body, sizeof(body), "%s could not start: %s.", apps[app].name,
+                 r == EMURU_EPERM ? "not permitted" : "out of processes or memory");
         toast("App unavailable", body);
         return;
     }
@@ -154,7 +161,6 @@ static void launch(int app) {
         d.launched_gone[d.launched_pid_count] = 0;
         d.launched[d.launched_pid_count++] = process.pid;
     }
-    /* The child's stdout pipe is unused by GUI apps. */
     emuru_object_close(process.output.token);
     if (process.control) emuru_object_close(process.control);
 }
@@ -189,8 +195,8 @@ static int app_for_owner(uint64_t owner) {
     for (int j = 0; j < n; ++j) {
         if (list[j].pid != owner) continue;
         for (int i = 0; i < APP_COUNT; ++i) {
-            const char *base = strrchr(apps[i].path, '/');
-            if (!strcmp(list[j].name, base ? base + 1 : apps[i].path)) return i;
+            const char *base = strrchr(apps[i].exec, '/');
+            if (!strcmp(list[j].name, base ? base + 1 : apps[i].exec)) return i;
         }
     }
     return -1;
@@ -279,6 +285,7 @@ static void sync_windows(void) {
             if (w->x < 8) w->x = 8;
             if (w->y < TITLE_H + 8) w->y = TITLE_H + 8;
             w->opened_us = emuru_time_us();
+            w->desk = d.desk;
             d.order[d.count++] = index;
             if (w->w != (int)infos[j].width || w->h != (int)infos[j].height) configure(w);
             focus(index);
@@ -376,7 +383,7 @@ static int hit_window(const managed *w, int x, int y) {
 static int window_at(int x, int y, int *hit) {
     for (int k = d.count - 1; k >= 0; --k) {
         managed *w = &d.windows[d.order[k]];
-        if (w->minimized) continue;
+        if (!shown(w)) continue;
         int h = hit_window(w, x, y);
         if (h != HIT_NONE) { *hit = h; return d.order[k]; }
     }
@@ -398,18 +405,19 @@ static ui_rect desktop_icon_rect(int i) { return (ui_rect){ 8, 10 + i * 96.0f, 7
 typedef struct { int app; int window; } slot;
 static int taskbar_slots(slot *out, int max) {
     int n = 0;
-    for (size_t p = 0; p < sizeof(pinned) / sizeof(pinned[0]) && n < max; ++p) {
+    for (int p = 0; p < PINNED_COUNT && n < max; ++p) {
+        if (pinned[p] < 0) continue;
         out[n].app = pinned[p];
         out[n].window = -1;
         for (int k = d.count - 1; k >= 0; --k)
-            if (d.windows[d.order[k]].app == pinned[p]) { out[n].window = d.order[k]; break; }
+            if (d.windows[d.order[k]].app == pinned[p] && d.windows[d.order[k]].desk == d.desk) { out[n].window = d.order[k]; break; }
         n++;
     }
     for (int k = 0; k < d.count && n < max; ++k) {
         managed *w = &d.windows[d.order[k]];
         int is_pinned = 0;
-        for (size_t p = 0; p < sizeof(pinned) / sizeof(pinned[0]); ++p) if (w->app == pinned[p]) is_pinned = 1;
-        if (is_pinned) continue;
+        for (int p = 0; p < PINNED_COUNT; ++p) if (w->app == pinned[p] && pinned[p] >= 0) is_pinned = 1;
+        if (is_pinned || w->desk != d.desk) continue;
         out[n].app = w->app;
         out[n].window = d.order[k];
         n++;
@@ -423,21 +431,19 @@ static int start_tiles(tile *out) {
     ui_rect s = start_rect();
     float x0 = s.x + 320, y0 = s.y + 52;
     int n = 0;
-    out[n++] = (tile){ 0, x0, y0, 204, 100 };              /* Harvard, wide */
-    out[n++] = (tile){ 4, x0 + 208, y0, 100, 100 };
-    out[n++] = (tile){ 1, x0, y0 + 104, 100, 100 };
-    out[n++] = (tile){ 2, x0 + 104, y0 + 104, 100, 100 };
-    out[n++] = (tile){ 3, x0 + 208, y0 + 104, 100, 100 };
-    out[n++] = (tile){ 5, x0, y0 + 256, 204, 100 };        /* second group */
-    out[n++] = (tile){ 6, x0 + 208, y0 + 256, 100, 100 };
-    out[n++] = (tile){ 7, x0, y0 + 360, 100, 100 };
-    out[n++] = (tile){ 8, x0 + 104, y0 + 360, 100, 100 };
-    out[n++] = (tile){ 9, x0 + 208, y0 + 360, 100, 100 };
+    static const float layout[10][4] = {
+        { 0, 0, 204, 100 }, { 208, 0, 100, 100 }, { 0, 104, 100, 100 }, { 104, 104, 100, 100 },
+        { 208, 104, 100, 100 }, { 0, 256, 204, 100 }, { 208, 256, 100, 100 }, { 0, 360, 100, 100 },
+        { 104, 360, 100, 100 }, { 208, 360, 100, 100 },
+    };
+    for (int i = 0; i < 10; ++i)
+        if (tile_apps[i] >= 0)
+            out[n++] = (tile){ tile_apps[i], x0 + layout[i][0], y0 + layout[i][1], layout[i][2], layout[i][3] };
     return n;
 }
 
 /* Alphabetical app list in Start. */
-static int sorted_apps[APP_COUNT];
+static int sorted_apps[DESK_MAX_APPS];
 static void sort_apps(void) {
     for (int i = 0; i < APP_COUNT; ++i) sorted_apps[i] = i;
     for (int i = 0; i < APP_COUNT; ++i)
@@ -479,7 +485,7 @@ static void draw_windows(uint64_t now) {
     for (int k = 0; k < d.count; ++k) {
         int index = d.order[k];
         managed *w = &d.windows[index];
-        if (w->minimized) continue;
+        if (!shown(w)) continue;
         int active = index == d.focused;
         int fx, fy, fw, fh;
         frame_rect(w, &fx, &fy, &fw, &fh);
@@ -540,21 +546,29 @@ static void draw_windows(uint64_t now) {
     }
 }
 
+/* Every app icon in this rice is the same thing: the app's declared colour
+ * as a softly rounded tile with its declared glyph in white. */
+static void app_tile(ui_gfx *g, int app, ui_rect r, ui_font *icons, uint32_t a8) {
+    uint32_t color = app >= 0 ? apps[app].color : 0xff3b4350;
+    uint32_t icon = app >= 0 ? apps[app].icon : ICON_APPS;
+    float rad = r.w * 0.18f;
+    ui_round(g, r.x, r.y, r.w, r.h, rad, UI_ALPHA(color, a8));
+    ui_gradient(g, r.x, r.y, r.w, r.h * 0.5f, UI_ALPHA(0xffffff, a8 * 40 / 255), 0x00ffffff);
+    ui_icon(g, icons, icon, r, UI_ALPHA(0xffffff, a8));
+}
+
 static void draw_desktop_icons(void) {
     ui_gfx *g = &d.g;
-    int n = (int)(sizeof(desktop_icons) / sizeof(desktop_icons[0]));
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < DESKTOP_ICON_COUNT; ++i) {
+        if (desktop_icons[i] < 0) continue;
         ui_rect r = desktop_icon_rect(i);
         int over = d.mouse_x >= r.x && d.mouse_x < r.x + r.w && d.mouse_y >= r.y && d.mouse_y < r.y + r.h &&
                    !d.start_open;
         int selected = d.selected_icon == i;
         if (selected) { ui_fill(g, r.x, r.y, r.w, r.h, 0x6699c9ff); ui_border(g, r.x, r.y, r.w, r.h, 1, 0xaacce8ff); }
         else if (over) { ui_fill(g, r.x, r.y, r.w, r.h, 0x4099c9ff); ui_border(g, r.x, r.y, r.w, r.h, 1, 0x7099c9ff); }
-        const app_entry *a = &apps[desktop_icons[i]];
-        ui_rect icon = { r.x + 14, r.y + 6, 48, 48 };
-        ui_round(g, icon.x, icon.y, 48, 48, 6, a->color);
-        ui_round(g, icon.x, icon.y, 48, 24, 6, 0x22ffffff);
-        ui_icon(g, i32, a->icon, icon, 0xffffffff);
+        const desk_app *a = &apps[desktop_icons[i]];
+        app_tile(g, desktop_icons[i], (ui_rect){ r.x + 14, r.y + 6, 48, 48 }, i32, 255);
         ui_rect label = { r.x, r.y + 58, r.w, 26 };
         float tw = ui_text_width(f_small, a->name);
         if (tw > r.w - 4) tw = r.w - 4;
@@ -602,18 +616,15 @@ static void draw_taskbar(uint64_t now) {
         int active = running && slots[i].window == d.focused && !d.windows[slots[i].window].minimized;
         if (active) ui_fill(g, r.x, r.y, r.w, r.h, over ? 0x40ffffff : 0x30ffffff);
         else if (over) ui_fill(g, r.x, r.y, r.w, r.h, 0x20ffffff);
-        int app = slots[i].app;
-        uint32_t tint = app >= 0 ? apps[app].color : 0xffffffff;
-        if (app == 1) tint = 0xffcccccc;
-        if (app == 6) tint = 0xffdddddd;
-        ui_icon(g, i24, app >= 0 ? apps[app].icon : ICON_APPS, r, tint | 0xff000000);
+        app_tile(g, slots[i].app, (ui_rect){ r.x + 10, r.y + 6, 28, 28 }, i20, 255);
         if (running) ui_fill(g, r.x + (active ? 0 : 6), r.y + r.h - 2, active ? r.w : r.w - 12, 2, 0xff76b9ed);
     }
-    /* Tray */
-    float right = (float)d.width - 6;
-    ui_fill(g, right, y, 1, TASKBAR_H, 0x40ffffff);
-    right -= 48;
-    ui_icon(g, i20, ICON_CHAT, (ui_rect){ right, y, 44, TASKBAR_H }, 0xffffffff);
+    /* Tray: the session chip (power menu), the clock, and the show-desktop
+     * sliver. Nothing here is decorative: each one does something. */
+    float right = (float)d.width - 8;
+    ui_rect peek = { right, y, 8, TASKBAR_H };
+    ui_fill(g, peek.x, peek.y + 8, 1, TASKBAR_H - 16, 0x50ffffff);
+    if (point_in(peek)) ui_fill(g, peek.x + 1, peek.y, 7, peek.h, 0x30ffffff);
     time_t t = time(0);
     struct tm *tm = localtime(&t);
     char clock[32], date[32];
@@ -621,20 +632,129 @@ static void draw_taskbar(uint64_t now) {
     strftime(date, sizeof(date), "%m/%d/%Y", tm);
     char *c = clock;
     while (*c == ' ') ++c;
-    float cw = fmaxf(ui_text_width(f_clock, c), ui_text_width(f_clock, date)) + 16;
-    right -= cw;
-    if (d.mouse_x >= right && d.mouse_x < right + cw && d.mouse_y >= y) ui_fill(g, right, y, cw, TASKBAR_H, 0x20ffffff);
+    float cw = fmaxf(ui_text_width(f_clock, c), ui_text_width(f_clock, date)) + 20;
+    right -= cw + 4;
     ui_text_box(g, f_clock, (ui_rect){ right, y + 2, cw, 18 }, 1, 0xffffffff, c);
     ui_text_box(g, f_clock, (ui_rect){ right, y + 19, cw, 18 }, 1, 0xffffffff, date);
-    right -= 36;
-    ui_icon(g, i16, ICON_VOLUME, (ui_rect){ right, y, 30, TASKBAR_H }, 0xffffffff);
-    right -= 30;
-    ui_icon(g, i16, ICON_WIFI, (ui_rect){ right, y, 30, TASKBAR_H }, 0xffffffff);
-    right -= 30;
-    ui_icon(g, i16, ICON_CHEVRON_UP, (ui_rect){ right, y, 30, TASKBAR_H }, 0xffffffff);
+    const char *who = desk_user();
+    float uw = ui_text_width(f_small, who) + 44;
+    right -= uw + 4;
+    d.user_x = right;
+    ui_rect chip = { right, y, uw, TASKBAR_H };
+    if (point_in(chip) || (d.menu.open && d.menu_slot_app == -2)) ui_fill(g, chip.x, chip.y, chip.w, chip.h, 0x20ffffff);
+    ui_icon(g, i16, ICON_POWER, (ui_rect){ chip.x + 6, y, 24, TASKBAR_H }, 0xffffffff);
+    ui_text_box(g, f_small, (ui_rect){ chip.x + 32, y, uw - 36, TASKBAR_H }, 0, 0xffe6e6e6, who);
+    if (d.desk_count > 1) {
+        char label[24];
+        snprintf(label, sizeof(label), "Desktop %d", d.desk + 1);
+        float lw = ui_text_width(f_small, label) + 20;
+        right -= lw + 4;
+        ui_text_box(g, f_small, (ui_rect){ right, y, lw, TASKBAR_H }, 1, 0xffbfd8f5, label);
+    }
 }
 
-static int point_in(ui_rect r);
+/* Task View: the open windows of this desktop as live thumbnails, and the
+ * desktops themselves (switch, add) along the top. */
+static ui_rect taskview_desk_rect(int i, int count) {
+    float w = 180, h = 110, gap = 18;
+    float total = (count + 1) * w + count * gap;
+    return (ui_rect){ ((float)d.width - total) * 0.5f + i * (w + gap), 36, w, h };
+}
+
+static int taskview_windows(int *out, int max) {
+    int n = 0;
+    for (int k = 0; k < d.count && n < max; ++k) {
+        managed *w = &d.windows[d.order[k]];
+        if (w->used && w->desk == d.desk && decorated(w)) out[n++] = d.order[k];
+    }
+    return n;
+}
+
+static ui_rect taskview_window_rect(int i, int n) {
+    int cols = n <= 1 ? 1 : n <= 4 ? 2 : 3;
+    int rows = (n + cols - 1) / cols;
+    float area_w = (float)d.width - 160, area_h = (float)work_height() - 240;
+    float cell_w = area_w / cols, cell_h = area_h / (rows ? rows : 1);
+    float x = 80 + (i % cols) * cell_w, y = 190 + (i / cols) * cell_h;
+    return (ui_rect){ x + 16, y + 16, cell_w - 32, cell_h - 48 };
+}
+
+static void draw_taskview(void) {
+    if (!d.taskview_open) return;
+    ui_gfx *g = &d.g;
+    ui_fill(g, 0, 0, (float)d.width, (float)work_height(), 0xd8101418);
+    for (int i = 0; i <= d.desk_count && i < MAX_DESKS; ++i) {
+        ui_rect r = taskview_desk_rect(i, d.desk_count);
+        int over = point_in(r);
+        if (i == d.desk_count) {
+            ui_round(g, r.x, r.y, r.w, r.h, 8, over ? 0x40ffffff : 0x20ffffff);
+            ui_icon(g, i32, ICON_ADD, (ui_rect){ r.x, r.y, r.w, r.h - 24 }, 0xffffffff);
+            ui_text_box(g, f_small, (ui_rect){ r.x, r.y + r.h - 34, r.w, 24 }, 1, 0xffffffff, "New desktop");
+            continue;
+        }
+        if (d.wallpaper.handle)
+            ui_image(g, d.wallpaper.handle, (float)d.wallpaper.width, (float)d.wallpaper.height,
+                     (ui_rect){ 0, 0, (float)d.wallpaper.width, (float)d.wallpaper.height }, r, 0xffffffff);
+        if (i == d.desk) ui_border(g, r.x - 3, r.y - 3, r.w + 6, r.h + 6, 3, 0xff4cc2ff);
+        else if (over) ui_border(g, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 2, 0x80ffffff);
+        int count = 0;
+        for (int k = 0; k < MAX_WINDOWS; ++k) if (d.windows[k].used && d.windows[k].desk == i) count++;
+        char label[32];
+        snprintf(label, sizeof(label), "Desktop %d \xc2\xb7 %d", i + 1, count);
+        ui_text_box(g, f_small, (ui_rect){ r.x, r.y + r.h + 4, r.w, 22 }, 1, 0xffffffff, label);
+    }
+    int list[MAX_WINDOWS];
+    int n = taskview_windows(list, MAX_WINDOWS);
+    if (!n) ui_text_box(g, f_semibold, (ui_rect){ 0, 300, (float)d.width, 40 }, 1, 0xffcfd8e3, "No windows on this desktop");
+    for (int i = 0; i < n; ++i) {
+        managed *w = &d.windows[list[i]];
+        ui_rect cell = taskview_window_rect(i, n);
+        float iw = (float)(w->content_w ? w->content_w : (uint32_t)w->w), ih = (float)(w->content_h ? w->content_h : (uint32_t)w->h);
+        float scale = fminf(0.8f, fminf(cell.w / iw, (cell.h - 34) / ih));
+        float tw = iw * scale, th = ih * scale;
+        ui_rect img = { cell.x + (cell.w - tw) * 0.5f, cell.y + 34 + (cell.h - 34 - th) * 0.5f, tw, th };
+        int over = point_in((ui_rect){ img.x, img.y - 34, img.w, img.h + 34 });
+        ui_shadow(g, img.x, img.y + 6, img.w, img.h, 4, 20, 0x80000000);
+        if (over) ui_border(g, img.x - 3, img.y - 37, img.w + 6, img.h + 40, 3, 0xff4cc2ff);
+        app_tile(g, w->app, (ui_rect){ img.x, img.y - 30, 24, 24 }, i16, 255);
+        ui_text_box(g, f_regular, (ui_rect){ img.x + 32, img.y - 32, img.w - 32, 28 }, 0, 0xffffffff, w->title);
+        ui_fill(g, img.x, img.y, img.w, img.h, 0xffffffff);
+        if (w->image)
+            ui_image(g, w->image, (float)(w->image_w ? w->image_w : iw), (float)(w->image_h ? w->image_h : ih),
+                     (ui_rect){ 0, 0, iw, ih }, img, 0xffffffff);
+    }
+}
+
+static void switch_desk(int desk) {
+    if (desk < 0 || desk >= d.desk_count || desk == d.desk) return;
+    d.desk = desk;
+    d.focused = -1;
+    for (int k = d.count - 1; k >= 0; --k)
+        if (shown(&d.windows[d.order[k]])) { focus(d.order[k]); break; }
+    d.dirty = 1;
+}
+
+static void taskview_press(void) {
+    for (int i = 0; i <= d.desk_count && i < MAX_DESKS; ++i) {
+        if (!point_in(taskview_desk_rect(i, d.desk_count))) continue;
+        if (i == d.desk_count) { d.desk_count++; switch_desk(i); }
+        else { switch_desk(i); d.taskview_open = 0; }
+        return;
+    }
+    int list[MAX_WINDOWS];
+    int n = taskview_windows(list, MAX_WINDOWS);
+    for (int i = 0; i < n; ++i) {
+        ui_rect cell = taskview_window_rect(i, n);
+        if (point_in(cell)) {
+            d.windows[list[i]].minimized = 0;
+            focus(list[i]);
+            d.taskview_open = 0;
+            return;
+        }
+    }
+    d.taskview_open = 0;
+}
+
 static void draw_start(uint64_t now) {
     ui_gfx *g = &d.g;
     if (d.start_anim <= 0.001f) return;
@@ -660,7 +780,7 @@ static void draw_start(uint64_t now) {
     if (d.search[0]) {
         /* Search results replace the list and tiles: best match first, as a
          * large card, then every other app whose name matches. */
-        int hits[APP_COUNT], m = 0;
+        int hits[DESK_MAX_APPS], m = 0;
         for (int i = 0; i < APP_COUNT; ++i)
             if (emuru_strcasestr(apps[sorted_apps[i]].name, d.search)) hits[m++] = sorted_apps[i];
         float x0 = s.x + 64, y0 = s.y + 24, cw = s.w - 96;
@@ -672,12 +792,11 @@ static void draw_start(uint64_t now) {
         } else {
             ui_text(g, f_small, x0, y0, UI_ALPHA(0xc8c8c8, a), "Best match");
             ui_rect best = { x0 - 8, y0 + 26, cw + 16, 84 };
-            const app_entry *app = &apps[hits[0]];
+            const desk_app *app = &apps[hits[0]];
             int over = point_in(best);
             ui_fill(g, best.x, best.y, best.w, best.h, over ? 0x30ffffff : 0x1effffff);
             ui_fill(g, best.x, best.y, 3, best.h, UI_ALPHA(0x4cc2ff, a));
-            ui_fill(g, best.x + 18, best.y + 14, 56, 56, UI_ALPHA(app->color, a));
-            ui_icon(g, i32, app->icon, (ui_rect){ best.x + 18, best.y + 14, 56, 56 }, UI_ALPHA(0xffffff, a));
+            app_tile(g, hits[0], (ui_rect){ best.x + 18, best.y + 14, 56, 56 }, i32, a);
             ui_text(g, f_semibold, best.x + 92, best.y + 20, UI_ALPHA(0xffffff, a), app->name);
             ui_text(g, f_small, best.x + 92, best.y + 46, UI_ALPHA(0xc8c8c8, a), "App  \xc2\xb7  press Enter to open");
             if (over) d.start_hover = hits[0];
@@ -685,11 +804,10 @@ static void draw_start(uint64_t now) {
             for (int i = 1; i < m; ++i) {
                 ui_rect r = { x0 - 8, best.y + best.h + 44 + (i - 1) * 40.0f, cw + 16, 40 };
                 if (r.y + r.h > s.y + s.h - 8) break;
-                const app_entry *other = &apps[hits[i]];
+                const desk_app *other = &apps[hits[i]];
                 int o = point_in(r);
                 if (o) { ui_fill(g, r.x, r.y, r.w, r.h, 0x20ffffff); d.start_hover = hits[i]; }
-                ui_fill(g, r.x + 12, r.y + 4, 32, 32, UI_ALPHA(other->color, a));
-                ui_icon(g, i20, other->icon, (ui_rect){ r.x + 12, r.y + 4, 32, 32 }, UI_ALPHA(0xffffff, a));
+                app_tile(g, hits[i], (ui_rect){ r.x + 12, r.y + 4, 32, 32 }, i20, a);
                 ui_text_box(g, f_regular, (ui_rect){ r.x + 56, r.y, r.w - 56, r.h }, 0, UI_ALPHA(0xffffff, a), other->name);
             }
         }
@@ -714,7 +832,7 @@ static void draw_start(uint64_t now) {
     float ly = list.y + 4 - d.start_scroll;
     char last = 0;
     for (int i = 0; i < APP_COUNT; ++i) {
-        const app_entry *app = &apps[sorted_apps[i]];
+        const desk_app *app = &apps[sorted_apps[i]];
         if (app->name[0] != last) {
             last = app->name[0];
             char letter[2] = { last, 0 };
@@ -724,9 +842,7 @@ static void draw_start(uint64_t now) {
         ui_rect r = { list.x, ly, 260, 40 };
         int over = point_in(r) && d.mouse_y >= list.y && d.mouse_y < list.y + list.h;
         if (over) { ui_fill(g, r.x, r.y, r.w, r.h, 0x20ffffff); d.start_hover = sorted_apps[i]; }
-        ui_rect icon = { r.x + 12, r.y + 4, 32, 32 };
-        ui_fill(g, icon.x, icon.y, 32, 32, UI_ALPHA(app->color, a));
-        ui_icon(g, i20, app->icon, icon, UI_ALPHA(0xffffff, a));
+        app_tile(g, sorted_apps[i], (ui_rect){ r.x + 12, r.y + 4, 32, 32 }, i20, a);
         ui_text_box(g, f_regular, (ui_rect){ r.x + 56, r.y, r.w - 56, r.h }, 0, UI_ALPHA(0xffffff, a), app->name);
         ly += 40;
     }
@@ -751,12 +867,12 @@ static void draw_start(uint64_t now) {
         tile *tl = &tiles[i];
         float ty = tl->y + drop;
         int over = d.mouse_x >= tl->x && d.mouse_x < tl->x + tl->w && d.mouse_y >= ty && d.mouse_y < ty + tl->h;
-        const app_entry *app = &apps[tl->app];
+        const desk_app *app = &apps[tl->app];
         ui_fill(g, tl->x, ty, tl->w, tl->h, UI_ALPHA(app->color, a));
         /* Bottom scrim: keeps the white label >= 4.5:1 on light tile colours. */
         ui_gradient(g, tl->x, ty + tl->h - 34, tl->w, 34, 0x00000000, UI_ALPHA(0x000000, a * 96 / 255));
         if (over) { ui_fill(g, tl->x, ty, tl->w, tl->h, 0x20ffffff); ui_border(g, tl->x, ty, tl->w, tl->h, 2, 0x80ffffff); }
-        if (tl->app == 0 && tl->w > 150) {
+        if (tl->app == app_by_command("harvard") && tl->w > 150) {
             /* Live tile: Harvard crest teaser */
             ui_icon(g, i48, ICON_SCHOOL, (ui_rect){ tl->x + 10, ty + 10, 64, 64 }, UI_ALPHA(0xffffff, a));
             ui_text(g, f_semibold, tl->x + 82, ty + 22, UI_ALPHA(0xffffff, a), "VERITAS");
@@ -789,6 +905,102 @@ static void draw_toast(uint64_t now) {
     d.dirty = 1;
 }
 
+static desk_style menu_style(void) {
+    return (desk_style){ .bg = 0xf22b2b2b, .border = 0x40ffffff, .text = 0xffffffff, .dim = 0xffb8b8b8, .hover = 0x24ffffff,
+                         .accent = 0xff4cc2ff, .shadow = 0x90000000, .radius = 6, .row_h = 34, .pad = 6,
+                         .font = f_regular, .small = f_small, .icons = i16 };
+}
+
+static void apply_settings(void) {
+    if (strcmp(d.wallpaper_path, d.settings.wallpaper) || !d.wallpaper.handle) {
+        if (d.wallpaper.handle && d.wallpaper.handle != d.bloom.handle) rl_destroy(d.wallpaper.handle);
+        d.wallpaper = d.bloom;
+        snprintf(d.wallpaper_path, sizeof(d.wallpaper_path), "%s", d.settings.wallpaper);
+        rl_image_info chosen;
+        if (d.wallpaper_path[0] && load_image(d.wallpaper_path, &chosen, 0) == 0) d.wallpaper = chosen;
+    }
+    if (d.cursor_dark != d.settings.cursor_dark || !d.cursors.handle) {
+        if (d.cursors.handle) rl_destroy(d.cursors.handle);
+        memset(&d.cursors, 0, sizeof(d.cursors));
+        load_image(desk_cursor_path(&d.settings), &d.cursors, d.hot);
+        d.cursor_dark = d.settings.cursor_dark;
+    }
+    d.dirty = 1;
+}
+
+static void open_menu_page(int page, float x, float y) {
+    desk_style st = menu_style();
+    desk_menu_page(&d.menu, page, apps, app_count, &d.settings, &windows_info);
+    desk_menu_show(&d.menu, x, y, (float)d.width, (float)work_height(), &st);
+}
+
+static void open_power_menu(float x, float y) {
+    d.menu_slot_app = -2;
+    open_menu_page(DESK_PAGE_POWER, x, y);
+}
+
+enum { M_W_CLOSE = 500, M_W_MAX, M_W_MIN, M_W_NEW, M_W_DESK = 510 };
+static void open_window_menu(int index, float x, float y) {
+    desk_style st = menu_style();
+    managed *w = &d.windows[index];
+    desk_menu_clear(&d.menu);
+    snprintf(d.menu.title, sizeof(d.menu.title), "%s", w->title[0] ? w->title : "Window");
+    d.menu_window = index;
+    d.menu_slot_app = -1;
+    desk_menu_add(&d.menu, M_W_MIN, "Minimize", ICON_MINIMIZE, "win+down");
+    desk_menu_add(&d.menu, M_W_MAX, w->maximized ? "Restore" : "Maximize", ICON_MAXIMIZE, "win+up")->enabled =
+        (w->flags & EMURU_WINDOW_RESIZABLE) != 0;
+    for (int k = 0; k <= d.desk_count && k < MAX_DESKS; ++k) {
+        if (k == w->desk) continue;
+        char label[40];
+        if (k == d.desk_count) snprintf(label, sizeof(label), "Move to a new desktop");
+        else snprintf(label, sizeof(label), "Move to Desktop %d", k + 1);
+        desk_item *it = desk_menu_add(&d.menu, M_W_DESK + k, label, ICON_DESKTOP, 0);
+        if (!it) break;
+    }
+    desk_menu_add(&d.menu, M_W_CLOSE, "Close", ICON_CLOSE, "alt+f4")->separator = 1;
+    desk_menu_show(&d.menu, x, y, (float)d.width, (float)work_height(), &st);
+}
+
+static void open_slot_menu(slot *sl, float x) {
+    desk_style st = menu_style();
+    desk_menu_clear(&d.menu);
+    d.menu_window = sl->window;
+    d.menu_slot_app = sl->app;
+    if (sl->app >= 0) snprintf(d.menu.title, sizeof(d.menu.title), "%s", apps[sl->app].name);
+    desk_menu_add(&d.menu, M_W_NEW, "New window", ICON_ADD, 0);
+    if (sl->window >= 0) desk_menu_add(&d.menu, M_W_CLOSE, "Close window", ICON_CLOSE, 0);
+    desk_menu_show(&d.menu, x, (float)work_height(), (float)d.width, (float)work_height(), &st);
+}
+
+static void menu_choose(int id) {
+    desk_action act;
+    if (desk_menu_act(id, &d.settings, apps, app_count, &act)) {
+        switch (act.kind) {
+        case DESK_ACT_LAUNCH: launch(act.app); break;
+        case DESK_ACT_SETTINGS: apply_settings(); break;
+        case DESK_ACT_LOCK: d.lock.locked = 1; break;
+        case DESK_ACT_PAGE: apply_settings(); open_menu_page(act.page, d.menu.x, d.menu.y); break;
+        case DESK_ACT_MESSAGE: toast("Emuru", act.text); break;
+        }
+        return;
+    }
+    if (id == M_W_NEW) { launch(d.menu_slot_app); return; }
+    managed *w = d.menu_window >= 0 && d.windows[d.menu_window].used ? &d.windows[d.menu_window] : 0;
+    if (!w) return;
+    if (id >= M_W_DESK && id < M_W_DESK + MAX_DESKS) {
+        int k = id - M_W_DESK;
+        if (k >= d.desk_count) d.desk_count = k + 1;
+        w->desk = k;
+        if (d.focused == d.menu_window) d.focused = -1;
+        d.dirty = 1;
+        return;
+    }
+    if (id == M_W_CLOSE) close_window(w);
+    else if (id == M_W_MAX) maximize(w, !w->maximized);
+    else if (id == M_W_MIN) minimize(d.menu_window);
+}
+
 static void render(void) {
     uint64_t now = emuru_time_us();
     ui_gfx *g = &d.g;
@@ -799,9 +1011,18 @@ static void render(void) {
                  (ui_rect){ 0, 0, (float)d.width, (float)d.height }, 0xffffffff);
     draw_desktop_icons();
     draw_windows(now);
+    draw_taskview();
     draw_taskbar(now);
     draw_start(now);
     draw_toast(now);
+    desk_style st = menu_style();
+    desk_menu_draw(g, &d.menu, d.mouse_x, d.mouse_y, &st);
+    if (d.lock.locked) {
+        st.bg = 0xff0b1a33;
+        st.radius = 4;
+        desk_lock_draw(g, &d.lock, (float)d.width, (float)d.height, &st, ui_font_get("ui-light", 96), now);
+        d.dirty = 1;
+    }
     draw_cursor();
     ui_gfx_end(g);
     rl_display_present();
@@ -850,6 +1071,14 @@ static void search_launch(void) {
 
 static void press(void) {
     uint64_t now = emuru_time_us();
+    if (d.lock.locked) return;
+    if (d.menu.open) {
+        int id = desk_menu_click(&d.menu, d.mouse_x, d.mouse_y);
+        if (id >= 0) menu_choose(id);
+        d.dirty = 1;
+        return;
+    }
+    if (d.taskview_open && d.mouse_y < work_height()) { taskview_press(); return; }
     /* Start menu */
     if (d.start_open) {
         ui_rect s = start_rect();
@@ -861,12 +1090,14 @@ static void press(void) {
                 if (point_in((ui_rect){ tiles[i].x, tiles[i].y, tiles[i].w, tiles[i].h })) {
                     launch(tiles[i].app); toggle_start(); return;
                 }
-            /* Rail: settings / documents / power */
+            /* Rail: account (lock), documents and pictures (Files),
+             * settings, power. */
             if (d.mouse_x < s.x + 48) {
                 int row = (int)((s.y + s.h - d.mouse_y) / 48);
-                if (row == 1) { launch(9); toggle_start(); }
-                else if (row == 3 || row == 4) { launch(3); toggle_start(); }
-                else if (row == 0) toast("Power", "Emuru keeps running. Close QEMU to power off.");
+                if (row == 1) { launch(app_by_command("settings")); toggle_start(); }
+                else if (row == 2 || row == 3) { launch(app_by_command("files")); toggle_start(); }
+                else if (row == 4) { toggle_start(); d.lock.locked = 1; }
+                else if (row == 0) { open_power_menu(s.x + 48, s.y + s.h - 48); }
             }
             return;
         }
@@ -876,10 +1107,16 @@ static void press(void) {
     if (d.mouse_y >= work_height()) {
         if (d.mouse_x < 48) { toggle_start(); return; }
         if (point_in(search_rect())) { if (!d.start_open) toggle_start(); d.search_focus = 1; return; }
+        ui_rect tv = { search_rect().x + search_rect().w, (float)work_height(), 48, TASKBAR_H };
+        if (point_in(tv)) { d.taskview_open = !d.taskview_open; d.start_open = 0; d.dirty = 1; return; }
+        if (d.user_x > 0 && d.mouse_x >= d.user_x && d.mouse_x < (int)d.width - 8) {
+            open_power_menu(d.user_x, (float)work_height());
+            return;
+        }
         slot slots[24];
         int n = taskbar_slots(slots, 24);
         for (int i = 0; i < n; ++i) if (point_in(taskbar_button(i))) { activate_slot(&slots[i]); return; }
-        if (d.mouse_x >= (int)d.width - 6) {
+        if (d.mouse_x >= (int)d.width - 8) {
             for (int i = 0; i < MAX_WINDOWS; ++i) if (d.windows[i].used) d.windows[i].minimized = 1;
             d.focused = -1;
             d.dirty = 1;
@@ -900,7 +1137,8 @@ static void press(void) {
             return;
         }
         if (hit == HIT_TITLE) {
-            if (d.last_click_target == index + 1000 && now - d.last_click_us < 450000 && (w->flags & EMURU_WINDOW_RESIZABLE)) {
+            if (d.last_click_target == index + 1000 && now - d.last_click_us < (uint64_t)d.settings.double_click_ms * 1000 &&
+                (w->flags & EMURU_WINDOW_RESIZABLE)) {
                 maximize(w, !w->maximized);
                 d.last_click_us = 0;
                 return;
@@ -917,10 +1155,13 @@ static void press(void) {
         return;
     }
     /* Desktop icons */
-    int n = (int)(sizeof(desktop_icons) / sizeof(desktop_icons[0]));
-    for (int i = 0; i < n; ++i) {
-        if (point_in(desktop_icon_rect(i))) {
-            if (d.selected_icon == i && now - d.last_click_us < 450000 && d.last_click_target == i) {
+    for (int i = 0; i < DESKTOP_ICON_COUNT; ++i) {
+        if (desktop_icons[i] >= 0 && point_in(desktop_icon_rect(i))) {
+            /* Single click opens when "tap to click" is on (touchpads),
+             * otherwise the classic double click. */
+            if (d.settings.tap_to_click ||
+                (d.selected_icon == i && now - d.last_click_us < (uint64_t)d.settings.double_click_ms * 1000 &&
+                 d.last_click_target == i)) {
                 launch(desktop_icons[i]);
                 d.last_click_us = 0;
             } else {
@@ -1020,10 +1261,24 @@ static void motion(void) {
 static void key(const emuru_input_event *e) {
     int pressed = e->value != 0;
     uint32_t code = e->code;
-    if (code == EMURU_KEY_LEFTMETA || code == EMURU_KEY_RIGHTMETA) {
-        if (!pressed) toggle_start();
+    if (d.lock.locked) {
+        if (pressed) desk_lock_key(&d.lock, code, emuru_key_text(code, e->modifiers));
+        d.dirty = 1;
         return;
     }
+    if (d.menu.open && pressed && code != EMURU_KEY_LEFTMETA && code != EMURU_KEY_RIGHTMETA) {
+        int id = desk_menu_key(&d.menu, code);
+        if (id >= 0) menu_choose(id);
+        d.dirty = 1;
+        return;
+    }
+    static int meta_used;
+    if (code == EMURU_KEY_LEFTMETA || code == EMURU_KEY_RIGHTMETA) {
+        if (pressed) meta_used = 0;
+        else if (!meta_used) toggle_start();
+        return;
+    }
+    if (pressed && d.taskview_open && code == EMURU_KEY_ESC) { d.taskview_open = 0; d.dirty = 1; return; }
     if (pressed && (e->modifiers & EMURU_MOD_ALT) && code == EMURU_KEY_F4) {
         if (e->value != 1) return;   /* act on the press, never on auto-repeat */
         if (d.focused >= 0) close_window(&d.windows[d.focused]);
@@ -1040,13 +1295,22 @@ static void key(const emuru_input_event *e) {
     }
     if (pressed && (e->modifiers & EMURU_MOD_CTRL) && (e->modifiers & EMURU_MOD_ALT) && code == 20 /* T */) {
         if (e->value != 1) return;   /* act on the press, never on auto-repeat */
-        launch(1);
+        launch(app_by_command("terminal"));
         return;
     }
     if (pressed && (e->modifiers & EMURU_MOD_META)) {
+        meta_used = 1;
         if (e->value != 1) return;   /* act on the press, never on auto-repeat */
+        if (code == 38 /* L */) { d.lock.locked = 1; d.start_open = 0; d.dirty = 1; return; }
+        if (code == EMURU_KEY_TAB) { d.taskview_open = !d.taskview_open; d.start_open = 0; d.dirty = 1; return; }
+        if ((e->modifiers & EMURU_MOD_CTRL) && (code == EMURU_KEY_LEFT || code == EMURU_KEY_RIGHT)) {
+            int next = d.desk + (code == EMURU_KEY_RIGHT ? 1 : -1);
+            if (next >= d.desk_count && next < MAX_DESKS) d.desk_count = next + 1;
+            switch_desk(next);
+            return;
+        }
         if (code == 32 /* D */) { for (int i = 0; i < MAX_WINDOWS; ++i) if (d.windows[i].used) d.windows[i].minimized = 1; d.focused = -1; }
-        if (code == 18 /* E */) launch(3);
+        if (code == 18 /* E */) launch(app_by_command("files"));
         if (code == EMURU_KEY_UP && d.focused >= 0) maximize(&d.windows[d.focused], 1);
         if (code == EMURU_KEY_DOWN && d.focused >= 0) {
             if (d.windows[d.focused].maximized) maximize(&d.windows[d.focused], 0); else minimize(d.focused);
@@ -1120,11 +1384,17 @@ int main(int argc, char **argv) {
     f_clock = ui_font_get("ui-regular", 12);
     i16 = ui_font_get("icons", 16);
     i20 = ui_font_get("icons", 20);
-    i24 = ui_font_get("icons", 24);
     i32 = ui_font_get("icons", 32);
     i48 = ui_font_get("icons", 48);
-    load_image("/system/rices/windows/assets/wallpaper.img", &d.wallpaper, 0);
-    load_image("/system/assets/cursors.img", &d.cursors, d.hot);
+    app_count = desk_apps_load(apps, DESK_MAX_APPS);
+    for (int i = 0; i < PINNED_COUNT; ++i) pinned[i] = app_by_command(pinned_commands[i]);
+    for (int i = 0; i < DESKTOP_ICON_COUNT; ++i) desktop_icons[i] = app_by_command(desktop_commands[i]);
+    for (int i = 0; i < 10; ++i) tile_apps[i] = app_by_command(tile_commands[i]);
+    d.desk_count = 1;
+    load_image("/system/assets/wall-bloom.img", &d.bloom, 0);
+    desk_settings_load(&d.settings, 0);
+    d.cursor_dark = -1;
+    apply_settings();
     sort_apps();
     d.mouse_x = (int)d.width / 2;
     d.mouse_y = (int)d.height / 2;
@@ -1132,7 +1402,7 @@ int main(int argc, char **argv) {
     char body[128];
     snprintf(body, sizeof(body), "%s · %u CPUs", info.backend == RL_BACKEND_GPU ? "Host GPU via Rayleigh + VirGL" : "CPU via Rayleigh software", info.cpu_count);
     toast("Welcome to Emuru", body);
-    printf("EMURU: desktop online %ux%u backend=%u\n", d.width, d.height, info.backend);
+    printf("EMURU: desktop online %ux%u backend=%u rice=windows\n", d.width, d.height, info.backend);
     d.dirty = 1;
     uint64_t last_reap = 0, last_clock = 0;
     for (;;) {
@@ -1152,11 +1422,27 @@ int main(int argc, char **argv) {
                 if (e->code == EMURU_BUTTON_LEFT) {
                     d.buttons = e->value;
                     if (e->value) press(); else release();
-                } else if (e->code == EMURU_BUTTON_RIGHT) {
+                } else if (e->code == EMURU_BUTTON_RIGHT && !d.lock.locked) {
                     int hit;
                     int index = window_at(d.mouse_x, d.mouse_y, &hit);
-                    if (index >= 0 && hit == HIT_CLIENT)
+                    if (d.mouse_y >= work_height()) {
+                        if (e->value) {
+                            slot slots[24];
+                            int ns = taskbar_slots(slots, 24), done = 0;
+                            for (int k = 0; k < ns && !done; ++k)
+                                if (point_in(taskbar_button(k))) { open_slot_menu(&slots[k], taskbar_button(k).x); done = 1; }
+                            if (!done) open_power_menu((float)d.mouse_x, (float)work_height());
+                        }
+                    } else if (index >= 0 && hit == HIT_CLIENT && !d.menu.open) {
                         post_pointer(&d.windows[index], EMURU_EVENT_BUTTON, EMURU_BUTTON_RIGHT, e->value);
+                    } else if (e->value && d.menu.open) {
+                        d.menu.open = 0;
+                    } else if (e->value && index >= 0) {
+                        open_window_menu(index, (float)d.mouse_x, (float)d.mouse_y);
+                    } else if (e->value && !d.start_open) {
+                        d.menu_slot_app = -1;
+                        open_menu_page(DESK_PAGE_MAIN, (float)d.mouse_x, (float)d.mouse_y);
+                    }
                 }
                 break;
             case EMURU_INPUT_WHEEL: wheel(e->value); break;
@@ -1176,6 +1462,7 @@ int main(int argc, char **argv) {
             d.dirty = 1;
         }
         if (now - last_reap > 500000) { reap_children(); last_reap = now; }
+        if (desk_settings_poll(&d.settings, 0, now)) apply_settings();
         if (now - last_clock > 1000000) { last_clock = now; d.dirty = 1; }
         if (d.search_focus) d.dirty = 1;
         if (d.dirty) {

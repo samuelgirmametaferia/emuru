@@ -312,7 +312,7 @@ build_project() {
     done
     echo "--- 0.25 Building rices ---"
     RICE_DIRS=()
-    for dir in rices/*/ ${EMURU_RICE_PATH:-../windows-rice}/; do
+    for dir in rices/*/ ${EMURU_RICE_PATH:+$EMURU_RICE_PATH/}; do
       [ -f "${dir}rice.ini" ] && RICE_DIRS+=("${dir%/}")
     done
     rm -rf build/rices
