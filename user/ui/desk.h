@@ -1,0 +1,124 @@
+/* desk — the contract every rice uses (docs/desktop.md).
+ *
+ * A rice owns its look. Behaviour the user should be able to rely on in any
+ * rice lives here, so it is identical everywhere:
+ *   - the app registry, where apps declare their own name, icon and grants;
+ *   - desktop settings (wallpaper, widgets, workspaces, cursor, pointer);
+ *   - power and session actions through the ark broker;
+ *   - the lock screen's password check;
+ *   - context/power menus (model, layout, hit testing; drawn with the
+ *     rice's own style tokens).
+ */
+#ifndef EMURU_DESK_H
+#define EMURU_DESK_H
+#include "ui.h"
+#include <stdint.h>
+#include <emuru/object.h>
+
+/* ---- app registry ------------------------------------------------------- */
+#define DESK_MAX_APPS 32
+typedef struct {
+    char name[32];          /* "Terminal" */
+    char command[24];       /* "terminal" (palette / search keyword) */
+    char exec[64];          /* "/system/apps/terminal" */
+    char description[96];
+    char category[16];      /* system, files, create, media, learn, utility */
+    char keywords[64];
+    uint32_t icon;          /* codepoint in the shared icon font */
+    uint32_t color;         /* tile colour the app asked for (ARGB) */
+    unsigned grants;        /* EMURU_GRANT_* the app declares it needs */
+} desk_app;
+
+/* Reads /system/apps/<name>.app manifests, sorted by name. */
+int desk_apps_load(desk_app *out, int max);
+/* Icon font codepoint for a name used in manifests ("terminal", "folder"). */
+uint32_t desk_icon_named(const char *name);
+/* Launches an app with the grants it declared. Returns the pid or < 0. */
+long desk_launch(const desk_app *app, const char *arguments, emuru_process *out);
+
+/* ---- settings ----------------------------------------------------------- */
+enum {
+    DESK_W_CLOCK = 1 << 0,   /* large clock and date */
+    DESK_W_STATS = 1 << 1,   /* cpu / memory / uptime readout */
+    DESK_W_KEYS = 1 << 2,    /* shortcut legend */
+    DESK_W_HERO = 1 << 3,    /* the rice's signature art (Lupine's wolf) */
+    DESK_W_MEDIA = 1 << 4,   /* now playing */
+    DESK_W_BAR_STATS = 1 << 5, /* live counters in the top bar */
+};
+typedef struct {
+    char wallpaper[128];     /* path or "" for the rice's own */
+    unsigned widgets;        /* DESK_W_* */
+    int workspaces;          /* 0 = dynamic (grow on demand), else fixed 1..9 */
+    int cursor_dark;         /* dark cursor theme */
+    int tap_to_click;        /* single tap/click activates icons and dock items */
+    int double_click_ms;     /* 150..900 */
+    uint64_t stamp;          /* content hash, changes when the file changes */
+} desk_settings;
+
+#define DESK_SETTINGS_PATH "/home/system/.config/desktop.ini"
+/* `widgets_default` is the rice's own choice when the user has none. */
+void desk_settings_load(desk_settings *s, unsigned widgets_default);
+int desk_settings_save(const desk_settings *s);
+/* Re-reads at most every 1.5 s; returns 1 if anything changed. */
+int desk_settings_poll(desk_settings *s, unsigned widgets_default, uint64_t now_us);
+const char *desk_cursor_path(const desk_settings *s);
+
+/* ---- power and session -------------------------------------------------- */
+enum { DESK_POWER_OFF = 1, DESK_POWER_REBOOT = 2 };
+/* Asks the broker; `why` receives its answer when it says no. */
+int desk_power(int action, char *why, size_t size);
+/* The human this desktop acts for ("system" before first-boot setup). */
+const char *desk_user(void);
+/* Verifies the user's password with the broker (lock screen). 0 = correct. */
+int desk_unlock(const char *password, char *why, size_t size);
+
+/* ---- menus -------------------------------------------------------------- */
+typedef struct {
+    uint32_t bg, border, text, dim, hover, accent, shadow;
+    float radius, row_h, pad;
+    ui_font *font, *small, *icons;
+} desk_style;
+
+typedef struct {
+    char label[48];
+    char hint[24];
+    uint32_t icon;
+    int id;
+    int enabled;
+    int separator;   /* draws a rule above this item */
+    int checked;
+} desk_item;
+
+#define DESK_MENU_ITEMS 24
+typedef struct {
+    int open;
+    float x, y, w, h;
+    int count, hover;
+    desk_item items[DESK_MENU_ITEMS];
+    char title[48];
+} desk_menu;
+
+void desk_menu_clear(desk_menu *m);
+desk_item *desk_menu_add(desk_menu *m, int id, const char *label, uint32_t icon, const char *hint);
+/* Opens at (x, y), flipped to stay on a screen of the given size. */
+void desk_menu_show(desk_menu *m, float x, float y, float screen_w, float screen_h, const desk_style *st);
+void desk_menu_draw(ui_gfx *g, desk_menu *m, int mx, int my, const desk_style *st);
+/* Returns the chosen item id, -1 for a click outside (menu closes), or -2
+ * when the click is inside but not on an enabled item. */
+int desk_menu_click(desk_menu *m, int mx, int my);
+/* Keyboard: Up/Down move, Enter returns the id, Esc closes (-1). Else -2. */
+int desk_menu_key(desk_menu *m, uint32_t code);
+
+/* ---- lock screen -------------------------------------------------------- */
+typedef struct {
+    int locked;
+    char password[64];
+    char message[96];
+    uint64_t shake_until;
+} desk_lock;
+/* Feeds a key press; returns 1 when the screen unlocked. */
+int desk_lock_key(desk_lock *l, uint32_t code, uint32_t text);
+void desk_lock_draw(ui_gfx *g, desk_lock *l, float w, float h, const desk_style *st, ui_font *clock_font,
+                    uint64_t now_us);
+
+#endif

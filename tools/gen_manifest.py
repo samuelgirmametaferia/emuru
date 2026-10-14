@@ -34,6 +34,11 @@ for name in sorted(os.listdir(apps_dir)):
         app = name[:-4]
         target = "/system/desktop" if app == "desktop" else f"/system/apps/{app}"
         add_file(target, f"build/apps/{name}", executable=True)
+# Apps declare themselves (name, icon, colour, grants) in user/apps/<name>.app;
+# every rice reads /system/apps/*.app through desk.h.
+for name in sorted(os.listdir(os.path.join(root, "user/apps"))):
+    if name.endswith(".app") and os.path.exists(os.path.join(apps_dir, name[:-4] + ".elf")):
+        add_file(f"/system/apps/{name}", f"user/apps/{name}")
 # Command-line tools (one ELF per command) plus the first-process programs.
 bin_dir = os.path.join(root, "build/bin")
 SPECIAL = {"init": "/system/init", "console": "/system/console"}
@@ -74,6 +79,7 @@ with open(os.path.join(root, "build/rice/default"), "w") as handle:
     handle.write(default_rice + "\n")
 add_file("/system/rice/default", "build/rice/default")
 print(f"default rice: {default_rice} (available: {', '.join(available)})")
+add_dir("/home/system/.config")
 for directory, prefix in (("build/sdf", "/system/fonts"), ("build/assets", "/system/assets"),
                           ("build/models", "/system/models")):
     full = os.path.join(root, directory)

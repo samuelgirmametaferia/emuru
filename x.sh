@@ -338,8 +338,8 @@ build_project() {
     if [ ! -f build/sdf/.stamp ] || [ tools/bake_sdf.py -nt build/sdf/.stamp ]; then
       python3 tools/bake_sdf.py build/sdf && touch build/sdf/.stamp
     fi
-    if [ ! -f build/assets/.stamp ] || [ tools/bake_assets.py -nt build/assets/.stamp ]; then
-      python3 tools/bake_assets.py build/assets && touch build/assets/.stamp
+    if [ ! -f build/assets/.stamp ] || [ tools/bake_assets.py -nt build/assets/.stamp ] || [ tools/bake_wallpapers.py -nt build/assets/.stamp ]; then
+      python3 tools/bake_assets.py build/assets && python3 tools/bake_wallpapers.py build/assets && touch build/assets/.stamp
     fi
     if [ -f tools/bake_models.py ] && { [ ! -f build/models/.stamp ] || [ tools/bake_models.py -nt build/models/.stamp ]; }; then
       python3 tools/bake_models.py build/models && touch build/models/.stamp
