@@ -33,18 +33,24 @@ typedef struct {
 } app_entry;
 
 static const app_entry apps[] = {
-    { "Harvard", "/system/bin/harvard", "", ICON_SCHOOL, 0xffa51c30, EMURU_GRANT_FILES_READ },
-    { "Terminal", "/system/bin/terminal", "", ICON_TERMINAL, 0xff2d2d30,
+    { "Harvard", "/system/apps/harvard", "", ICON_SCHOOL, 0xffa51c30, EMURU_GRANT_FILES_READ },
+    /* The terminal's shell may inspect and end what it starts (ark broker) and,
+     * for developers, read kernel traces if this desktop was given that right. */
+    { "Terminal", "/system/apps/terminal", "", ICON_TERMINAL, 0xff2d2d30,
+      EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER | EMURU_GRANT_ARK |
+      EMURU_GRANT_TRACE },
+    { "Notes", "/system/apps/notes", "", ICON_NOTE, 0xff1e88e5, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
+    { "File Explorer", "/system/apps/files", "", ICON_FOLDER, 0xffe8a317,
       EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER },
-    { "Notes", "/system/bin/notes", "", ICON_NOTE, 0xff1e88e5, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "File Explorer", "/system/bin/files", "", ICON_FOLDER, 0xffe8a317,
-      EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER },
-    { "3D Studio", "/system/bin/studio3d", "", ICON_VIEW_3D, 0xff6b2fb3, EMURU_GRANT_FILES_READ },
-    { "Video Player", "/system/bin/video", "", ICON_PLAY_CIRCLE, 0xffd83b01, EMURU_GRANT_FILES_READ },
-    { "Calculator", "/system/bin/calculator", "", ICON_CALCULATOR, 0xff3a3a3a, 0 },
-    { "Task Manager", "/system/bin/taskmgr", "", ICON_MONITORING, 0xff107c10, EMURU_GRANT_FILES_READ },
-    { "Paint", "/system/bin/paint", "", ICON_BRUSH, 0xffc239b3, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "Settings", "/system/bin/settings", "", ICON_SETTINGS, 0xff515c6b, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
+    { "3D Studio", "/system/apps/studio3d", "", ICON_VIEW_3D, 0xff6b2fb3, EMURU_GRANT_FILES_READ },
+    { "Video Player", "/system/apps/video", "", ICON_PLAY_CIRCLE, 0xffd83b01, EMURU_GRANT_FILES_READ },
+    { "Calculator", "/system/apps/calculator", "", ICON_CALCULATOR, 0xff3a3a3a, 0 },
+    { "Task Manager", "/system/apps/taskmgr", "", ICON_MONITORING, 0xff107c10, EMURU_GRANT_FILES_READ },
+    { "Paint", "/system/apps/paint", "", ICON_BRUSH, 0xffc239b3, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
+    { "Settings", "/system/apps/settings", "", ICON_SETTINGS, 0xff515c6b, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
+    { "Edit", "/system/apps/edit", "", ICON_DOCUMENT, 0xff2b579a, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
+    { "Authority", "/system/apps/authority", "", ICON_LOCK, 0xff8a1538,
+      EMURU_GRANT_FILES_READ | EMURU_GRANT_LAUNCHER | EMURU_GRANT_ARK },
 };
 #define APP_COUNT (int)(sizeof(apps) / sizeof(apps[0]))
 static const int pinned[] = { 3, 1, 2, 0, 4, 5 };
@@ -86,6 +92,7 @@ static struct {
     int start_open;
     float start_anim;
     int start_hover;
+    float start_scroll, start_scroll_max;   /* app list scroll offset (px) */
     char search[64];
     int search_focus;
     uint64_t last_click_us;
@@ -97,11 +104,12 @@ static struct {
     uint64_t boot_us;
     int backend;
     int launched_pid_count;
-    uint64_t launched[64];
+    uint64_t launched[64];    /* pids of apps we started, with their app index */
+    int launched_app[64], launched_gone[64];
     int tray_hover;
 } d;
 
-static ui_font *f_regular, *f_small, *f_semibold, *f_title, *f_clock, *f_big, *f_tile;
+static ui_font *f_regular, *f_small, *f_semibold, *f_title, *f_clock;
 static ui_font *i20, *i24, *i32, *i48, *i16;
 
 /* ------------------------------------------------------------------------ */
@@ -131,7 +139,9 @@ static void launch(int app) {
     emuru_process process;
     emuru_pipe none = { 0 };
     const app_entry *a = &apps[app];
-    long r = emuru_process_spawn(a->path, a->arguments, a->grants | EMURU_GRANT_GPU | EMURU_GRANT_FILES_READ, none, &process);
+    unsigned grants = a->grants | EMURU_GRANT_GPU | EMURU_GRANT_FILES_READ;
+    if (!emuru_env()->ark) grants &= ~(unsigned)EMURU_GRANT_ARK;   /* delegate only what we hold */
+    long r = emuru_process_spawn(a->path, a->arguments, grants, none, &process);
     emuru_log("desktop: launch %s -> %ld", a->path, r);
     if (r < 0) {
         char body[128];
@@ -139,30 +149,50 @@ static void launch(int app) {
         toast("App unavailable", body);
         return;
     }
-    if (d.launched_pid_count < 64) d.launched[d.launched_pid_count++] = process.pid;
+    if (d.launched_pid_count < 64) {
+        d.launched_app[d.launched_pid_count] = app;
+        d.launched_gone[d.launched_pid_count] = 0;
+        d.launched[d.launched_pid_count++] = process.pid;
+    }
     /* The child's stdout pipe is unused by GUI apps. */
     emuru_object_close(process.output.token);
+    if (process.control) emuru_object_close(process.control);
 }
 
-/* Reap children that have exited (they disappear from the process list). */
+/* Reap children that have exited (they disappear from the process list), on
+ * the poll after the one that first saw them gone. */
 static void reap_children(void) {
-    static emuru_process_info list[64];
-    int n = emuru_system_processes(list, 64);
-    if (n < 0) return;
+    static emuru_process_info list[128];
+    int n = emuru_system_processes(list, 128);
+    if (n < 0 || n >= 128) return;
     for (int i = 0; i < d.launched_pid_count; ++i) {
         int alive = 0;
         for (int j = 0; j < n; ++j) if (list[j].pid == d.launched[i]) alive = 1;
-        if (!alive) {
-            emuru_process_wait(d.launched[i]);
-            emuru_process_reap(d.launched[i]);
-            d.launched[i--] = d.launched[--d.launched_pid_count];
-        }
+        if (alive) { d.launched_gone[i] = 0; continue; }
+        if (!d.launched_gone[i]++) continue;
+        emuru_process_wait(d.launched[i]);
+        emuru_process_reap(d.launched[i]);
+        --d.launched_pid_count;
+        d.launched[i] = d.launched[d.launched_pid_count];
+        d.launched_app[i] = d.launched_app[d.launched_pid_count];
+        d.launched_gone[i] = d.launched_gone[d.launched_pid_count];
+        --i;
     }
 }
 
-static int app_for_title(const char *title) {
-    for (int i = 0; i < APP_COUNT; ++i)
-        if (!strncmp(title, apps[i].name, strlen(apps[i].name)) || strstr(title, apps[i].name)) return i;
+/* Which app owns a window: the one we launched with that pid, otherwise
+ * (started from a shell, say) the app whose program the owning process runs. */
+static int app_for_owner(uint64_t owner) {
+    for (int i = 0; i < d.launched_pid_count; ++i) if (d.launched[i] == owner) return d.launched_app[i];
+    static emuru_process_info list[128];
+    int n = emuru_system_processes(list, 128);
+    for (int j = 0; j < n; ++j) {
+        if (list[j].pid != owner) continue;
+        for (int i = 0; i < APP_COUNT; ++i) {
+            const char *base = strrchr(apps[i].path, '/');
+            if (!strcmp(list[j].name, base ? base + 1 : apps[i].path)) return i;
+        }
+    }
     return -1;
 }
 
@@ -237,6 +267,7 @@ static void sync_windows(void) {
             w->used = 1;
             w->id = infos[j].window;
             w->owner = infos[j].owner;
+            w->app = app_for_owner(w->owner);
             w->w = (int)infos[j].width;
             w->h = (int)infos[j].height;
             if (w->w > (int)d.width - 40) w->w = (int)d.width - 40;
@@ -265,7 +296,6 @@ static void sync_windows(void) {
         w->min_h = infos[j].min_height;
         memcpy(w->title, infos[j].title, sizeof(w->title));
         w->title[63] = 0;
-        if (!w->app || w->app == 0) w->app = app_for_title(w->title);
     }
 }
 
@@ -416,10 +446,6 @@ static void sort_apps(void) {
                 int t = sorted_apps[i]; sorted_apps[i] = sorted_apps[j]; sorted_apps[j] = t;
             }
 }
-static ui_rect start_list_item(int i) {
-    ui_rect s = start_rect();
-    return (ui_rect){ s.x + 48, s.y + 16 + i * 40.0f + (float)((i + 1) / 2) * 0, 256, 40 };
-}
 
 /* ---- drawing ---------------------------------------------------------------- */
 static void draw_cursor(void) {
@@ -446,12 +472,6 @@ static void draw_cursor(void) {
     ui_image(&d.g, d.cursors.handle, (float)d.cursors.width, (float)d.cursors.height,
              (ui_rect){ shape * 32.0f, 0, 32, 32 },
              (ui_rect){ d.mouse_x - hx, d.mouse_y - hy, 32, 32 }, 0xffffffff);
-}
-
-static void draw_app_glyph(ui_gfx *g, int app, ui_rect box, ui_font *icons, int boxed) {
-    if (app < 0) { ui_icon(g, icons, ICON_APPS, box, 0xffffffff); return; }
-    if (boxed) ui_fill(g, box.x, box.y, box.w, box.h, apps[app].color);
-    ui_icon(g, icons, apps[app].icon, box, 0xffffffff);
 }
 
 static void draw_windows(uint64_t now) {
@@ -489,12 +509,12 @@ static void draw_windows(uint64_t now) {
                 ui_icon(g, i16, apps[w->app].icon, icon_box, UI_ALPHA(0xffffff, a8));
             }
             ui_text(g, f_title, fx + bx + 36, fy + bx + (TITLE_H - f_title->ascent - f_title->descent) / 2.0f,
-                    active ? UI_ALPHA(0x000000, a8) : UI_ALPHA(0x8c8c8c, a8), w->title);
+                    active ? UI_ALPHA(0x1a1a1a, a8) : UI_ALPHA(0x6e6e6e, a8), w->title);
             /* Caption buttons */
             int hover_hit = HIT_NONE;
             if (window_at(d.mouse_x, d.mouse_y, &hover_hit) != index) hover_hit = HIT_NONE;
             float right = (float)(fx + fw - bx);
-            uint32_t glyph = active ? UI_ALPHA(0x000000, a8) : UI_ALPHA(0x999999, a8);
+            uint32_t glyph = active ? UI_ALPHA(0x1a1a1a, a8) : UI_ALPHA(0x767676, a8);
             ui_rect close_r = { right - CAPTION_W, fy + bx, CAPTION_W, TITLE_H };
             ui_rect max_r = { right - CAPTION_W * 2, fy + bx, CAPTION_W, TITLE_H };
             ui_rect min_r = { right - CAPTION_W * 3, fy + bx, CAPTION_W, TITLE_H };
@@ -614,6 +634,7 @@ static void draw_taskbar(uint64_t now) {
     ui_icon(g, i16, ICON_CHEVRON_UP, (ui_rect){ right, y, 30, TASKBAR_H }, 0xffffffff);
 }
 
+static int point_in(ui_rect r);
 static void draw_start(uint64_t now) {
     ui_gfx *g = &d.g;
     if (d.start_anim <= 0.001f) return;
@@ -635,20 +656,73 @@ static void draw_start(uint64_t now) {
         if (over) ui_fill(g, r.x, r.y, r.w, r.h, 0x20ffffff);
         ui_icon(g, i20, rail_icons[i], r, UI_ALPHA(0xffffff, a));
     }
-    /* App list (alphabetical, with letter headers like Windows 10). */
-    float ly = s.y + 12;
-    char last = 0;
     d.start_hover = -1;
+    if (d.search[0]) {
+        /* Search results replace the list and tiles: best match first, as a
+         * large card, then every other app whose name matches. */
+        int hits[APP_COUNT], m = 0;
+        for (int i = 0; i < APP_COUNT; ++i)
+            if (emuru_strcasestr(apps[sorted_apps[i]].name, d.search)) hits[m++] = sorted_apps[i];
+        float x0 = s.x + 64, y0 = s.y + 24, cw = s.w - 96;
+        if (!m) {
+            char none[96];
+            snprintf(none, sizeof(none), "No apps match \"%s\"", d.search);
+            ui_text(g, f_semibold, x0, y0, UI_ALPHA(0xffffff, a), none);
+            ui_text(g, f_small, x0, y0 + 30, UI_ALPHA(0xb4b4b4, a), "Try a shorter name, like \"term\" or \"note\".");
+        } else {
+            ui_text(g, f_small, x0, y0, UI_ALPHA(0xc8c8c8, a), "Best match");
+            ui_rect best = { x0 - 8, y0 + 26, cw + 16, 84 };
+            const app_entry *app = &apps[hits[0]];
+            int over = point_in(best);
+            ui_fill(g, best.x, best.y, best.w, best.h, over ? 0x30ffffff : 0x1effffff);
+            ui_fill(g, best.x, best.y, 3, best.h, UI_ALPHA(0x4cc2ff, a));
+            ui_fill(g, best.x + 18, best.y + 14, 56, 56, UI_ALPHA(app->color, a));
+            ui_icon(g, i32, app->icon, (ui_rect){ best.x + 18, best.y + 14, 56, 56 }, UI_ALPHA(0xffffff, a));
+            ui_text(g, f_semibold, best.x + 92, best.y + 20, UI_ALPHA(0xffffff, a), app->name);
+            ui_text(g, f_small, best.x + 92, best.y + 46, UI_ALPHA(0xc8c8c8, a), "App  \xc2\xb7  press Enter to open");
+            if (over) d.start_hover = hits[0];
+            if (m > 1) ui_text(g, f_small, x0, best.y + best.h + 22, UI_ALPHA(0xc8c8c8, a), "Apps");
+            for (int i = 1; i < m; ++i) {
+                ui_rect r = { x0 - 8, best.y + best.h + 44 + (i - 1) * 40.0f, cw + 16, 40 };
+                if (r.y + r.h > s.y + s.h - 8) break;
+                const app_entry *other = &apps[hits[i]];
+                int o = point_in(r);
+                if (o) { ui_fill(g, r.x, r.y, r.w, r.h, 0x20ffffff); d.start_hover = hits[i]; }
+                ui_fill(g, r.x + 12, r.y + 4, 32, 32, UI_ALPHA(other->color, a));
+                ui_icon(g, i20, other->icon, (ui_rect){ r.x + 12, r.y + 4, 32, 32 }, UI_ALPHA(0xffffff, a));
+                ui_text_box(g, f_regular, (ui_rect){ r.x + 56, r.y, r.w - 56, r.h }, 0, UI_ALPHA(0xffffff, a), other->name);
+            }
+        }
+        ui_clip_pop(g);
+        return;
+    }
+    /* App list (alphabetical, with letter headers like Windows 10). It
+     * scrolls with the wheel inside its own clip; the edge fades out. */
+    ui_rect list = { s.x + 48, s.y + 8, 268, s.h - 16 };
+    float content = 0;
+    {
+        char prev = 0;
+        for (int i = 0; i < APP_COUNT; ++i) {
+            if (apps[sorted_apps[i]].name[0] != prev) { prev = apps[sorted_apps[i]].name[0]; content += 36; }
+            content += 40;
+        }
+    }
+    d.start_scroll_max = content + 8 > list.h ? content + 8 - list.h : 0;
+    if (d.start_scroll > d.start_scroll_max) d.start_scroll = d.start_scroll_max;
+    if (d.start_scroll < 0) d.start_scroll = 0;
+    ui_clip_push(g, list.x, list.y, list.w, list.h);
+    float ly = list.y + 4 - d.start_scroll;
+    char last = 0;
     for (int i = 0; i < APP_COUNT; ++i) {
         const app_entry *app = &apps[sorted_apps[i]];
         if (app->name[0] != last) {
             last = app->name[0];
             char letter[2] = { last, 0 };
-            ui_text(g, f_regular, s.x + 60, ly + 6, UI_ALPHA(0xffffff, a), letter);
+            ui_text_box(g, f_semibold, (ui_rect){ list.x + 12, ly, 40, 36 }, 0, UI_ALPHA(0xffffff, a), letter);
             ly += 36;
         }
-        ui_rect r = { s.x + 48, ly, 260, 40 };
-        int over = d.mouse_x >= r.x && d.mouse_x < r.x + r.w && d.mouse_y >= r.y && d.mouse_y < r.y + r.h;
+        ui_rect r = { list.x, ly, 260, 40 };
+        int over = point_in(r) && d.mouse_y >= list.y && d.mouse_y < list.y + list.h;
         if (over) { ui_fill(g, r.x, r.y, r.w, r.h, 0x20ffffff); d.start_hover = sorted_apps[i]; }
         ui_rect icon = { r.x + 12, r.y + 4, 32, 32 };
         ui_fill(g, icon.x, icon.y, 32, 32, UI_ALPHA(app->color, a));
@@ -656,6 +730,18 @@ static void draw_start(uint64_t now) {
         ui_text_box(g, f_regular, (ui_rect){ r.x + 56, r.y, r.w - 56, r.h }, 0, UI_ALPHA(0xffffff, a), app->name);
         ly += 40;
     }
+    if (d.start_scroll_max > 0) {
+        /* Fades hint at more content above/below; thin scrollbar on hover. */
+        if (d.start_scroll > 1) ui_gradient(g, list.x, list.y, list.w, 24, UI_ALPHA(0x1f1f1f, a), 0x001f1f1f);
+        if (d.start_scroll < d.start_scroll_max - 1)
+            ui_gradient(g, list.x, list.y + list.h - 32, list.w, 32, 0x001f1f1f, UI_ALPHA(0x1f1f1f, a));
+        if (point_in(list)) {
+            float th = list.h * list.h / (content + 8);
+            float ty = list.y + (list.h - th) * d.start_scroll / d.start_scroll_max;
+            ui_round(g, list.x + list.w - 6, ty + 2, 3, th - 4, 1.5f, 0x90ffffff);
+        }
+    }
+    ui_clip_pop(g);
     /* Tiles */
     ui_text(g, f_regular, s.x + 320, s.y + 18, UI_ALPHA(0xffffff, a), "Life at a glance");
     ui_text(g, f_regular, s.x + 320, s.y + 18 + 256, UI_ALPHA(0xffffff, a), "Play and explore");
@@ -667,6 +753,8 @@ static void draw_start(uint64_t now) {
         int over = d.mouse_x >= tl->x && d.mouse_x < tl->x + tl->w && d.mouse_y >= ty && d.mouse_y < ty + tl->h;
         const app_entry *app = &apps[tl->app];
         ui_fill(g, tl->x, ty, tl->w, tl->h, UI_ALPHA(app->color, a));
+        /* Bottom scrim: keeps the white label >= 4.5:1 on light tile colours. */
+        ui_gradient(g, tl->x, ty + tl->h - 34, tl->w, 34, 0x00000000, UI_ALPHA(0x000000, a * 96 / 255));
         if (over) { ui_fill(g, tl->x, ty, tl->w, tl->h, 0x20ffffff); ui_border(g, tl->x, ty, tl->w, tl->h, 2, 0x80ffffff); }
         if (tl->app == 0 && tl->w > 150) {
             /* Live tile: Harvard crest teaser */
@@ -734,6 +822,7 @@ static void post_pointer(managed *w, uint32_t kind, uint32_t code, int value) {
 
 static void toggle_start(void) {
     d.start_open = !d.start_open;
+    d.start_scroll = 0;
     d.search_focus = d.start_open;
     if (!d.start_open) d.search[0] = 0;
     d.dirty = 1;
@@ -752,8 +841,8 @@ static void activate_slot(slot *s) {
 }
 
 static void search_launch(void) {
-    for (int i = 0; i < APP_COUNT; ++i)
-        if (d.search[0] && emuru_strcasestr(apps[i].name, d.search)) { launch(i); break; }
+    for (int i = 0; i < APP_COUNT; ++i)      /* same order as the results shown in Start */
+        if (d.search[0] && emuru_strcasestr(apps[sorted_apps[i]].name, d.search)) { launch(sorted_apps[i]); break; }
     d.search[0] = 0;
     d.start_open = 0;
     d.search_focus = 0;
@@ -767,7 +856,7 @@ static void press(void) {
         if (point_in(s)) {
             if (d.start_hover >= 0) { launch(d.start_hover); toggle_start(); return; }
             tile tiles[16];
-            int n = start_tiles(tiles);
+            int n = d.search[0] ? 0 : start_tiles(tiles);
             for (int i = 0; i < n; ++i)
                 if (point_in((ui_rect){ tiles[i].x, tiles[i].y, tiles[i].w, tiles[i].h })) {
                     launch(tiles[i].app); toggle_start(); return;
@@ -989,6 +1078,10 @@ static void key(const emuru_input_event *e) {
 }
 
 static void wheel(int delta) {
+    if (d.start_open) {
+        if (point_in(start_rect())) { d.start_scroll -= delta * 48.0f; d.dirty = 1; }
+        return;
+    }
     int hit;
     int index = window_at(d.mouse_x, d.mouse_y, &hit);
     if (index >= 0 && hit == HIT_CLIENT) post_pointer(&d.windows[index], EMURU_EVENT_WHEEL, 0, delta);
@@ -1021,8 +1114,6 @@ int main(int argc, char **argv) {
     f_semibold = ui_font_get("ui-semibold", 15);
     f_title = ui_font_get("ui-regular", 14);
     f_clock = ui_font_get("ui-regular", 12);
-    f_big = ui_font_get("ui-light", 42);
-    f_tile = ui_font_get("ui-regular", 13);
     i16 = ui_font_get("icons", 16);
     i20 = ui_font_get("icons", 20);
     i24 = ui_font_get("icons", 24);
@@ -1071,15 +1162,6 @@ int main(int argc, char **argv) {
         }
         sync_windows();
         uint64_t now = emuru_time_us();
-        {   /* Another rice was chosen in Settings: hand the display over. */
-            static uint64_t last_check;
-            if (now - last_check > 1000000) {
-                last_check = now;
-                char want[48];
-                if (ui_rice_requested(want, sizeof(want)) && strcmp(want, "windows") &&
-                    ui_rice_launch(want) == 0) return 0;
-            }
-        }
         /* Start menu animation */
         float target = d.start_open ? 1.0f : 0.0f;
         if (d.start_anim != target) {
