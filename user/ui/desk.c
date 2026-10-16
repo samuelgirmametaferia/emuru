@@ -68,6 +68,49 @@ static const struct { const char *name; uint32_t code; } icon_names[] = {
     { "videocam", ICON_VIDEOCAM }, { "chat", ICON_CHAT },
 };
 
+static int query_all;
+
+int desk_query_edit(char *q, size_t cap, uint32_t code, uint32_t mods) {
+    size_t len = strlen(q);
+    if (mods & EMURU_MOD_CTRL) {
+        uint32_t letter = emuru_key_text(code, 0);
+        if (letter == 'a') { query_all = len > 0; return 1; }
+        if (letter == 'c') { if (len) ui_clipboard_put(q, len); return 1; }
+        if (letter == 'u') { q[0] = 0; query_all = 0; return 1; }
+        if (letter == 'w' || code == EMURU_KEY_BACKSPACE) {
+            if (query_all) len = 0;
+            while (len && q[len - 1] == ' ') len--;
+            while (len && q[len - 1] != ' ') len--;
+            q[len] = 0;
+            query_all = 0;
+            return 1;
+        }
+        if (letter == 'v') {
+            size_t n = 0;
+            char *clip = ui_clipboard_get(&n);
+            if (query_all) { len = 0; query_all = 0; }
+            for (size_t i = 0; clip && i < n && len + 1 < cap; ++i)
+                if (clip[i] >= 32 && clip[i] < 127) q[len++] = clip[i];
+                else if (clip[i] == '\n' || clip[i] == '\t') { if (len && q[len - 1] != ' ') q[len++] = ' '; }
+            q[len] = 0;
+            free(clip);
+            return 1;
+        }
+        return 0;
+    }
+    if (code == EMURU_KEY_BACKSPACE) {
+        if (query_all) len = 0; else if (len) len--;
+        q[len] = 0;
+        query_all = 0;
+        return 1;
+    }
+    uint32_t text = emuru_key_text(code, mods);
+    if (text < 32 || text >= 127) return 0;
+    if (query_all) { len = 0; query_all = 0; }
+    if (len + 1 < cap) { q[len] = (char)text; q[len + 1] = 0; }
+    return 1;
+}
+
 uint32_t desk_icon_named(const char *name) {
     for (size_t i = 0; i < sizeof(icon_names) / sizeof(icon_names[0]); ++i)
         if (!strcmp(icon_names[i].name, name)) return icon_names[i].code;

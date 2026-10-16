@@ -20,7 +20,6 @@
 
 #define SCROLLBACK 3000
 #define MAX_COLS 240
-#define CLIPBOARD "/home/system/.clipboard"
 
 typedef struct { uint32_t ch; uint32_t fg, bg; uint8_t bold; } cell;
 
@@ -294,12 +293,6 @@ static void shell_poll(void) {
 /* ---------------------------------------------------------------------------
  * Selection, clipboard and keyboard
  * ------------------------------------------------------------------------- */
-static void clipboard_put(const char *data, size_t n) {
-    emuru_file f;
-    if (emuru_namespace_open(emuru_root_namespace(), CLIPBOARD, EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0) return;
-    if (n) emuru_file_write(f, 0, data, n);
-    emuru_object_close(f.token);
-}
 
 static void utf8_put(char *buf, size_t *n, size_t cap, uint32_t cp) {
     if (*n + 5 > cap) return;
@@ -332,26 +325,26 @@ static void copy_selection(void) {
         for (int c = from; c < to; ++c) utf8_put(buf, &n, sizeof(buf), line[c].ch ? line[c].ch : ' ');
         if (l < l1 && n + 1 < sizeof(buf)) buf[n++] = '\n';
     }
-    clipboard_put(buf, n);
+    ui_clipboard_put(buf, n);
 }
 
 static void paste_clipboard(void) {
-    emuru_file f;
-    if (emuru_namespace_open(emuru_root_namespace(), CLIPBOARD, EMURU_OPEN_READ, &f) < 0) return;
-    char buf[1024];
-    long n = emuru_file_read(f, 0, buf, sizeof(buf));
-    emuru_object_close(f.token);
-    if (n <= 0) return;
-    char clean[1024];
+    size_t n = 0;
+    char *buf = ui_clipboard_get(&n);
+    if (!buf) return;
+    char *clean = malloc(n + 1);
+    if (!clean) { free(buf); return; }
     size_t m = 0;
-    for (long i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i) {
         unsigned char c = (unsigned char)buf[i];
         if (c == '\n' || c == '\r') { if (m && clean[m - 1] != ' ') clean[m++] = ' '; continue; }  /* a paste never submits */
         if (c >= 32 && c < 127) clean[m++] = (char)c;
         else if (c == '\t') clean[m++] = ' ';
     }
+    free(buf);
     term.scroll = 0;
     shell_send(clean, m);
+    free(clean);
 }
 
 static void on_key(const emuru_event *e) {

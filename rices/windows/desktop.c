@@ -1331,7 +1331,7 @@ static void key(const emuru_input_event *e) {
         if (!pressed) return;
         size_t len = strlen(d.search);
         if (code == EMURU_KEY_ESC) { d.start_open = 0; d.search_focus = 0; d.search[0] = 0; }
-        else if (code == EMURU_KEY_BACKSPACE && len) d.search[len - 1] = 0;
+        else if (desk_query_edit(d.search, sizeof(d.search), code, e->modifiers)) {}
         else if (code == EMURU_KEY_ENTER) search_launch();
         else {
             uint32_t text = emuru_key_text(code, e->modifiers);

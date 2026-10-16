@@ -141,21 +141,9 @@ static inline int kit_field_ex(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect r, 
     if (force_focus) app->keyboard_focus = id;
     else if (app->mouse_pressed) app->keyboard_focus = over ? id : (app->keyboard_focus == id ? 0 : app->keyboard_focus);
     int focused = app->keyboard_focus == id;
-    int result = 0;
-    if (focused) {
-        size_t length = strlen(text);
-        for (int i = 0; i < app->typed_count; ++i) {
-            uint32_t c = app->typed[i];
-            if (c >= 32 && c < 127 && length + 1 < capacity) { text[length++] = (char)c; text[length] = 0; }
-        }
-        if (app->key_pressed == EMURU_KEY_BACKSPACE && length) text[--length] = 0;
-        if (app->key_pressed == EMURU_KEY_ENTER || app->key_pressed == EMURU_KEY_KPENTER) result = 1;
-        if (app->key_pressed == EMURU_KEY_ESC) result = -1;
-    }
-    kit_box(g, r, K.bg);
-    ui_border(g, r.x, r.y, r.w, r.h, 1, focused ? K.accent : (over ? K.dim : K.border));
+    int result = 0, all = 0;
+    size_t caret = strlen(text);
     ui_rect inner = { r.x + 8, r.y, r.w - 16, r.h };
-    ui_clip_push(g, inner.x, inner.y, inner.w, inner.h);
     /* Secret fields show one dot per character and never the text. */
     char dots[3 * 64 + 1];
     const char *shown = text;
@@ -166,11 +154,32 @@ static inline int kit_field_ex(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect r, 
         shown = dots;
     }
     float tw = ui_text_width(K.body, shown);
-    float shift = tw > inner.w - 2 ? tw - (inner.w - 2) : 0;     /* keep the caret in view */
+    float shift = tw > inner.w - 2 ? tw - (inner.w - 2) : 0;     /* keep the end in view */
+    if (focused) {
+        float click = over && app->mouse_pressed ? (float)app->mouse_x - (inner.x - shift) : -1;
+        caret = ui_line_edit(app, id, text, capacity, secret, K.body, click, &all);
+        if (app->key_pressed == EMURU_KEY_ENTER || app->key_pressed == EMURU_KEY_KPENTER) result = 1;
+        if (app->key_pressed == EMURU_KEY_ESC) result = -1;
+        if (secret) {
+            size_t n = strlen(text), k = 0;
+            for (size_t i = 0; i < n && k + 3 < sizeof(dots); ++i) { dots[k++] = '\xe2'; dots[k++] = '\x80'; dots[k++] = '\xa2'; }
+            dots[k] = 0;
+        }
+        tw = ui_text_width(K.body, shown);
+        shift = tw > inner.w - 2 ? tw - (inner.w - 2) : 0;
+    }
+    size_t caret_bytes = secret ? caret * 3 : caret;
+    if (caret_bytes > strlen(shown)) caret_bytes = strlen(shown);
+    float caret_w = ui_text_width_n(K.body, shown, caret_bytes);
+    if (caret_w - shift < 0) shift = caret_w;                    /* caret moved left out of view */
+    kit_box(g, r, K.bg);
+    ui_border(g, r.x, r.y, r.w, r.h, 1, focused ? K.accent : (over ? K.dim : K.border));
+    ui_clip_push(g, inner.x, inner.y, inner.w, inner.h);
+    if (focused && all) ui_fill(g, inner.x - shift, r.y + 6, tw + 2, r.h - 12, (K.accent & 0x00ffffff) | 0x60000000);
     if (!*text && placeholder) ui_text_box(g, K.body, inner, 0, K.faint, placeholder);
     else ui_text_box(g, K.body, (ui_rect){ inner.x - shift, inner.y, inner.w + shift, inner.h }, 0, K.text, shown);
-    if (focused && ((emuru_time_us() / 530000) & 1) == 0)
-        ui_fill(g, inner.x + tw - shift + 1, r.y + 7, 1, r.h - 14, K.text);
+    if (focused && !all && ((emuru_time_us() / 530000) & 1) == 0)
+        ui_fill(g, inner.x + caret_w - shift + 1, r.y + 7, 1, r.h - 14, K.text);
     ui_clip_pop(g);
     return result;
 }

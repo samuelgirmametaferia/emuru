@@ -193,4 +193,18 @@ int ui_text_field(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect r, char *text, s
                   const char *placeholder);
 int ui_scrollbar(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect track, float *offset, float content, float view);
 
+/* ---- clipboard and line editing (shared by every app) ------------------- */
+/* The clipboard is one file every app reads and writes. get returns a malloc'd
+ * copy (caller frees) or 0 when empty. */
+int ui_clipboard_put(const char *data, size_t n);
+char *ui_clipboard_get(size_t *n);
+/* Applies this frame's keys to a focused single-line field: typing at the
+ * caret, Backspace/Delete, Left/Right/Home/End, Ctrl+Left/Right by word,
+ * Ctrl+A select all, Ctrl+C/X/V (no copy out of secret fields), Ctrl+U/W.
+ * `click_x` >= 0 places the caret at that offset into the shown text (whose
+ * glyphs are `font`; secret text is drawn as one 3-byte dot per character).
+ * Returns the caret's byte offset; *all is set while everything is selected. */
+size_t ui_line_edit(ui_app *app, uintptr_t id, char *text, size_t capacity, int secret,
+                    const ui_font *font, float click_x, int *all);
+
 #endif

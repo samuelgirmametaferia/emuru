@@ -166,23 +166,17 @@ static void press(const char *key) {
 }
 
 static void copy_result(void) {
-    emuru_file f;
-    if (emuru_namespace_open(emuru_root_namespace(), "/home/system/.clipboard",
-                             EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0) return;
-    emuru_file_write(f, 0, entry, strlen(entry));
-    emuru_object_close(f.token);
+    ui_clipboard_put(entry, strlen(entry));
 }
 static void paste_number(void) {
-    emuru_file f;
-    if (emuru_namespace_open(emuru_root_namespace(), "/home/system/.clipboard", EMURU_OPEN_READ, &f) < 0) return;
-    char buf[48] = "";
-    long n = emuru_file_read(f, 0, buf, sizeof(buf) - 1);
-    emuru_object_close(f.token);
-    if (n <= 0) return;
-    buf[n] = 0;
+    size_t n = 0;
+    char *buf = ui_clipboard_get(&n);
+    if (!buf) return;
     char *end;
     double v = strtod(buf, &end);
-    if (end == buf) return;
+    int ok = end != buf;
+    free(buf);
+    if (!ok) return;
     clear_error();
     just_equalled = 0;
     set_value(v);

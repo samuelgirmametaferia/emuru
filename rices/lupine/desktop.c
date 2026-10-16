@@ -1421,7 +1421,7 @@ static void key(const emuru_input_event *e) {
         entry all[48], shown[48];
         int m = palette_filter(all, palette_entries(all, 48), shown);
         if (code == EMURU_KEY_ESC) d.palette_open = 0;
-        else if (code == EMURU_KEY_BACKSPACE && len) { d.query[len - 1] = 0; d.palette_sel = 0; }
+        else if (desk_query_edit(d.query, sizeof(d.query), code, e->modifiers)) d.palette_sel = 0;
         else if (code == EMURU_KEY_DOWN || code == EMURU_KEY_TAB) { if (m) d.palette_sel = (d.palette_sel + 1) % m; }
         else if (code == EMURU_KEY_UP) { if (m) d.palette_sel = (d.palette_sel + m - 1) % m; }
         else if (code == EMURU_KEY_ENTER || code == EMURU_KEY_KPENTER) { if (m) run_entry(&shown[d.palette_sel]); }

@@ -33,6 +33,11 @@ typedef struct {
 int desk_apps_load(desk_app *out, int max);
 /* Icon font codepoint for a name used in manifests ("terminal", "folder"). */
 uint32_t desk_icon_named(const char *name);
+/* Search-box editing for launchers: printable keys append, Backspace deletes,
+ * Ctrl+A selects all (the next key replaces it), Ctrl+V pastes, Ctrl+C copies,
+ * Ctrl+U clears, Ctrl+W / Ctrl+Backspace delete a word. Returns 1 when the key
+ * was a text edit (the caller resets its selection), 0 to let it handle it. */
+int desk_query_edit(char *query, size_t capacity, uint32_t code, uint32_t modifiers);
 /* Launches an app with the grants it declared. Returns the pid or < 0. */
 long desk_launch(const desk_app *app, const char *arguments, emuru_process *out);
 

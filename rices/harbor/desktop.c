@@ -1057,7 +1057,7 @@ static void key(const emuru_input_event *e) {
         size_t len = strlen(d.query);
         int cols = d.query[0] ? 1 : GRID_COLS;
         if (code == EMURU_KEY_ESC) open_launcher(0);
-        else if (code == EMURU_KEY_BACKSPACE) { if (len) d.query[len - 1] = 0; d.launcher_sel = 0; }
+        else if (desk_query_edit(d.query, sizeof(d.query), code, e->modifiers)) d.launcher_sel = 0;
         else if (code == EMURU_KEY_ENTER || code == EMURU_KEY_KPENTER) launcher_run(d.launcher_sel);
         else if (code == EMURU_KEY_DOWN) { if (d.launcher_sel + cols < m) d.launcher_sel += cols; }
         else if (code == EMURU_KEY_UP) { if (d.launcher_sel - cols >= 0) d.launcher_sel -= cols; }

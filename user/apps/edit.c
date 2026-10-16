@@ -23,7 +23,6 @@
 #define STATUS_H 26
 #define SCROLL_W 12
 #define TAB_COLS 4
-#define CLIPBOARD "/home/system/.clipboard"
 #define DOCS "/home/system/Documents"
 #define KEY_F3 61                      /* evdev */
 
@@ -315,28 +314,12 @@ static int save_to(const char *p) {
 /* ---- clipboard ------------------------------------------------------------------- */
 static void copy_sel(void) {
     if (!has_sel()) return;
-    emuru_file f;
-    if (emuru_namespace_open(emuru_root_namespace(), CLIPBOARD, EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0) {
-        say("Clipboard unavailable", 0);
-        return;
-    }
-    emuru_file_write(f, 0, text + sel_a(), sel_b() - sel_a());
-    emuru_object_close(f.token);
+    if (ui_clipboard_put(text + sel_a(), sel_b() - sel_a()) < 0) say("Clipboard unavailable", 0);
 }
 static void paste(void) {
-    emuru_file f;
-    if (emuru_namespace_open(emuru_root_namespace(), CLIPBOARD, EMURU_OPEN_READ, &f) < 0) return;
-    size_t cap = 65536, n = 0;
-    char *buf = malloc(cap);
-    for (;;) {
-        long r = emuru_file_read(f, n, buf + n, cap - n);
-        if (r <= 0) break;
-        n += (size_t)r;
-        if (n < cap) break;
-        cap *= 2;
-        buf = realloc(buf, cap);
-    }
-    emuru_object_close(f.token);
+    size_t n = 0;
+    char *buf = ui_clipboard_get(&n);
+    if (!buf) return;
     size_t w = 0;
     for (size_t i = 0; i < n; ++i) if (buf[i] != '\r') buf[w++] = buf[i];
     if (w) { end_group(); replace_selection(buf, w, 0); }

@@ -17,7 +17,6 @@
 #define STATUS_H 24
 #define SCROLL_W 12
 #define MARGIN 16
-#define CLIPBOARD "/home/system/.clipboard"
 #define DOCS "/home/system/Documents"
 
 static ui_app app;
@@ -261,19 +260,12 @@ static void autosave_on_exit(void) {
 
 static void copy_selection(void) {
     if (!has_selection()) return;
-    emuru_file file;
-    if (emuru_namespace_open(emuru_root_namespace(), CLIPBOARD,
-                             EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &file) < 0) return;
-    emuru_file_write(file, 0, text + sel_start(), sel_end() - sel_start());
-    emuru_object_close(file.token);
+    ui_clipboard_put(text + sel_start(), sel_end() - sel_start());
 }
 static void paste(void) {
-    emuru_file file;
-    if (emuru_namespace_open(emuru_root_namespace(), CLIPBOARD, EMURU_OPEN_READ, &file) < 0) return;
-    static char buffer[65536];
-    long n = emuru_file_read(file, 0, buffer, sizeof(buffer));
-    emuru_object_close(file.token);
-    if (n > 0) { end_group(); insert(buffer, (size_t)n); end_group(); }
+    size_t n = 0;
+    char *buffer = ui_clipboard_get(&n);
+    if (buffer) { end_group(); insert(buffer, n); end_group(); free(buffer); }
 }
 
 /* ---- layout ------------------------------------------------------------------ */
