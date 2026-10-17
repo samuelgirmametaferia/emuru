@@ -179,6 +179,14 @@ int desk_galaxy_points(void);
 void desk_galaxy_draw(desk_galaxy *gx, ui_gfx *g, float x, float y, float w, float h, float target_w, float target_h,
                       float time_s, float yaw, float tilt, float zoom);
 #define DESK_LIVE_GALAXY "live:galaxy"
+#define DESK_LIVE_AURORA "live:aurora"
+/* Live wallpapers ("live:galaxy", "live:aurora"; aurora.c): draws the one
+ * `wallpaper` names into [x,y,w,h] of a target_w x target_h target and
+ * returns 1; returns 0 for an ordinary wallpaper or when the GPU cannot run
+ * it (software rendering). Resources are built on first use. */
+int desk_live_is(const char *wallpaper);
+int desk_live_draw(const char *wallpaper, ui_gfx *g, float x, float y, float w, float h, float target_w,
+                   float target_h, uint64_t now_us);
 
 /* ---- lock screen -------------------------------------------------------- */
 typedef struct {

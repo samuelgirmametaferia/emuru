@@ -36,6 +36,7 @@ static const char *wall_name(const char *path, char *out, size_t n) {
 static void show(const desk_settings *s, int json) {
     char wall[64];
     if (!strcmp(s->wallpaper, DESK_LIVE_GALAXY)) snprintf(wall, sizeof(wall), "galaxy (live)");
+    else if (!strcmp(s->wallpaper, DESK_LIVE_AURORA)) snprintf(wall, sizeof(wall), "aurora (live)");
     else if (s->wallpaper[0]) wall_name(s->wallpaper, wall, sizeof(wall)); else snprintf(wall, sizeof(wall), "default");
     if (json) {
         printf("{\"wallpaper\": \"%s\", \"wallpaper_path\": \"%s\", \"widgets\": [", wall, s->wallpaper);
@@ -74,6 +75,7 @@ int main(int argc, char **argv) {
         long n = emuru_namespace_list(emuru_root_namespace(), "/system/assets", e, 64);
         for (long i = 0; i < n; ++i) if (!strncmp(e[i].name, "wall-", 5)) { char w[64]; puts(wall_name(e[i].name, w, sizeof(w))); }
         puts("galaxy (live, drawn on the GPU)");
+        puts("aurora (live, drawn on the GPU)");
         return 0;
     }
     if (argc < 3) { fputs(usage, stderr); return 2; }
@@ -81,6 +83,7 @@ int main(int argc, char **argv) {
     if (!strcmp(what, "wallpaper")) {
         if (!strcmp(value, "default") || !strcmp(value, "none")) s.wallpaper[0] = 0;
         else if (!strcmp(value, "galaxy") || !strcmp(value, "live")) snprintf(s.wallpaper, sizeof(s.wallpaper), "%s", DESK_LIVE_GALAXY);
+        else if (!strcmp(value, "aurora")) snprintf(s.wallpaper, sizeof(s.wallpaper), "%s", DESK_LIVE_AURORA);
         else if (value[0] == '/' || strchr(value, '.')) {
             char abs[CU_PATH];
             if (cu_resolve(value, abs, sizeof(abs)) || cu_stat(abs, 0) != 2) { cu_error("desk", "%s: no such image", value); return 1; }

@@ -512,7 +512,7 @@ int desk_menu_key(desk_menu *m, uint32_t code) {
 enum {
     ID_APP = DESK_ID_BASE, ID_WIDGET = DESK_ID_BASE + 100, ID_WALL_OWN = DESK_ID_BASE + 199,
     ID_WALL = DESK_ID_BASE + 200, ID_RICE = DESK_ID_BASE + 300, ID_LOCK = DESK_ID_BASE + 400,
-    ID_REBOOT, ID_OFF, ID_SETTINGS, ID_CURSOR, ID_PAGE_WIDGETS, ID_PAGE_WALL, ID_PAGE_RICE, ID_PAGE_POWER, ID_WALL_LIVE,
+    ID_REBOOT, ID_OFF, ID_SETTINGS, ID_CURSOR, ID_PAGE_WIDGETS, ID_PAGE_WALL, ID_PAGE_RICE, ID_PAGE_POWER, ID_WALL_LIVE, ID_WALL_AURORA,
     ID_END
 };
 static const char *rice_list[] = { "lupine", "harbor", "windows" };
@@ -551,6 +551,7 @@ void desk_menu_page(desk_menu *m, int page, const desk_app *apps, int app_count,
         snprintf(m->title, sizeof(m->title), "Wallpaper");
         desk_menu_add(m, ID_WALL_OWN, rice->own_wallpaper, 0, 0)->checked = !s->wallpaper[0];
         desk_menu_add(m, ID_WALL_LIVE, "Galaxy (live)", 0, 0)->checked = !strcmp(s->wallpaper, DESK_LIVE_GALAXY);
+        desk_menu_add(m, ID_WALL_AURORA, "Aurora (live)", 0, 0)->checked = !strcmp(s->wallpaper, DESK_LIVE_AURORA);
         scan_walls();
         for (int i = 0; i < wall_total; ++i) {
             char label[48], path[96];
@@ -604,9 +605,10 @@ int desk_menu_act(int id, desk_settings *s, const desk_app *apps, int app_count,
         out->page = DESK_PAGE_WIDGETS;
         return 1;
     }
-    if (id == ID_WALL_OWN || id == ID_WALL_LIVE || (id >= ID_WALL && id < ID_WALL + wall_total)) {
+    if (id == ID_WALL_OWN || id == ID_WALL_LIVE || id == ID_WALL_AURORA || (id >= ID_WALL && id < ID_WALL + wall_total)) {
         if (id == ID_WALL_OWN) s->wallpaper[0] = 0;
         else if (id == ID_WALL_LIVE) snprintf(s->wallpaper, sizeof(s->wallpaper), "%s", DESK_LIVE_GALAXY);
+        else if (id == ID_WALL_AURORA) snprintf(s->wallpaper, sizeof(s->wallpaper), "%s", DESK_LIVE_AURORA);
         else snprintf(s->wallpaper, sizeof(s->wallpaper), "/system/assets/%s", wall_names[id - ID_WALL]);
         desk_settings_save(s);
         out->kind = DESK_ACT_PAGE;

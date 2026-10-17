@@ -120,7 +120,6 @@ static struct {
     rl_image_info wallpaper;
     char wallpaper_path[128];
     int cursor_dark;
-    desk_galaxy *galaxy;      /* live wallpaper, when chosen */
     float power_x;            /* left edge of the power chip */
     float clock_x0, clock_x1; /* date and time in the bar: opens Calendar */
     int menu_window;          /* window a title-bar menu acts on */
@@ -656,7 +655,7 @@ static void apply_settings(void) {
     if (strcmp(d.wallpaper_path, d.settings.wallpaper)) {
         if (d.wallpaper.handle) { rl_destroy(d.wallpaper.handle); memset(&d.wallpaper, 0, sizeof(d.wallpaper)); }
         snprintf(d.wallpaper_path, sizeof(d.wallpaper_path), "%s", d.settings.wallpaper);
-        if (!strcmp(d.wallpaper_path, DESK_LIVE_GALAXY)) d.galaxy = desk_galaxy_create();
+        if (desk_live_is(d.wallpaper_path)) {}   /* drawn by desk_live_draw */
         else if (d.wallpaper_path[0] && load_image(d.wallpaper_path, &d.wallpaper, 0) < 0) memset(&d.wallpaper, 0, sizeof(d.wallpaper));
     }
     if (d.cursor_dark != d.settings.cursor_dark || !d.cursors.handle) {
@@ -789,10 +788,7 @@ static void draw_background(uint64_t now) {
     ui_gfx *g = &d.g;
     int W = (int)d.width, H = (int)d.height;
     unsigned widgets = d.settings.widgets;
-    if (d.galaxy && !strcmp(d.wallpaper_path, DESK_LIVE_GALAXY)) {
-        ui_gradient(g, 0, BAR_H, (float)W, (float)(H - BAR_H), 0xff05060c, 0xff020205);
-        desk_galaxy_draw(d.galaxy, g, 0, BAR_H, (float)W, (float)(H - BAR_H), (float)W, (float)H,
-                         now / 1e6f * 0.6f, now / 1e6f * 0.015f, 1.05f, 1.15f);
+    if (desk_live_draw(d.wallpaper_path, g, 0, BAR_H, (float)W, (float)(H - BAR_H), (float)W, (float)H, now)) {
         d.dirty = 1;          /* a live wallpaper animates */
         goto readout;
     }
@@ -869,7 +865,7 @@ readout:;
     if (!(widgets & (DESK_W_CLOCK | DESK_W_STATS | DESK_W_KEYS))) return;
     if (!pitch) y0 = floorf(H - info_h - 96);         /* no hero: the readout sits low, like a caption */
     /* Panel behind the readout keeps it legible on any wallpaper. */
-    if (d.wallpaper.handle || d.galaxy) {
+    if (d.wallpaper.handle || desk_live_is(d.wallpaper_path)) {
         ui_shadow(g, x0 - 28, y0 - 30, bw + 56, info_h + 52, 0, 30, 0x60000000);
         ui_fill(g, x0 - 28, y0 - 30, bw + 56, info_h + 52, 0xc80f1216);
     }

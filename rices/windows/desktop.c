@@ -113,7 +113,6 @@ static struct {
     int cursor_dark, menu_window, menu_slot_app;
     float user_x;
     float clock_x0, clock_x1;   /* taskbar clock: opens Calendar */
-    desk_galaxy *galaxy;
 } d;
 
 static const desk_rice_info windows_info = { "windows", "Bloom (default)", DESK_W_BAR_STATS, 0 };
@@ -922,7 +921,7 @@ static void apply_settings(void) {
         d.wallpaper = d.bloom;
         snprintf(d.wallpaper_path, sizeof(d.wallpaper_path), "%s", d.settings.wallpaper);
         rl_image_info chosen;
-        if (!strcmp(d.wallpaper_path, DESK_LIVE_GALAXY)) d.galaxy = desk_galaxy_create();
+        if (desk_live_is(d.wallpaper_path)) {}   /* drawn by desk_live_draw */
         else if (d.wallpaper_path[0] && load_image(d.wallpaper_path, &chosen, 0) == 0) d.wallpaper = chosen;
     }
     if (d.cursor_dark != d.settings.cursor_dark || !d.cursors.handle) {
@@ -1011,10 +1010,7 @@ static void render(void) {
     uint64_t now = emuru_time_us();
     ui_gfx *g = &d.g;
     ui_gfx_begin(g, d.display, d.width, d.height, 1, 0xff0a2a5a);
-    if (d.galaxy && !strcmp(d.wallpaper_path, DESK_LIVE_GALAXY)) {
-        ui_gradient(g, 0, 0, (float)d.width, (float)d.height, 0xff05060c, 0xff020205);
-        desk_galaxy_draw(d.galaxy, g, 0, 0, (float)d.width, (float)work_height(), (float)d.width, (float)d.height,
-                         now / 1e6f * 0.6f, now / 1e6f * 0.015f, 1.05f, 1.15f);
+    if (desk_live_draw(d.wallpaper_path, g, 0, 0, (float)d.width, (float)work_height(), (float)d.width, (float)d.height, now)) {
         d.dirty = 1;
     } else if (d.wallpaper.handle)
         ui_image(g, d.wallpaper.handle, (float)d.wallpaper.width, (float)d.wallpaper.height,
