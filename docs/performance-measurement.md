@@ -6,6 +6,27 @@ are deliberately not acceptance criteria. The binary format is versioned and
 exported by a capability-checked Ark trace operation; tracing itself performs
 only fixed-size writes to per-CPU rings.
 
+
+## CPU time per process
+
+Every context switch passes through `process::set_current`, which charges the
+TSC cycles since the previous switch on that CPU to the process leaving it (a
+lock-free table keyed by process handle, safe inside the switch path).
+`emuru_process_info.cpu_us` carries the total; `top` and Task Manager show the
+share of one processor since their previous sample.
+
+Measured idle (Lupine, one terminal, 5 s sample, KVM), October 2026:
+
+| | before | after |
+|---|---|---|
+| desktop | 3.9% | 0.3% |
+| terminal | 3.7% | 0.1% |
+| sh | 3.6% | 0.6% |
+| whole machine | 11.5% | 1.4% |
+
+The fixes: the terminal polls shell output with `app->poll` instead of
+redrawing at 20 Hz, and sh's idle polling backs off from 1.5 ms to 16 ms.
+
 ## Capture and report
 
 In the shell (the `trace` tool needs the trace-read right, which pid 1 hands down to shells and the shell grants only to `trace`):
