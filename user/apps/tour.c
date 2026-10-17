@@ -122,7 +122,7 @@ static void demo(int which) {
                  "%u CPUs online, %llu MiB of %llu MiB memory free, %u processes running\n"
                  "graphics: Rayleigh on %s, %u x %u\n"
                  "%d apps installed, each declaring its own name, icon and permissions\n"
-                 "kernel: about 43,000 lines of Rust; userland: about 25,000 lines of C",
+                 "kernel: about 43,000 lines of Rust; userland: about 27,000 lines of C",
                  s.cpus, (unsigned long long)(s.memory_free >> 20), (unsigned long long)(s.memory_total >> 20),
                  s.processes, d.backend == RL_BACKEND_GPU ? "the host GPU (VirGL)" : "the CPU", d.display_width,
                  d.display_height, napps);

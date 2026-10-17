@@ -12,7 +12,7 @@ A demonstration you can rehearse. Every command below was run, in this order, on
 
 Press **Super**, type `tour`, press **Enter**. On the first page, press **Show the machine**.
 
-> "Emuru is an operating system I wrote from scratch. The kernel is about 43,000 lines of Rust; the C library, shell, tools and desktops are another 25,000. Nothing here comes from Linux."
+> "Emuru is an operating system I wrote from scratch. The kernel is about 43,000 lines of Rust; the C library, shell, tools, apps and desktops are another 27,000. Nothing here comes from Linux."
 
 ## 0:20 – No root (40 s)
 
