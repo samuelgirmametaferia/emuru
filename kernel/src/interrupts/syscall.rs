@@ -816,7 +816,13 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 };
                 if let Err(error) = crate::init::spawn(parent, &mut request) {
                     crate::serial_log!("spawn rejected: {}", error);
-                    ctx.rax = ERR_INVALID_ARGUMENT;
+                    // A right the parent does not hold is a permission error,
+                    // so callers can attenuate (drop it) and retry.
+                    ctx.rax = if error.contains("denied") || error.contains("outside authorized") {
+                        ERR_PERMISSION
+                    } else {
+                        ERR_INVALID_ARGUMENT
+                    };
                     return;
                 }
                 core::ptr::write_unaligned(

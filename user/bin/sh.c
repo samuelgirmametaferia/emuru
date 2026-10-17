@@ -714,6 +714,9 @@ static unsigned grants_for(const char *abs, const char *name) {
         if (env->input) g |= EMURU_GRANT_INPUT;
         g |= EMURU_GRANT_LAUNCHER;
         if (env->ark) g |= EMURU_GRANT_ARK;
+        /* The launcher passes trace only to apps whose manifest declares it
+         * (Scope); libc drops it if this shell was not given it. */
+        if (env->ark && !strcmp(name, "app")) g |= EMURU_GRANT_TRACE;
     }
     return g;
 }
