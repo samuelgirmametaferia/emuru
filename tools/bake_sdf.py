@@ -70,7 +70,7 @@ ICON_NAMES = [
     "palette", "brush", "photo_library", "videocam", "pause", "play_arrow", "skip_next",
     "skip_previous", "check", "expand_more", "chat_bubble", "web", "dashboard", "hub", "lan",
     "microchip", "thermostat", "lightbulb", "bolt", "timeline", "monitor_heart", "terminal",
-    "cpu", "pest_control", "sensors", "schema", "account_tree", "stacks", "database",
+    "cpu", "pest_control", "schedule", "timer", "sensors", "schema", "account_tree", "stacks", "database",
 ]
 
 

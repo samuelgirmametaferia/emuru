@@ -2,7 +2,7 @@
 name=Clock
 command=clock
 exec=/system/apps/clock
-icon=speed
+icon=clock
 color=2a6f8f
 category=utility
 description=The time, a stopwatch with laps, and a countdown timer

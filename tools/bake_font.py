@@ -44,7 +44,7 @@ ICON_NAMES = [
     "chevron_right", "keyboard_arrow_up", "notifications", "chat", "image", "music_note",
     "desktop_windows", "apps", "info", "memory", "speed", "save", "add", "refresh", "delete",
     "content_copy", "lock", "language", "storage", "developer_board", "sports_esports",
-    "palette", "brush", "photo_library", "videocam", "pause", "play_arrow", "skip_next",
+    "palette", "brush", "schedule", "timer", "photo_library", "videocam", "pause", "play_arrow", "skip_next",
     "skip_previous", "check", "expand_more", "chat_bubble", "web", "dashboard",
 ]
 
