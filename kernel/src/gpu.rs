@@ -619,7 +619,7 @@ pub fn adapter_info() -> Option<GpuAdapterInfo> {
     })
 }
 
-pub fn note_software_submission() {
+pub fn note_frame_presented() {
     if let Some(controller) = CONTROLLER.lock().as_mut() {
         controller.completed_frames = controller.completed_frames.saturating_add(1);
     }

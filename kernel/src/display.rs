@@ -490,7 +490,7 @@ pub fn recompose_scene(x: i32, y: i32, width: u32, height: u32) -> Result<(), &'
         .ok_or("display: scene damage is outside output")?;
     display.damage(rect);
     display.present();
-    crate::gpu::note_software_submission();
+    crate::gpu::note_frame_presented();
     Ok(())
 }
 
@@ -502,7 +502,7 @@ fn render_validated_frame(frame_id: u32, commands: &[Command], bytes: &[u8]) {
     if !crate::gpu::has_visible_surfaces() {
         if let Some(fills) = display.gpu_fills(commands, bytes) {
             if crate::driver::virtio_gpu::render_fills(&fills).is_ok_and(|used| used) {
-                crate::gpu::note_software_submission();
+                crate::gpu::note_frame_presented();
                 let _ = frame_id;
                 return;
             }
@@ -512,7 +512,7 @@ fn render_validated_frame(frame_id: u32, commands: &[Command], bytes: &[u8]) {
         display.execute(command, bytes);
     }
     display.present();
-    crate::gpu::note_software_submission();
+    crate::gpu::note_frame_presented();
     let _ = frame_id;
 }
 

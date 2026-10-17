@@ -1807,6 +1807,8 @@ fn display_present(state: &mut State, pid: u64) -> Result<(), u64> {
             if PRESENT_FENCE {
                 vgpu::rl_submit(state.context_id(pid), &[cmd0(0, 0, 0)], true).map_err(|_| ERR_FAULT)?;
             }
+            // Frame telemetry (fps, Settings) counts GPU presents too.
+            crate::gpu::note_frame_presented();
         }
         BACKEND_SOFTWARE => {
             let image = state.images.get(&state.display_image).ok_or(ERR_INVALID)?;
