@@ -70,7 +70,9 @@ int main(int argc, char **argv) {
         printf("%s%6s %6s %6s %9s  %s%s\n", color ? CU_BOLD : "", "PID", "PPID", "CPU%", "TIME", "COMMAND",
                color ? CU_RESET : "");
         int shown = 0;
-        for (long k = 0; k < n && shown < cu_lines() - 5; ++k, ++shown) {
+        /* A terminal shows what fits; a file or pipe gets every process. */
+        int room = color ? cu_lines() - 5 : MAXP;
+        for (long k = 0; k < n && shown < room; ++k, ++shown) {
             long i = order[k];
             uint64_t cs = list[i].cpu_us / 10000;          /* centiseconds */
             char time_text[24];
