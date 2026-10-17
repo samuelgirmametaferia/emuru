@@ -549,9 +549,9 @@ static void draw_windows(uint64_t now) {
             ui_text_box(g, f_title, (ui_rect){ tx, fy, tw + 2, TITLE_H - 1 }, 0, fade(active ? C_INK : C_INK3, a8), title);
             ui_clip_pop(g);
             /* Caption controls: three 14 px dots on one baseline. Neutral at
-             * rest; when the pointer is over the title bar they take their
-             * colours (close, zoom, minimise) and the hovered one shows its
-             * glyph, so the bar stays calm until you reach for it. */
+             * rest on inactive windows; the focused window shows its colours
+             * (close, zoom, minimise) and the title bar under the pointer
+             * shows every glyph. */
             int hover_hit = HIT_NONE;
             if (window_at(d.mouse_x, d.mouse_y, &hover_hit) != index) hover_hit = HIT_NONE;
             int over_bar = hover_hit == HIT_TITLE || hover_hit == HIT_CLOSE || hover_hit == HIT_MAX || hover_hit == HIT_MIN;
@@ -562,12 +562,14 @@ static void draw_windows(uint64_t now) {
                 r.y += lift;
                 int resizable = (w->flags & EMURU_WINDOW_RESIZABLE) != 0;
                 float cx = r.x + r.w * 0.5f, cyy = r.y + r.h * 0.5f;
-                uint32_t fill = active ? 0xffd3d9e0 : 0xffe1e5ea;
-                if (over_bar && (b != 1 || resizable)) fill = colors[b];
+                /* The focused window wears its colours; others stay grey.
+                 * Reaching for the bar shows what each one does. */
+                int usable = b != 1 || resizable;
+                uint32_t fill = (active || over_bar) && usable ? colors[b] : 0xffd3d9e0;
                 if (hover_hit == hits[b] && d.buttons) fill = kit_darken(fill);
                 ui_circle(g, cx, cyy, 7.5f, fade(0x221b2a4a, a8));
                 ui_circle(g, cx, cyy, 7.0f, fade(fill, a8));
-                if (hover_hit == hits[b] && (b != 1 || resizable)) {
+                if (over_bar && usable) {
                     uint32_t icon = b == 0 ? ICON_CLOSE : b == 1 ? (w->maximized ? ICON_RESTORE : ICON_MAXIMIZE) : ICON_MINIMIZE;
                     ui_icon(g, ui_font_get("icons", 11), icon, (ui_rect){ cx - 7, cyy - 7, 14, 14 }, fade(0xcc000000u, a8));
                 }
