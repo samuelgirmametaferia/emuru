@@ -1472,6 +1472,8 @@ int main(int argc, char **argv) {
         }
         if (now - last_reap > 500000) { reap_children(); last_reap = now; }
         if (desk_settings_poll(&d.settings, 0, now)) apply_settings();
+        desk_note note;
+        if (desk_notify_poll(&note, now >= d.toast_until, now)) toast(note.title[0] ? note.title : note.app, note.body);
         if (now - last_clock > 1000000) { last_clock = now; d.dirty = 1; }
         if (d.search_focus) d.dirty = 1;
         if (d.dirty) {

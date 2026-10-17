@@ -1228,6 +1228,8 @@ int main(int argc, char **argv) {
         if (d.launcher_open) d.dirty = 1;       /* caret blink */
         if (now - last_reap > 500000) { reap_children(); last_reap = now; }
         if (desk_settings_poll(&d.settings, HARBOR_WIDGETS, now)) apply_settings();
+        desk_note note;
+        if (desk_notify_poll(&note, now >= d.toast_until, now)) toast(note.title[0] ? note.title : note.app, note.body);
         if (now - last_clock > 1000000) { last_clock = now; emuru_system_query(&d.sys); d.dirty = 1; }
         if (d.dirty && now - last_paint >= 15000) {
             last_paint = now;

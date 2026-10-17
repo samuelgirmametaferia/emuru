@@ -108,13 +108,24 @@ static void draw_stopwatch(ui_app *a, ui_gfx *g, float w, float h) {
     a->animating = sw_running;
 }
 
+/* Runs every frame on every tab (and while hidden), so the timer ends on
+ * time and announces itself wherever the window is. */
+static void timer_tick(void) {
+    if (!tm_running) return;
+    uint64_t now = emuru_time_us();
+    tm_left = tm_end > now ? tm_end - now : 0;
+    if (tm_left) return;
+    tm_running = 0;
+    tm_done = 1;
+    char body[48];
+    uint64_t minutes = tm_total / 60000000ull;
+    snprintf(body, sizeof(body), "Your %llu min timer is done", (unsigned long long)(minutes ? minutes : 1));
+    ui_notify("Clock", "Time's up", body);
+}
+
 static void draw_timer(ui_app *a, ui_gfx *g, float w, float h) {
     (void)h;
     uint64_t now = emuru_time_us();
-    if (tm_running) {
-        tm_left = tm_end > now ? tm_end - now : 0;
-        if (!tm_left) { tm_running = 0; tm_done = 1; }
-    }
     float r = 120, cx = w * 0.5f, cy = TAB_H + 40 + r;
     float progress = tm_total ? (float)tm_left / (float)tm_total : 0;
     /* A ring that empties as time runs out. */
@@ -155,6 +166,7 @@ static void draw_timer(ui_app *a, ui_gfx *g, float w, float h) {
 
 static void draw(ui_app *a, ui_gfx *g) {
     float w = (float)a->width, h = (float)a->height;
+    timer_tick();
     ui_fill(g, 0, 0, w, h, K.bg);
     ui_fill(g, 0, 0, w, TAB_H, K.panel);
     ui_fill(g, 0, TAB_H - 1, w, 1, K.border);
@@ -174,6 +186,7 @@ static void draw(ui_app *a, ui_gfx *g) {
     else draw_timer(a, g, w, h);
     /* A finished timer keeps signalling from any tab. */
     if (tm_done && tab != 2) a->redraw_interval_us = 400000;
+    if (tm_running && tab != 2) a->redraw_interval_us = 250000;
 }
 
 static void event(ui_app *a, const emuru_event *e) {

@@ -86,6 +86,7 @@ time env lscpu lspci fetch neofetch capabilities`.
 Emuru:
 - `ark`: authority (see [ark.md](ark.md)).
 - `desk`: wallpaper, widgets, cursor, workspaces and click behaviour, live in every rice.
+- `notify TITLE [BODY]`: shows a notification on the desktop (every rice shows it as a toast; several in a row queue). Apps post the same way with `ui_notify()`; Clock uses it when a timer ends. Example: `fsck && notify fsck clean`.
 - `app`: the app registry (`app`, `app info NAME`, `app open NAME`). Apps declare the file types they open in their manifest (`opens=ppm`); `app for PATH` names the app for a file and `app file PATH` opens it there, with the grants that app declares. Files uses the same lookup.
 - `rice`: list and switch desktops.
 - `gpu`: Rayleigh device and live rates.

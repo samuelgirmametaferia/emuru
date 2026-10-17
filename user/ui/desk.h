@@ -87,6 +87,15 @@ const char *desk_cursor_path(const desk_settings *s);
 typedef struct { int target; uint64_t at_us; int x, y; } desk_tapper;
 int desk_tap(desk_tapper *t, int target, int x, int y, uint64_t now_us, int double_click_ms);
 
+/* ---- notifications -------------------------------------------------------- */
+/* Apps post with ui_notify(); the shell with `notify`. A desktop calls this
+ * every frame: it looks in the inbox at most every 400 ms and, when `idle`
+ * (no toast showing), hands back the oldest note and removes it, so a burst
+ * is shown one after another rather than overwritten. */
+#define DESK_NOTIFY_DIR "/home/system/.notifications"
+typedef struct { char title[64]; char body[160]; char app[32]; } desk_note;
+int desk_notify_poll(desk_note *out, int idle, uint64_t now_us);
+
 /* ---- power and session -------------------------------------------------- */
 enum { DESK_POWER_OFF = 1, DESK_POWER_REBOOT = 2 };
 /* Asks the broker; `why` receives its answer when it says no. */

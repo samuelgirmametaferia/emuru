@@ -197,6 +197,10 @@ int ui_scrollbar(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect track, float *off
 /* The clipboard is one file every app reads and writes. get returns a malloc'd
  * copy (caller frees) or 0 when empty. */
 int ui_clipboard_put(const char *data, size_t n);
+/* Posts a notification every desktop shows as a toast (one small file in
+ * /home/system/.notifications; the desktop removes it once shown). Needs the
+ * files-write grant. Returns 0 on success. */
+int ui_notify(const char *app, const char *title, const char *body);
 char *ui_clipboard_get(size_t *n);
 /* Applies this frame's keys to a focused single-line field: typing at the
  * caret, Backspace/Delete, Left/Right/Home/End, Ctrl+Left/Right by word,

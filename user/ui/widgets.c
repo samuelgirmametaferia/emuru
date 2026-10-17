@@ -1,4 +1,5 @@
 #include "ui.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <emuru/object.h>
@@ -12,6 +13,24 @@ int ui_clipboard_put(const char *data, size_t n) {
     long w = n ? emuru_file_write(f, 0, data, n) : 0;
     emuru_object_close(f.token);
     return w == (long)n ? 0 : -1;
+}
+
+int ui_notify(const char *app, const char *title, const char *body) {
+    static unsigned sequence;
+    char path[96], text[512];
+    emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/.notifications");
+    /* Zero-padded time first, so names sort in posting order. */
+    snprintf(path, sizeof(path), "/home/system/.notifications/%020llu-%u.txt",
+             (unsigned long long)emuru_time_us(), sequence++);
+    int n = snprintf(text, sizeof(text), "%s\n%s\n%s\n", title ? title : "", body ? body : "", app ? app : "");
+    if (n < 0) return -1;
+    if (n >= (int)sizeof(text)) n = (int)sizeof(text) - 1;
+    emuru_file f;
+    if (emuru_namespace_open(emuru_root_namespace(), path, EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0)
+        return -1;
+    long w = emuru_file_write(f, 0, text, (size_t)n);
+    emuru_object_close(f.token);
+    return w == n ? 0 : -1;
 }
 
 char *ui_clipboard_get(size_t *out_n) {

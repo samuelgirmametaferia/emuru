@@ -68,6 +68,50 @@ static const struct { const char *name; uint32_t code; } icon_names[] = {
     { "videocam", ICON_VIDEOCAM }, { "chat", ICON_CHAT }, { "clock", ICON_SCHEDULE },
 };
 
+int desk_notify_poll(desk_note *out, int idle, uint64_t now_us) {
+    static uint64_t last;
+    if (!idle || now_us - last < 400000) return 0;
+    last = now_us;
+    static emuru_entry entries[64];
+    long n = emuru_namespace_list(emuru_root_namespace(), DESK_NOTIFY_DIR, entries, 64);
+    int oldest = -1;
+    for (long i = 0; i < n; ++i) {
+        if (entries[i].kind != EMURU_ENTRY_FILE) continue;
+        if (!entries[i].size) {
+            /* Created but not yet written (a note is one write, so it is
+             * either empty or whole). Only a writer that died leaves one
+             * empty for long; names start with the posting time. */
+            unsigned long long posted = strtoull(entries[i].name, 0, 10);
+            if (posted && now_us > posted + 10000000ull) {
+                char stale[200];
+                snprintf(stale, sizeof(stale), "%s/%s", DESK_NOTIFY_DIR, entries[i].name);
+                emuru_namespace_delete(emuru_root_namespace(), stale);
+            }
+            continue;
+        }
+        if (oldest < 0 || strcmp(entries[i].name, entries[oldest].name) < 0) oldest = (int)i;
+    }
+    if (oldest < 0) return 0;
+    char path[200];
+    snprintf(path, sizeof(path), "%s/%s", DESK_NOTIFY_DIR, entries[oldest].name);
+    char *text = read_text(path, 0);
+    emuru_namespace_delete(emuru_root_namespace(), path);
+    if (!text) return 0;
+    memset(out, 0, sizeof(*out));
+    char *fields[3] = { 0, 0, 0 };
+    char *p = text;
+    for (int k = 0; k < 3 && p; ++k) {
+        fields[k] = p;
+        char *nl = strchr(p, '\n');
+        if (nl) { *nl = 0; p = nl + 1; } else p = 0;
+    }
+    snprintf(out->title, sizeof(out->title), "%s", fields[0] ? fields[0] : "");
+    snprintf(out->body, sizeof(out->body), "%s", fields[1] ? fields[1] : "");
+    snprintf(out->app, sizeof(out->app), "%s", fields[2] ? fields[2] : "");
+    free(text);
+    return out->title[0] || out->body[0];
+}
+
 static int query_all;
 
 int desk_query_edit(char *q, size_t cap, uint32_t code, uint32_t mods) {

@@ -1574,6 +1574,8 @@ int main(int argc, char **argv) {
         uint64_t now = emuru_time_us();
         if (now - last_reap > 500000) { reap_children(); last_reap = now; }
         if (desk_settings_poll(&d.settings, LUPINE_WIDGETS, now)) apply_settings();
+        desk_note note;
+        if (desk_notify_poll(&note, now >= d.toast_until, now)) toast(note.title[0] ? note.title : note.app, note.body);
         if (now - last_clock > 1000000) {
             last_clock = now;
             emuru_system_query(&d.sys);

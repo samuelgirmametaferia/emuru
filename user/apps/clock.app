@@ -7,4 +7,4 @@ color=2a6f8f
 category=utility
 description=The time, a stopwatch with laps, and a countdown timer
 keywords=time,stopwatch,timer,alarm
-grants=
+grants=files-write
