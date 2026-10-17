@@ -80,6 +80,21 @@ static int load(int index) {
     }
     unsigned char head[64];
     long got = emuru_file_read(f, 0, head, sizeof(head));
+    if (got >= 12 && (!memcmp(head, "EIMG", 4) || !memcmp(head, "qoif", 4))) {
+        emuru_object_close(f.token);
+        int qoi = !memcmp(head, "qoif", 4);
+        if (ui_image_read(path, &image, 0, 0, 8192)) {
+            snprintf(status, sizeof(status), "Cannot read %s", path);
+            return -1;
+        }
+        have_image = 1;
+        img_w = image.width;
+        img_h = image.height;
+        fit = 1;
+        pan_x = pan_y = 0;
+        snprintf(status, sizeof(status), "%u \xc3\x97 %u  \xc2\xb7  %s", img_w, img_h, qoi ? "QOI" : "EIMG");
+        return 0;
+    }
     uint32_t w = 0, h = 0;
     uint64_t data_at = 0;
     int ppm = 0;

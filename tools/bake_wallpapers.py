@@ -2,7 +2,7 @@
 """Bakes the shared wallpaper collection (original procedural art).
 
 Every rice can show any of these; Settings and the desktop menus list
-/system/assets/wall-*.img. Each image is "EIMG" + u32 w + u32 h + BGRA8.
+/system/assets/wall-*.img, QOI-encoded (tools/qoi.py; read by ui_image_read).
 
     aurora    night sky, green-violet curtains, sparse stars
     dune      layered desert ridges under a low sun
@@ -19,6 +19,9 @@ import sys
 
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import qoi  # noqa: E402
+
 W, H = 1600, 900
 
 
@@ -30,8 +33,7 @@ def save(path, rgb):
     rgb = rgb + np.tile(bayer, (h // 4 + 1, w // 4 + 1))[:h, :w, None]
     bgra = np.concatenate([rgb[:, :, [2, 1, 0]], np.full((h, w, 1), 255, np.float32)], axis=2)
     with open(path, "wb") as f:
-        f.write(b"EIMG" + struct.pack("<II", w, h))
-        f.write(np.clip(bgra + 0.5, 0, 255).astype(np.uint8).tobytes())
+        f.write(qoi.encode_bgra(np.clip(bgra + 0.5, 0, 255).astype(np.uint8).tobytes(), w, h))
 
 
 def grid():

@@ -186,21 +186,7 @@ static wall walls[16];
 static int wall_count = -1;
 
 static int load_eimg(const char *path, rl_image_info *out) {
-    emuru_file f;
-    if (emuru_namespace_open(emuru_root_namespace(), path, EMURU_OPEN_READ, &f) < 0) return -1;
-    char head[12];
-    uint32_t w, h;
-    if (emuru_file_read(f, 0, head, 12) != 12 || memcmp(head, "EIMG", 4)) { emuru_object_close(f.token); return -1; }
-    memcpy(&w, head + 4, 4);
-    memcpy(&h, head + 8, 4);
-    if (w > 512 || h > 512 || rl_image_create(w, h, RL_FORMAT_BGRA8, RL_USAGE_SAMPLED | RL_USAGE_CPU, out)) {
-        emuru_object_close(f.token);
-        return -1;
-    }
-    emuru_file_read(f, 12, out->pixels, (size_t)w * h * 4);
-    emuru_object_close(f.token);
-    rl_upload(out->handle, 0, 0, 0, 0);
-    return 0;
+    return ui_image_read(path, out, 0, 0, 512);
 }
 
 static void scan_walls(void) {

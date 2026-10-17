@@ -138,22 +138,7 @@ static ui_font *i16, *i20, *i24, *i28;
 
 /* ---- helpers ------------------------------------------------------------- */
 static int load_image(const char *path, rl_image_info *out, uint8_t hot[8][2]) {
-    FILE *f = fopen(path, "r");
-    if (!f) return -1;
-    char magic[4];
-    uint32_t wh[2];
-    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "EIMG", 4) || fread(wh, 4, 2, f) != 2) { fclose(f); return -1; }
-    if (rl_image_create(wh[0], wh[1], RL_FORMAT_BGRA8, RL_USAGE_SAMPLED | RL_USAGE_CPU, out)) { fclose(f); return -1; }
-    size_t bytes = (size_t)wh[0] * wh[1] * 4, got = 0;
-    while (got < bytes) {     /* chunked: one large read may be capped by the file layer */
-        size_t n = fread((char *)out->pixels + got, 1, bytes - got > 65536 ? 65536 : bytes - got, f);
-        if (!n) break;
-        got += n;
-    }
-    if (hot) fread(hot, 1, 16, f);
-    fclose(f);
-    rl_upload(out->handle, 0, 0, 0, 0);
-    return 0;
+    return ui_image_read(path, out, hot, hot ? 16 : 0, 8192);
 }
 
 static void toast(const char *title, const char *body) {

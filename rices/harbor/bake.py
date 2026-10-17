@@ -5,7 +5,7 @@ Cool blue-grey paper, soft light from the upper left, and contour lines of a
 smooth procedural terrain: every fifth line is an index contour, drawn a
 little darker, the way survey sheets mark elevation.
 
-Usage: bake.py OUT_DIR   -> OUT_DIR/wallpaper.img  ("EIMG" w h BGRA8)
+Usage: bake.py OUT_DIR   -> OUT_DIR/wallpaper.img  (QOI, tools/qoi.py)
 """
 import os
 import struct
@@ -13,13 +13,15 @@ import sys
 
 import numpy as np
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+import qoi  # noqa: E402
+
 
 def save_image(path, rgb):
     height, width, _ = rgb.shape
     bgra = np.concatenate([rgb[:, :, [2, 1, 0]], np.full((height, width, 1), 255, np.float32)], axis=2)
     with open(path, "wb") as handle:
-        handle.write(b"EIMG" + struct.pack("<II", width, height))
-        handle.write(np.clip(bgra, 0, 255).astype(np.uint8).tobytes())
+        handle.write(qoi.encode_bgra(np.clip(bgra, 0, 255).astype(np.uint8).tobytes(), width, height))
 
 
 def terrain(u, v):

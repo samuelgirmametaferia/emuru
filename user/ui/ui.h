@@ -201,6 +201,11 @@ int ui_clipboard_put(const char *data, size_t n);
  * /home/system/.notifications; the desktop removes it once shown). Needs the
  * files-write grant. Returns 0 on success. */
 int ui_notify(const char *app, const char *title, const char *body);
+/* Reads a system picture (EIMG or QOI, by its header; image.c) into a new
+ * sampled, CPU-visible BGRA8 image and uploads it. `trailer` receives bytes
+ * stored after EIMG pixels (cursor hotspots). Sides above max_side are
+ * refused. Returns 0, or -1 with *out zeroed. */
+int ui_image_read(const char *path, rl_image_info *out, void *trailer, size_t trailer_len, uint32_t max_side);
 char *ui_clipboard_get(size_t *n);
 /* Applies this frame's keys to a focused single-line field: typing at the
  * caret, Backspace/Delete, Left/Right/Home/End, Ctrl+Left/Right by word,
