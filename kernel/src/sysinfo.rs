@@ -51,6 +51,8 @@ pub struct ProcessInfo {
     pub state: u32,
     pub reserved: u32,
     pub name: [u8; 48],
+    /// CPU time used so far, all threads (scheduler accounting).
+    pub cpu_us: u64,
 }
 
 /// One PCI function (16 bytes).
@@ -144,8 +146,15 @@ pub fn syscall(operation: u64, _argument: u64, address: u64, length: u64) -> u64
                     state: 0,
                     reserved: 0,
                     name: entry.name,
+                    cpu_us: 0,
                 })
                 .collect();
+            // Filled after the registry lock is released: the lookup takes
+            // the process arena's own lock.
+            let mut list = list;
+            for info in list.iter_mut() {
+                info.cpu_us = crate::process::cpu_time_us(info.pid);
+            }
             let bytes = unsafe {
                 core::slice::from_raw_parts(
                     list.as_ptr() as *const u8,

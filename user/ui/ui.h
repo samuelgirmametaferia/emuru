@@ -176,6 +176,11 @@ struct ui_app {
     uint64_t frame_us, last_frame_us;
     ui_draw_fn draw;
     ui_event_fn event;
+    /* Optional: checks for outside work (pipe output, files) every
+     * poll_interval_us without drawing; returning nonzero requests a redraw.
+     * Cheaper than a redraw_interval for apps that wait on something. */
+    int (*poll)(ui_app *app);
+    uint64_t poll_interval_us, last_poll_us;
     void *user;
 };
 

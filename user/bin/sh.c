@@ -97,6 +97,16 @@ static void errf(const char *format, ...) {
 /* ---- raw terminal input ------------------------------------------------------ */
 static int stdin_open = 1;
 /* One byte from the host: 1 got a byte, 0 nothing yet, -1 end of input. */
+/* Idle polling backs off: 1.5 ms while bytes are flowing, doubling to one
+ * frame (16 ms) when nothing happens, so an idle shell wakes ~60 times a
+ * second instead of ~600. Any activity snaps it back. */
+static uint64_t idle_backoff_us = 1500;
+static void idle_reset(void) { idle_backoff_us = 1500; }
+static void idle_sleep(void) {
+    emuru_sleep_us(idle_backoff_us);
+    if (idle_backoff_us < 16000) idle_backoff_us = idle_backoff_us * 2 > 16000 ? 16000 : idle_backoff_us * 2;
+}
+
 /* Keys typed ahead while a quick command ran, handed back to the editor. */
 static unsigned char typeahead[256];
 static int typeahead_len, typeahead_pos;
@@ -1141,7 +1151,7 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
             }
             if (!alive && !out_pipe.token) break;
             if (!alive) { emuru_object_close(out_pipe.token); out_pipe.token = 0; break; }
-            if (!activity) emuru_sleep_us(1500);
+            if (activity) idle_reset(); else idle_sleep();
         }
         if (out_to_file == 1) {
             if (file_len) emuru_file_write(out_file, out_offset, file_buf, file_len);
@@ -2042,9 +2052,10 @@ static int read_line_interactive(const char *prompt_override) {
         if (r < 0) return 0;
         if (r == 0) {
             if (service_jobs()) redraw_line();
-            emuru_sleep_us(2000);
+            idle_sleep();
             continue;
         }
+        idle_reset();
         if (esc == 1) {
             if (b == '[' || b == 'O') { esc = 2; csi_len = 0; continue; }
             esc = 0;

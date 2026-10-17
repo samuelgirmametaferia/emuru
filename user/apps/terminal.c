@@ -247,22 +247,25 @@ static void shell_send(const char *data, size_t n) {
     }
 }
 
-static void shell_poll(void) {
+/* Returns 1 when the screen changed (output arrived, a new shell started). */
+static int shell_poll(void) {
     if (!shell.alive) {
         if (emuru_time_us() - shell.exited_us > 400000 && shell_start() == 0) {
             term_write("\x1b[2m[new shell]\x1b[0m\r\n");
+            return 1;
         }
-        return;
+        return 0;
     }
     char buffer[4096];
+    int changed = 0;
     for (int i = 0; i < 16; ++i) {
         long n = emuru_pipe_read(shell.proc.output, buffer, sizeof(buffer));
-        if (n > 0) { term_write_n(buffer, (size_t)n); continue; }
+        if (n > 0) { term_write_n(buffer, (size_t)n); changed = 1; continue; }
         break;
     }
     static uint64_t last_check;
     uint64_t now = emuru_time_us();
-    if (now - last_check < 100000) return;
+    if (now - last_check < 500000) return changed;
     last_check = now;
     /* Tell the shell the grid size when the window was resized. */
     if (shell.sent_cols != cols || shell.sent_rows != rows) {
@@ -287,7 +290,19 @@ static void shell_poll(void) {
         shell.alive = 0;
         shell.exited_us = now;
         term_write("\r\n\x1b[33m[shell exited]\x1b[0m\r\n");
+        return 1;
     }
+    return changed;
+}
+
+/* Output is polled without drawing: 60 Hz while text is flowing, easing to
+ * 20 Hz after a second of quiet. Only real output costs a frame. */
+static int term_poll(ui_app *a) {
+    static int quiet;
+    int changed = shell_poll();
+    if (changed) { quiet = 0; a->poll_interval_us = 16000; }
+    else if (++quiet > 60) a->poll_interval_us = 50000;
+    return changed;
 }
 
 /* ---------------------------------------------------------------------------
@@ -485,9 +500,9 @@ static void draw(ui_app *a, ui_gfx *g) {
         ui_fill(g, a->width - w - 16, 6, w + 8, 20, 0xcc3a96dd);
         ui_text(g, ui_small, a->width - w - 12, 8, 0xffffffff, label);
     }
-    /* A running program is polled at 20 Hz; an idle prompt only blinks. */
+    /* Output arrives through term_poll; nothing to redraw on a timer. */
     a->animating = 0;
-    a->redraw_interval_us = 50000;   /* shell output is polled; 20 Hz while visible */
+    a->redraw_interval_us = 0;
 }
 
 static void event(ui_app *a, const emuru_event *e) {
@@ -520,6 +535,8 @@ int main(int argc, char **argv) {
     rows = (int)((620 - 16) / cell_h);
     if (shell_start() < 0) term_write("\x1b[31mterminal: cannot start /system/bin/sh\x1b[0m\r\n");
     app.draw = draw;
+    app.poll = term_poll;
+    app.poll_interval_us = 16000;
     app.event = event;
     ui_app_run(&app);
     if (shell.alive) emuru_process_terminate(&shell.proc);

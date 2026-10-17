@@ -148,6 +148,11 @@ void ui_app_run(ui_app *app) {
             uint64_t wait = next > now ? next - now : 1;
             if (wait < timeout) timeout = wait;
         }
+        if (app->poll && app->poll_interval_us) {
+            uint64_t next = app->last_poll_us + app->poll_interval_us;
+            uint64_t wait = next > now ? next - now : 1;
+            if (wait < timeout) timeout = wait;
+        }
         if (app->dirty && !app->animating) timeout = 0;
         int got = timeout ? emuru_window_next_event(&e, timeout) : emuru_window_next_event(&e, 0);
         if (!got && timeout) got = emuru_window_next_event(&e, 0); /* woken: re-poll */
@@ -158,6 +163,10 @@ void ui_app_run(ui_app *app) {
             while (burst++ < 64 && emuru_window_next_event(&e, 0)) handle(app, &e);
         }
         now = emuru_time_us();
+        if (app->poll && now - app->last_poll_us >= app->poll_interval_us) {
+            app->last_poll_us = now;
+            if (app->poll(app)) app->dirty = 1;
+        }
         if (app->animating) {
             if (now - app->last_frame_us >= gap - 700) {
                 app->frame_us = app->last_frame_us ? now - app->last_frame_us : 16666;

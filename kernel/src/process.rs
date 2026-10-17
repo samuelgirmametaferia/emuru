@@ -341,11 +341,51 @@ pub fn authorize_process_control(
 
 pub fn set_current(cpu: usize, process: Option<TypedHandle<ProcessObject>>) {
     if let Some(slot) = CURRENT_PROCESS.get(cpu) {
-        slot.store(
-            process.map_or(NO_PROCESS, TypedHandle::as_u64),
-            Ordering::Release,
-        );
+        // CPU accounting: every switch passes through here, so the time since
+        // the previous call on this CPU belongs to the process leaving it.
+        let now = crate::scheduler::executor::read_tsc();
+        let last = LAST_SWITCH_TSC[cpu].swap(now, Ordering::AcqRel);
+        let leaving = slot.swap(process.map_or(NO_PROCESS, TypedHandle::as_u64), Ordering::AcqRel);
+        if last != 0 && leaving != NO_PROCESS {
+            charge_cpu(leaving, now.saturating_sub(last));
+        }
     }
+}
+
+/* ---- CPU time per process ---------------------------------------------------
+ * A lock-free table keyed by process handle (index + generation), written
+ * from the scheduler's switch path where no arena lock may be taken. A slot
+ * reused by a newer process resets. Sized for far more live processes than
+ * the system runs; a collision only merges two processes' readings. */
+const CPU_SLOTS: usize = 1024;
+static LAST_SWITCH_TSC: [AtomicU64; crate::scheduler::percpu::MAX_CPUS] =
+    [const { AtomicU64::new(0) }; crate::scheduler::percpu::MAX_CPUS];
+static CPU_KEY: [AtomicU64; CPU_SLOTS] = [const { AtomicU64::new(0) }; CPU_SLOTS];
+static CPU_CYCLES: [AtomicU64; CPU_SLOTS] = [const { AtomicU64::new(0) }; CPU_SLOTS];
+
+fn cpu_slot(key: u64) -> usize {
+    ((key ^ (key >> 29) ^ (key >> 47)) as usize) % CPU_SLOTS
+}
+
+fn charge_cpu(key: u64, cycles: u64) {
+    let index = cpu_slot(key);
+    if CPU_KEY[index].load(Ordering::Acquire) != key {
+        CPU_KEY[index].store(key, Ordering::Release);
+        CPU_CYCLES[index].store(cycles, Ordering::Release);
+    } else {
+        CPU_CYCLES[index].fetch_add(cycles, Ordering::AcqRel);
+    }
+}
+
+/// Microseconds of CPU the process has used so far (all its threads).
+pub fn cpu_time_us(pid: u64) -> u64 {
+    let Some(handle) = handle_of_pid(pid) else { return 0 };
+    let key = handle.as_u64();
+    let index = cpu_slot(key);
+    if CPU_KEY[index].load(Ordering::Acquire) != key {
+        return 0;
+    }
+    CPU_CYCLES[index].load(Ordering::Acquire) / crate::scheduler::cycles_per_us().max(1)
 }
 
 pub fn current(cpu: usize) -> Option<TypedHandle<ProcessObject>> {
