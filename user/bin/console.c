@@ -395,8 +395,8 @@ int main(void) {
          * keyboard driver (PS/2, USB, virtio) feeds; translate them to the
          * bytes a terminal sends. */
         emuru_input_event events[16];
-        int count = emuru_compositor_wait_input(events, 16, session.alive ? 2500 : 20000);
-        for (int e = 0; e < count; ++e) {
+        int got = emuru_compositor_wait_input(events, 16, session.alive ? 2500 : 20000);
+        for (int e = 0; e < got; ++e) {
             if (events[e].kind != EMURU_INPUT_KEY || events[e].value == 0) continue;
             activity = 1;
             typing_until = emuru_time_us() + 700000;

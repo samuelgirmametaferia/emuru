@@ -2081,12 +2081,12 @@ static int read_line_interactive(const char *prompt_override) {
                 break;
             case 't':
                 if (!strncmp(csi, "8;", 2)) {
-                    int r = atoi(csi + 2);
+                    int rows_reported = atoi(csi + 2);
                     const char *semi = strchr(csi + 2, ';');
                     int c = semi ? atoi(semi + 1) : 0;
                     char text[16];
                     if (c > 10) { snprintf(text, sizeof(text), "%d", c); emuru_setenv("COLUMNS", text); }
-                    if (r > 4) { snprintf(text, sizeof(text), "%d", r); emuru_setenv("LINES", text); }
+                    if (rows_reported > 4) { snprintf(text, sizeof(text), "%d", rows_reported); emuru_setenv("LINES", text); }
                 }
                 break;
             default: changed = 0;

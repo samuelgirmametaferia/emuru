@@ -54,18 +54,18 @@ int main(int argc, char **argv) {
         /* Hunk: from `context` lines before this change to `context` after
          * the last change that is within 2*context of the previous one. */
         int start = s0 - context < 0 ? 0 : s0 - context, end = s0;
-        for (int t = s0; t < k; ++t) {
-            if (op[t] != ' ') end = t;
-            else if (t - end > 2 * context) break;
+        for (int x = s0; x < k; ++x) {
+            if (op[x] != ' ') end = x;
+            else if (x - end > 2 * context) break;
         }
         end = end + context >= k ? k - 1 : end + context;
         int na = 0, nb = 0;
-        for (int t = start; t <= end; ++t) { if (op[t] != '+') ++na; if (op[t] != '-') ++nb; }
+        for (int x = start; x <= end; ++x) { if (op[x] != '+') ++na; if (op[x] != '-') ++nb; }
         printf("%s@@ -%d,%d +%d,%d @@%s\n", color ? CU_CYAN : "", ai[start] + 1, na, bj[start] + 1, nb, color ? CU_RESET : "");
-        for (int t = start; t <= end; ++t) {
-            if (op[t] == ' ') printf(" %s\n", a[ai[t]]);
-            else if (op[t] == '-') printf("%s-%s%s\n", color ? CU_RED : "", a[ai[t]], color ? CU_RESET : "");
-            else printf("%s+%s%s\n", color ? CU_GREEN : "", b[bj[t]], color ? CU_RESET : "");
+        for (int x = start; x <= end; ++x) {
+            if (op[x] == ' ') printf(" %s\n", a[ai[x]]);
+            else if (op[x] == '-') printf("%s-%s%s\n", color ? CU_RED : "", a[ai[x]], color ? CU_RESET : "");
+            else printf("%s+%s%s\n", color ? CU_GREEN : "", b[bj[x]], color ? CU_RESET : "");
         }
         s0 = end + 1;
     }

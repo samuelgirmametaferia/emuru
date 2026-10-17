@@ -265,7 +265,7 @@ build_project() {
     echo "--- 0. Building Ring-3 userspace (libemuru, tools, apps, rices) ---"
     echo "--- 0.1 Building libemuru (ISO C library + Emuru object API) ---"
     USER_CFLAGS=(-target x86_64-unknown-none-elf -std=c11 -O2 -ffreestanding -fno-builtin
-      -fno-stack-protector -fno-pic -mcmodel=large -mno-red-zone -msse2 -Wall -Wextra
+      -fno-stack-protector -fno-pic -mcmodel=large -mno-red-zone -msse2 -Wall -Wextra -Wshadow
       -I libc/include)
     mkdir -p build/libc build/ui build/apps
     LIBC_OBJECTS=()

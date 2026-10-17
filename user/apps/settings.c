@@ -544,20 +544,20 @@ static void page_apps(ui_app *a, ui_gfx *g, cursor *c, float view_top, float vie
     if (registry_count < 0) registry_count = desk_apps_load(registry, DESK_MAX_APPS);
     if (registry_count <= 0) { ui_text_box(g, K.body, (ui_rect){ c->x, c->y, c->w, 32 }, 0, K.dim, "No app manifests in /system/apps."); c->y += 40; return; }
     for (int i = 0; i < registry_count; ++i) {
-        desk_app *app = &registry[i];
+        desk_app *entry = &registry[i];
         ui_rect r = { c->x, c->y, c->w, 56 };
         int over = ui_inside(a, r) && a->mouse_y >= view_top && a->mouse_y < view_top + view_h;
-        int sel = !strcmp(selected_app, app->command);
+        int sel = !strcmp(selected_app, entry->command);
         kit_row_bg(g, r, sel, over, i & 1);
-        ui_round(g, r.x + 10, r.y + 10, 36, 36, 8, app->color);
-        ui_icon(g, K.icons, app->icon, (ui_rect){ r.x + 10, r.y + 10, 36, 36 }, 0xffffffff);
-        kit_label(g, K.bold, (ui_rect){ r.x + 60, r.y + 8, r.w - 180, 22 }, 0, K.text, app->name);
-        kit_label(g, K.small, (ui_rect){ r.x + 60, r.y + 30, r.w - 180, 20 }, 0, K.dim, app->description);
+        ui_round(g, r.x + 10, r.y + 10, 36, 36, 8, entry->color);
+        ui_icon(g, K.icons, entry->icon, (ui_rect){ r.x + 10, r.y + 10, 36, 36 }, 0xffffffff);
+        kit_label(g, K.bold, (ui_rect){ r.x + 60, r.y + 8, r.w - 180, 22 }, 0, K.text, entry->name);
+        kit_label(g, K.small, (ui_rect){ r.x + 60, r.y + 30, r.w - 180, 20 }, 0, K.dim, entry->description);
         if (over && a->mouse_pressed) {
-            emuru_strlcpy(selected_app, app->command, sizeof(selected_app));
+            emuru_strlcpy(selected_app, entry->command, sizeof(selected_app));
             if (a->double_click || a->single_click) {
                 emuru_process p;
-                if (desk_launch(app, "", &p) >= 0) emuru_object_close(p.output.token);
+                if (desk_launch(entry, "", &p) >= 0) emuru_object_close(p.output.token);
             }
         }
         c->y += 56;
