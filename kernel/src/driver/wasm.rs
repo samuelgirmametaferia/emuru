@@ -100,6 +100,10 @@ enum Instruction {
     I64And,
     I64Or,
     I64Xor,
+    /// i32.wrap_i64, i64.extend_i32_s, i64.extend_i32_u
+    I32WrapI64,
+    I64ExtendI32S,
+    I64ExtendI32U,
     Drop,
     Call(HostFunction),
     Return,
@@ -665,6 +669,16 @@ fn decode_instructions(
                     _ => Instruction::I64Xor,
                 }
             }
+            0xa7 => {
+                pop_type(&mut stack, ValueType::I64)?;
+                push_type(&mut stack, ValueType::I32)?;
+                Instruction::I32WrapI64
+            }
+            0xac | 0xad => {
+                pop_type(&mut stack, ValueType::I32)?;
+                push_type(&mut stack, ValueType::I64)?;
+                if opcode == 0xac { Instruction::I64ExtendI32S } else { Instruction::I64ExtendI32U }
+            }
             _ => return Err(WasmError::InvalidOpcode),
         };
         let terminal = matches!(instruction, Instruction::End);
@@ -843,6 +857,18 @@ impl WasmInstance {
                 Instruction::I64And => binary_i64(&mut stack, |a, b| a & b)?,
                 Instruction::I64Or => binary_i64(&mut stack, |a, b| a | b)?,
                 Instruction::I64Xor => binary_i64(&mut stack, |a, b| a ^ b)?,
+                Instruction::I32WrapI64 => {
+                    let value = pop_i64(&mut stack)?;
+                    push_value(&mut stack, Value::I32(value as i32))?;
+                }
+                Instruction::I64ExtendI32S => {
+                    let value = pop_i32(&mut stack)?;
+                    push_value(&mut stack, Value::I64(value as i64))?;
+                }
+                Instruction::I64ExtendI32U => {
+                    let value = pop_i32(&mut stack)?;
+                    push_value(&mut stack, Value::I64(value as u32 as i64))?;
+                }
                 Instruction::Drop => {
                     pop_value(&mut stack)?;
                 }

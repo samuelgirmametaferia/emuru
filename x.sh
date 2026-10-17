@@ -358,8 +358,16 @@ build_project() {
       --no-entry --export=driver_main --import-undefined \
       --initial-memory=65536 --max-memory=65536 \
       build/drivers/rayleigh-probe.o -o build/drivers/rayleigh-probe.wasm
-    printf '%s\n' '/system/drivers/rayleigh-probe.wasm' > build/drivers/index
-    echo "  -> compiled build/drivers/rayleigh-probe.wasm"
+    $CLANG_BIN \
+      --target=wasm32-unknown-unknown -O2 -ffreestanding -fno-builtin \
+      -fno-stack-protector -c drivers/rtc.c -o build/drivers/rtc.o
+    $WASM_LD \
+      --no-entry --export=driver_main --import-undefined \
+      --initial-memory=65536 --max-memory=65536 -z stack-size=8192 \
+      build/drivers/rtc.o -o build/drivers/rtc.wasm
+    # Each line: a driver and exactly the capabilities it is granted.
+    printf '%s\n' '/system/drivers/rayleigh-probe.wasm' '/system/drivers/rtc.wasm ports=0x70:2 clock' > build/drivers/index
+    echo "  -> compiled build/drivers/rayleigh-probe.wasm build/drivers/rtc.wasm"
 
     echo "--- 0.5 Building System Package ---"
     python3 tools/emuru_image.py package \

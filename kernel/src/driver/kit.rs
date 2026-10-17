@@ -7,7 +7,7 @@
 use crate::objects::{
     AccessRequest, CapabilitySpace, CapabilityToken, DmaAccessError, DmaDirection, PrincipalId,
     Rights, TYPE_ID_CONSOLE, TYPE_ID_DMA_BUFFER, TYPE_ID_DMA_DOMAIN, TYPE_ID_INTERRUPT,
-    TYPE_ID_IO_PORT, TYPE_ID_MMIO,
+    TYPE_ID_IO_PORT, TYPE_ID_MMIO, TYPE_ID_SYSTEM_CLOCK,
 };
 
 pub const REQUEST_VERSION: u16 = 1;
@@ -31,6 +31,8 @@ pub const OPCODE_IRQ_MASK: u16 = 14;
 pub const OPCODE_IRQ_UNMASK: u16 = 15;
 pub const OPCODE_IRQ_RELEASE: u16 = 16;
 pub const OPCODE_DMA_DOMAIN_RELEASE: u16 = 17;
+/// value = seconds since the Unix epoch (UTC). Needs a system-clock capability.
+pub const OPCODE_CLOCK_SET: u16 = 18;
 
 pub const OP_CONSOLE_WRITE: u8 = 1;
 pub const OP_DEVICE_READ: u8 = 2;
@@ -43,6 +45,7 @@ pub const OP_DMA_RELEASE: u8 = 8;
 pub const OP_IRQ_POLL: u8 = 9;
 pub const OP_IRQ_CONTROL: u8 = 10;
 pub const OP_IRQ_RELEASE: u8 = 11;
+pub const OP_CLOCK_SET: u8 = 12;
 
 pub const RIGHT_CONSOLE_WRITE: u64 = 1 << 0;
 pub const RIGHT_DEVICE_READ: u64 = 1 << 1;
@@ -55,6 +58,7 @@ pub const RIGHT_DMA_RELEASE: u64 = 1 << 7;
 pub const RIGHT_IRQ_POLL: u64 = 1 << 8;
 pub const RIGHT_IRQ_CONTROL: u64 = 1 << 9;
 pub const RIGHT_IRQ_RELEASE: u64 = 1 << 10;
+pub const RIGHT_CLOCK_SET: u64 = 1 << 11;
 
 pub const STATUS_OK: i32 = 0;
 pub const STATUS_BAD_REQUEST: i32 = -22;
@@ -575,6 +579,27 @@ pub fn submit(
                 Ok(()) => STATUS_OK,
                 Err(crate::driver::DriverError::DeviceBusy) => STATUS_BUSY,
                 Err(_) => STATUS_IO,
+            }
+        }
+        OPCODE_CLOCK_SET => {
+            if request.length != 0 || request.address != 0 {
+                return STATUS_BAD_REQUEST;
+            }
+            if let Err(status) = authorize(
+                capabilities,
+                principal,
+                driver_id,
+                request,
+                TYPE_ID_SYSTEM_CLOCK,
+                OP_CLOCK_SET,
+                RIGHT_CLOCK_SET,
+            ) {
+                return status;
+            }
+            if crate::platform::rtc::set_from_driver(request.value, driver_id) {
+                STATUS_OK
+            } else {
+                STATUS_BAD_REQUEST
             }
         }
         _ => STATUS_BAD_REQUEST,

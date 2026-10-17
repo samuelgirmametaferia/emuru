@@ -68,6 +68,8 @@ pub const TYPE_ID_CONSOLE: u16 = 0x0400;
 /// Kernel-owned singleton streams, represented by authority records.
 pub const TYPE_ID_KEYBOARD_INPUT: u16 = 0x0401;
 pub const TYPE_ID_ARK_BROKER: u16 = 0x0402;
+/// The wall clock a clock driver may set (driver kit CLOCK_SET).
+pub const TYPE_ID_SYSTEM_CLOCK: u16 = 0x0404;
 pub const TYPE_ID_PROCESS_LAUNCHER: u16 = 0x0403;
 pub const TYPE_ID_ROOT_NAMESPACE: u16 = 0x0603;
 pub use slab::{ChunkedObjectArena, ObjectArena};

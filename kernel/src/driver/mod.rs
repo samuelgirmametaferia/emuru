@@ -21,7 +21,7 @@ pub use tests::run as run_self_tests;
 use crate::objects::{
     AuthorityRecord, CapabilityToken, ChunkedObjectArena, DeviceState, DmaIsolation, DriverObject,
     DriverState, EmuruHandle, IoPortDevice, MmioDevice, PolicyId, PrincipalId, Rights, TypedHandle,
-    TYPE_ID_CONSOLE,
+    TYPE_ID_CONSOLE, TYPE_ID_SYSTEM_CLOCK,
 };
 use crate::sync::Spinlock;
 use alloc::boxed::Box;
@@ -41,6 +41,7 @@ static IO_PORTS: Spinlock<Option<ChunkedObjectArena<IoPortDevice>>> = Spinlock::
 static MMIO_DEVICES: Spinlock<Option<ChunkedObjectArena<MmioDevice>>> = Spinlock::new(None);
 static NEXT_DRIVER_ID: AtomicU64 = AtomicU64::new(1);
 static CONSOLE_AUTHORITY: AtomicPtr<AuthorityRecord> = AtomicPtr::new(core::ptr::null_mut());
+static CLOCK_AUTHORITY: AtomicPtr<AuthorityRecord> = AtomicPtr::new(core::ptr::null_mut());
 
 #[derive(Debug, Clone, Copy)]
 pub struct CreatedDriver {
@@ -115,6 +116,59 @@ fn console_authority() -> &'static AuthorityRecord {
     }
 }
 
+fn clock_authority() -> &'static AuthorityRecord {
+    let existing = CLOCK_AUTHORITY.load(Ordering::Acquire);
+    if !existing.is_null() {
+        return unsafe { &*existing };
+    }
+    let object = EmuruHandle::new(0, TYPE_ID_SYSTEM_CLOCK, 1);
+    let policy = PolicyId::new(0x4452_5643_4c4f_434b).unwrap();
+    let candidate = Box::into_raw(Box::new(AuthorityRecord::new(object, policy, 1).unwrap()));
+    match CLOCK_AUTHORITY.compare_exchange(core::ptr::null_mut(), candidate, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => unsafe { &*candidate },
+        Err(winner) => {
+            unsafe { drop(Box::from_raw(candidate)) };
+            unsafe { &*winner }
+        }
+    }
+}
+
+/// Where a system driver finds the capabilities its index line declared:
+/// "EDRV", u32 version 1, then u64 tokens console, ports, clock (0 = not
+/// granted). Below 1024, which wasm-ld leaves unused.
+pub const DRIVER_GRANTS_ADDRESS: usize = 512;
+
+/// What one driver index line asks for, beyond the console every driver gets:
+///   /system/drivers/NAME.wasm [ports=BASE:COUNT] [clock]
+struct DriverGrants {
+    ports: Option<(u16, u16)>,
+    clock: bool,
+}
+
+fn parse_number(text: &str) -> Option<u32> {
+    match text.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => text.parse().ok(),
+    }
+}
+
+fn parse_grants(words: core::str::SplitAsciiWhitespace<'_>) -> Result<DriverGrants, &'static str> {
+    let mut grants = DriverGrants { ports: None, clock: false };
+    for word in words {
+        if word == "clock" {
+            grants.clock = true;
+        } else if let Some(spec) = word.strip_prefix("ports=") {
+            let (base, count) = spec.split_once(':').ok_or("driver: ports=BASE:COUNT")?;
+            let base = parse_number(base).filter(|v| *v <= 0xffff).ok_or("driver: bad port base")?;
+            let count = parse_number(count).filter(|v| *v >= 1 && *v <= 16).ok_or("driver: 1-16 ports")?;
+            grants.ports = Some((base as u16, count as u16));
+        } else {
+            return Err("driver: unknown grant in index");
+        }
+    }
+    Ok(grants)
+}
+
 pub unsafe fn create(
     wasm: &[u8],
     memory_page_limit: u32,
@@ -155,7 +209,10 @@ pub unsafe fn create(
 /// Loads a system driver from the protected ObjectFS namespace. The module is
 /// validated into private linear memory before it receives a driver-kit
 /// capability, and execution is fuel-bounded by `run`.
-pub unsafe fn load_system_driver(path: &str) -> Result<i32, &'static str> {
+pub unsafe fn load_system_driver(line: &str) -> Result<i32, &'static str> {
+    let mut words = line.split_ascii_whitespace();
+    let path = words.next().ok_or("driver: empty index line")?;
+    let grants = parse_grants(words)?;
     let wasm = crate::storage::runtime::read(path).map_err(|_| "driver: protected read failed")?;
     let created = match create(
         &wasm,
@@ -168,6 +225,32 @@ pub unsafe fn load_system_driver(path: &str) -> Result<i32, &'static str> {
             return Err("driver: WASM validation or instantiation failed");
         }
     };
+    // Exactly the capabilities the index declared, nothing ambient.
+    let ports = match grants.ports {
+        Some((base, count)) => register_io_port(
+            created.handle,
+            base,
+            count,
+            Rights::from_bits(kit::RIGHT_DEVICE_READ | kit::RIGHT_DEVICE_WRITE),
+        )
+        .map_err(|_| "driver: port grant failed")?
+        .raw(),
+        None => 0,
+    };
+    let clock = if grants.clock {
+        issue_embedded_capability(created.handle, clock_authority(), Rights::from_bits(kit::RIGHT_CLOCK_SET))
+            .map_err(|_| "driver: clock grant failed")?
+            .raw()
+    } else {
+        0
+    };
+    let mut block = [0u8; 32];
+    block[0..4].copy_from_slice(b"EDRV");
+    block[4..8].copy_from_slice(&1u32.to_le_bytes());
+    block[8..16].copy_from_slice(&created.console.raw().to_le_bytes());
+    block[16..24].copy_from_slice(&ports.to_le_bytes());
+    block[24..32].copy_from_slice(&clock.to_le_bytes());
+    write_local_memory(created.handle, DRIVER_GRANTS_ADDRESS, &block).map_err(|_| "driver: grant block")?;
     let result = run(created.handle, DEFAULT_DRIVER_FUEL)
         .map_err(|_| "driver: protected invocation trapped")?;
     crate::serial_log!(

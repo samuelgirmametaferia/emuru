@@ -52,6 +52,12 @@
       "path": "/system/drivers/rayleigh-probe.wasm",
       "source": "build/drivers/rayleigh-probe.wasm",
       "owner": "system"
+    },
+    {
+      "type": "file",
+      "path": "/system/drivers/rtc.wasm",
+      "source": "build/drivers/rtc.wasm",
+      "owner": "system"
     }
   ]
 }
