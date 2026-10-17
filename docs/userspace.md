@@ -79,6 +79,34 @@ globbing, `if/for/while`, aliases, history and Tab completion. About 65 tools
 cover files, text and system inspection, and state-reporting tools offer
 `--json` for agents. See [shell.md](shell.md).
 
+
+## Apps
+
+Every app declares itself in `/system/apps/NAME.app`: its name, icon, colour, the rights it needs (`grants=`) and the file types it opens (`opens=`). Each rice, Files, Settings and the `app` command read the same manifests; an app is started with what it declares and nothing more (a launcher can hand on only rights it holds itself). This table is generated from the manifests.
+
+| App | Command | What it does | Declared rights | Opens |
+|---|---|---|---|---|
+| 3D Studio | `studio` | Inspect 3D models on the GPU | files-read | mesh |
+| Authority | `authority` | See who can do what: principals, guards, audit | files-read,launcher,ark | - |
+| Calculator | `calc` | Calculator with history | files-write | - |
+| Calendar | `calendar` | Your month at a glance, with events and reminders | files-write | - |
+| Clock | `clock` | The time, a stopwatch with laps, and a countdown timer | files-write | - |
+| Edit | `edit` | Text editor with find and replace | files-write | txt,md,c,h,rs,py,sh,ini,json,app,log,toml,csv,conf,* |
+| Files | `files` | Browse, open, lock and unlock files | files-write,launcher,ark | - |
+| Galaxy | `galaxy` | 75,000 stars and clouds orbiting on the GPU, one draw call | files-read | - |
+| Hardware | `hardware` | CPUs, memory, PCI devices and storage | files-read | - |
+| Harvard | `harvard` | Harvard Yard in 3D | files-read | - |
+| Notes | `notes` | Quick notes saved to your Documents | files-write | - |
+| Paint | `paint` | Draw with brushes and shapes | files-write | - |
+| Photos | `photos` | View pictures and set your wallpaper | files-write | ppm,img |
+| Scope | `scope` | Live kernel latency and trace scope | files-read,ark,trace | - |
+| Settings | `settings` | Appearance, widgets, input, users and security | files-write,ark | - |
+| Task Manager | `tasks` | Processes, sessions, End task, performance | files-read,ark | - |
+| Terminal | `terminal` | The one shell, sh, in a GPU terminal | files-write,launcher,ark,trace | - |
+| Tiles | `tiles` | Slide and merge numbered tiles; reach 2048 | files-write | - |
+| Tour | `tour` | What makes Emuru different, with live demonstrations | files-write,launcher,ark | - |
+| Video | `video` | Play Emuru video files | files-read | emv |
+
 ## Verification
 
 The boot suite covers invalid pointers, forbidden mappings, stale tokens, wrong
