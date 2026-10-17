@@ -64,7 +64,7 @@ CHECKS = [
     ("ark-deny", "ark terminate 1 | grep -c denied", "1"),
     ("fsck-json", "fsck --json | grep -c objects", "1"),
     ("which", "which ls | grep -c /system/bin/ls", "1"),
-    ("app-for", "app for /x/picture.PPM | cut -f1", "paint"),
+    ("app-for", "app for /x/picture.PPM | cut -f1", "photos"),
     ("app-for-any", "app for /x/unknown.zzz | cut -f1", "edit"),
     ("big-write", f"seq 1 60000 > {T}/big && wc -c < {T}/big", "348894"),
     ("big-tail", f"tail -n 1 {T}/big", "60000"),

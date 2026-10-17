@@ -172,7 +172,7 @@ got=$(which ls | grep -c /system/bin/ls)
 want=$(printf '1')
 if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed which"; echo "FAIL which: got [$got] want [$want]"; fi
 got=$(app for /x/picture.PPM | cut -f1)
-want=$(printf 'paint')
+want=$(printf 'photos')
 if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed app-for"; echo "FAIL app-for: got [$got] want [$want]"; fi
 got=$(app for /x/unknown.zzz | cut -f1)
 want=$(printf 'edit')
