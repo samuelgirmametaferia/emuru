@@ -58,6 +58,25 @@ for alias, target in ALIASES.items():
 for name in sorted(os.listdir(os.path.join(root, "build/media"))) if os.path.isdir(os.path.join(root, "build/media")) else []:
     if name.endswith(".emv"):
         add_file(f"/home/system/Videos/{name}", f"build/media/{name}", owner="user")
+# On-device C toolchain: TinyCC's runtime and headers plus libc for linking.
+def add_tree(prefix, directory):
+    full = os.path.join(root, directory)
+    if not os.path.isdir(full):
+        return
+    add_dir(prefix)
+    for name in sorted(os.listdir(full)):
+        if os.path.isdir(os.path.join(full, name)):
+            add_tree(f"{prefix}/{name}", f"{directory}/{name}")
+        else:
+            add_file(f"{prefix}/{name}", f"{directory}/{name}")
+if os.path.isfile(os.path.join(root, "build/bin/tcc.elf")):
+    add_dir("/system/lib")
+    add_file("/system/lib/crt0.o", "build/toolchain/lib/crt0.o")
+    add_file("/system/lib/libc.a", "build/toolchain/lib/libc.a")
+    add_dir("/system/lib/tcc")
+    add_file("/system/lib/tcc/libtcc1.a", "build/toolchain/lib/tcc/libtcc1.a")
+    add_tree("/system/lib/tcc/include", "ports/tinycc/include")
+    add_tree("/system/include", "libc/include")
 rices_root = os.path.join(root, "build/rices")
 available = sorted(os.listdir(rices_root)) if os.path.isdir(rices_root) else []
 if default_rice not in available and available:

@@ -285,6 +285,25 @@ FILE *fopen(const char *path, const char *mode) {
     return f;
 }
 
+int __emuru_fd_take(int fd, uint64_t *token, uint64_t *offset, int *append);
+FILE *fdopen(int fd, const char *mode) {
+    if (fd == 0) return stdin;
+    if (fd == 1) return stdout;
+    if (fd == 2) return stderr;
+    uint64_t token, offset;
+    int append;
+    if (__emuru_fd_take(fd, &token, &offset, &append) < 0) return 0;
+    FILE *f = malloc(sizeof(FILE));
+    if (!f) { emuru_object_close(token); errno = ENOMEM; return 0; }
+    int readable = mode[0] == 'r' || strchr(mode, '+') != 0, writable = mode[0] != 'r' || strchr(mode, '+') != 0;
+    stream_init(f, S_FILE, token, readable, writable);
+    f->owns_token = 1;
+    f->offset = offset;
+    f->append = append;
+    return f;
+}
+int fileno(FILE *stream) { return stream == stdin ? 0 : stream == stdout ? 1 : stream == stderr ? 2 : -1; }
+
 FILE *emuru_stream_pipe(unsigned long long token, const char *mode) {
     FILE *f = malloc(sizeof(FILE));
     if (!f) return 0;

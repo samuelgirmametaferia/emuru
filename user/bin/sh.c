@@ -716,6 +716,16 @@ static unsigned grants_for(const char *abs, const char *name) {
     const emuru_environment *env = emuru_env();
     /* LEASE hands on this shell's elevation, if live: `ark elevate` then
      * `rm ~/Locked/x` works for the lease's lifetime, in this terminal only. */
+    /* A program the user built (tcc, a download) is named by whatever its
+     * author chose, so names earn nothing outside /system: it gets files and,
+     * if this shell has them, a window's GPU and input. No ark, lease,
+     * launcher or network unless a system tool hands them on. */
+    if (strncmp(abs, "/system/", 8)) {
+        unsigned u = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE;
+        if (env->gpu) u |= EMURU_GRANT_GPU;
+        if (env->input) u |= EMURU_GRANT_INPUT;
+        return u;
+    }
     unsigned g = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LEASE;
     static const char *spawners[] = { "sh", "xargs", "env", "time", "watch", "timeout", "nohup", "nice", 0 };
     for (int i = 0; spawners[i]; ++i)
@@ -734,8 +744,7 @@ static unsigned grants_for(const char *abs, const char *name) {
     /* app opens GUI apps (it hands on GPU and input); gpu queries Rayleigh. */
     if (!strcmp(name, "app") || !strcmp(name, "gpu") || !strcmp(name, "fps") || !strcmp(name, "media") ||
         !strcmp(name, "screenshot") ||
-        !strncmp(abs, "/system/apps/", 13) ||
-        !strncmp(abs, "/home/", 6)) {
+        !strncmp(abs, "/system/apps/", 13)) {
         if (env->gpu) g |= EMURU_GRANT_GPU;
         if (env->input) g |= EMURU_GRANT_INPUT;
         g |= EMURU_GRANT_LAUNCHER;

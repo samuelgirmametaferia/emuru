@@ -43,4 +43,6 @@ int emuru_setenv(const char *name, const char *value);
 int emuru_unsetenv(const char *name);
 size_t emuru_allocation_size(void *pointer);
 char **emuru_environ(void);   /* NULL-terminated NAME=VALUE table */
+/* Absolute, '.'/'..'-free path (no symlinks on Emuru). */
+char *realpath(const char *path, char *resolved);
 #endif

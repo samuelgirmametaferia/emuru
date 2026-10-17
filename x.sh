@@ -302,6 +302,18 @@ build_project() {
         -o "build/bin/$name.elf" "build/cu/$name.o" build/libcu.a build/libui.a build/libemuru.a
     done
     echo "  -> $(ls build/bin/*.elf | wc -l) programs in build/bin"
+    echo "--- 0.16 Building TinyCC (on-device C compiler) and its toolchain ---"
+    $CLANG_BIN "${USER_CFLAGS[@]}" -std=gnu11 -w -I ports/tinycc -c ports/tinycc/tcc.c -o build/cu/tcc.o
+    $LD_LLD -nostdlib -static --build-id=none -T user/user.ld \
+      -o build/bin/tcc.elf build/cu/tcc.o build/libemuru.a
+    rm -rf build/toolchain && mkdir -p build/toolchain/lib/tcc build/toolchain/obj
+    for source in libtcc1.c va_list.c builtin.c stdatomic.c; do
+      $CLANG_BIN "${USER_CFLAGS[@]}" -std=gnu11 -w -I ports/tinycc -I ports/tinycc/include \
+        -c "ports/tinycc/lib/$source" -o "build/toolchain/obj/${source%.c}.o"
+    done
+    $LLVM_AR rcs build/toolchain/lib/tcc/libtcc1.a build/toolchain/obj/*.o
+    cp build/libc/crt0.o build/toolchain/lib/crt0.o
+    cp build/libemuru.a build/toolchain/lib/libc.a
     echo "--- 0.2 Building desktop applications ---"
     rm -f build/apps/*.o build/apps/*.elf
     for source in user/apps/*.c; do

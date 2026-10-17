@@ -61,4 +61,7 @@ FILE *emuru_stream_pipe(unsigned long long pipe_token, const char *mode);
 char *emuru_format(const char *format, ...) __attribute__((format(printf, 1, 2)));
 char *emuru_vformat(const char *format, va_list ap);
 long emuru_read_line(char **line, size_t *capacity, FILE *stream);
+/* A stream over a descriptor from <fcntl.h> (libc/src/fd.c). */
+FILE *fdopen(int fd, const char *mode);
+int fileno(FILE *stream);
 #endif

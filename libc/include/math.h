@@ -62,4 +62,5 @@ double copysign(double x, double y); float copysignf(float x, float y);
 double fdim(double a, double b);
 double fma(double a, double b, double c);
 void sincosf(float x, float *s, float *c);
+long double ldexpl(long double x, int exponent);
 #endif

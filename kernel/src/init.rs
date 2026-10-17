@@ -229,7 +229,10 @@ pub unsafe fn spawn(
         .is_some_and(|name| !name.is_empty() && !name.contains('/') && !name.contains(".."));
     let package_program = (path.starts_with("/system/bin/") || path.starts_with("/system/apps/"))
         && !path.contains("..");
-    if !package_program && !rice_desktop {
+    // Programs the user built or downloaded run from their home. Location
+    // confers no authority: the child holds only what the parent grants.
+    let user_program = path.starts_with("/home/") && !path.contains("..");
+    if !package_program && !rice_desktop && !user_program {
         return Err("init: executable outside authorized package namespace");
     }
     let image = crate::storage::runtime::read(path)?;
