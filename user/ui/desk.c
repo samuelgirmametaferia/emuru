@@ -65,7 +65,7 @@ static const struct { const char *name; uint32_t code; } icon_names[] = {
     { "apps", ICON_APPS }, { "info", ICON_INFO }, { "memory", ICON_MEMORY }, { "speed", ICON_SPEED },
     { "lock", ICON_LOCK }, { "storage", ICON_STORAGE }, { "board", ICON_BOARD }, { "games", ICON_GAMES },
     { "palette", ICON_PALETTE }, { "brush", ICON_BRUSH }, { "photos", ICON_PHOTOS },
-    { "videocam", ICON_VIDEOCAM }, { "chat", ICON_CHAT }, { "clock", ICON_SCHEDULE },
+    { "videocam", ICON_VIDEOCAM }, { "chat", ICON_CHAT }, { "clock", ICON_SCHEDULE }, { "calendar", ICON_CALENDAR },
 };
 
 int desk_notify_poll(desk_note *out, int idle, uint64_t now_us) {
@@ -109,6 +109,7 @@ int desk_notify_poll(desk_note *out, int idle, uint64_t now_us) {
     snprintf(out->body, sizeof(out->body), "%s", fields[1] ? fields[1] : "");
     snprintf(out->app, sizeof(out->app), "%s", fields[2] ? fields[2] : "");
     free(text);
+    printf("desk: notification from %s: %s - %s\n", out->app[0] ? out->app : "?", out->title, out->body);
     return out->title[0] || out->body[0];
 }
 
