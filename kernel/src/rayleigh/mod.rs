@@ -39,6 +39,8 @@ pub const OP_SUBMIT: u64 = 7;
 pub const OP_DISPLAY_ACQUIRE: u64 = 8;
 pub const OP_DISPLAY_PRESENT: u64 = 9;
 pub const OP_STATS: u64 = 10;
+/// Reads an image the caller owns back from the GPU into its CPU mapping.
+pub const OP_DOWNLOAD: u64 = 11;
 
 pub const BACKEND_NONE: u32 = 0;
 pub const BACKEND_VIRGL: u32 = 1;
@@ -1285,6 +1287,37 @@ fn upload(state: &mut State, pid: u64, request: &UploadRequest) -> Result<(), u6
     Err(ERR_INVALID)
 }
 
+/// The reverse of upload, for images only: the caller's own CPU-visible image
+/// gets the GPU's current contents (e.g. a frame it rendered offscreen).
+fn download(state: &mut State, pid: u64, request: &UploadRequest) -> Result<(), u64> {
+    let context = state.context_id(pid);
+    let image = state.images.get(&request.handle).ok_or(ERR_INVALID)?;
+    if image.owner != pid || image.backing.is_none() {
+        return Err(ERR_PERM);
+    }
+    let (x, y, mut w, mut h) = (request.x, request.y, request.width, request.height);
+    if w == 0 || h == 0 {
+        w = image.width;
+        h = image.height;
+    }
+    if x >= image.width || y >= image.height || x + w > image.width || y + h > image.height {
+        return Err(ERR_INVALID);
+    }
+    if state.backend == BACKEND_VIRGL {
+        let texel = image.stride / image.width;
+        vgpu::rl_transfer_from_host(
+            context,
+            image.resource,
+            RlBox { x, y, z: 0, w, h, d: 1 },
+            y as u64 * image.stride as u64 + x as u64 * texel as u64,
+            image.stride,
+        )
+        .map_err(|_| ERR_FAULT)?;
+    }
+    // The software backend renders straight into the shared backing.
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Command buffer translation (VirGL)
 // ---------------------------------------------------------------------------
@@ -1900,6 +1933,8 @@ fn syscall_inner(operation: u64, address: u64, length: u64, start: u64) -> u64 {
             usr::write_struct(address, &request).map(|_| request.handle as u64)
         }),
         OP_DESTROY => destroy(&mut state, caller.pid, address as u32).map(|_| 0),
+        OP_DOWNLOAD => usr::read_struct::<UploadRequest>(address, length)
+            .and_then(|request| download(&mut state, caller.pid, &request).map(|_| 0)),
         OP_UPLOAD => usr::read_struct::<UploadRequest>(address, length)
             .and_then(|request| upload(&mut state, caller.pid, &request).map(|_| 0)),
         OP_CREATE_SHADER => usr::read_struct::<ShaderRequest>(address, length).and_then(|mut request| {

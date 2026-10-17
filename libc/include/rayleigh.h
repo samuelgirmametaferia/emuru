@@ -77,6 +77,9 @@ int rl_pipeline_create(const rl_pipeline_desc *desc, rl_pipeline *out);
 int rl_destroy(uint32_t handle);
 /* Makes CPU writes to an image region (or buffer range: x=offset, width=bytes) visible to the GPU. */
 int rl_upload(uint32_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+/* The reverse of rl_upload for an image you own created with RL_USAGE_CPU:
+ * its CPU mapping receives what the GPU holds (render offscreen, then read). */
+int rl_download(uint32_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 
 /* ---- display (compositor only) ------------------------------------------ */
 int rl_display_acquire(rl_image *image, uint32_t *width, uint32_t *height);

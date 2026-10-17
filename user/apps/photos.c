@@ -251,8 +251,8 @@ static void draw(ui_app *a, ui_gfx *g) {
         set_wallpaper();
     right -= bw + 8;
     if (current >= 0 && has_ext(files[current], "ppm")) {
-        if (kit_button_ex(a, g, 4, (ui_rect){ right - 120, 10, 120, 32 }, "Edit in Paint", ICON_BRUSH, KIT_BUTTON, 1, 0)) edit_in_paint();
-        right -= 128;
+        if (kit_button_ex(a, g, 4, (ui_rect){ right - 84, 10, 84, 32 }, "Edit", ICON_BRUSH, KIT_BUTTON, 1, 0)) edit_in_paint();
+        right -= 92;
     }
     if (kit_button_ex(a, g, 5, (ui_rect){ right - 72, 10, 72, 32 }, fit ? "100%" : "Fit", 0, KIT_BUTTON, have_image, 0)) {
         if (fit) { fit = 0; zoom = 1; pan_x = pan_y = 0; } else fit = 1;

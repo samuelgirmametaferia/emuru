@@ -113,6 +113,68 @@ int desk_notify_poll(desk_note *out, int idle, uint64_t now_us) {
     return out->title[0] || out->body[0];
 }
 
+static rl_image_info capture;
+
+int desk_capture_requested(uint64_t now_us) {
+    static uint64_t last;
+    if (now_us - last < 300000) return 0;
+    last = now_us;
+    emuru_entry e;
+    if (emuru_namespace_describe(emuru_root_namespace(), DESK_CAPTURE_REQUEST, &e) != EMURU_OK) return 0;
+    emuru_namespace_delete(emuru_root_namespace(), DESK_CAPTURE_REQUEST);
+    return 1;
+}
+
+rl_image desk_capture_target(uint32_t width, uint32_t height) {
+    if (capture.handle && (capture.width != width || capture.height != height)) {
+        rl_destroy(capture.handle);
+        memset(&capture, 0, sizeof(capture));
+    }
+    if (!capture.handle &&
+        rl_image_create(width, height, RL_FORMAT_BGRA8, RL_USAGE_RENDER | RL_USAGE_SAMPLED | RL_USAGE_CPU, &capture))
+        memset(&capture, 0, sizeof(capture));
+    return capture.handle;
+}
+
+int desk_capture_save(char *path, size_t size) {
+    if (!capture.handle || rl_download(capture.handle, 0, 0, 0, 0)) return -1;
+    time_t now = time(0);
+    struct tm *tm = gmtime(&now);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", tm);
+    emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/Pictures");
+    snprintf(path, size, "/home/system/Pictures/screenshot-%s.ppm", stamp);
+    emuru_file f;
+    if (emuru_namespace_open(emuru_root_namespace(), path, EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0)
+        return -1;
+    char header[32];
+    int n = snprintf(header, sizeof(header), "P6\n%u %u\n255\n", capture.width, capture.height);
+    long w = emuru_file_write(f, 0, header, (size_t)n);
+    /* BGRA rows to RGB, 32 rows per write. */
+    size_t row_bytes = (size_t)capture.width * 3;
+    unsigned char *rows = malloc(row_bytes * 32);
+    uint64_t offset = (uint64_t)n;
+    for (uint32_t y = 0; rows && w >= 0 && y < capture.height; y += 32) {
+        uint32_t count = capture.height - y < 32 ? capture.height - y : 32;
+        for (uint32_t r = 0; r < count; ++r) {
+            const uint8_t *src = (const uint8_t *)capture.pixels + (size_t)(y + r) * capture.stride;
+            unsigned char *dst = rows + r * row_bytes;
+            for (uint32_t x = 0; x < capture.width; ++x) {
+                dst[x * 3 + 0] = src[x * 4 + 2];
+                dst[x * 3 + 1] = src[x * 4 + 1];
+                dst[x * 3 + 2] = src[x * 4 + 0];
+            }
+        }
+        w = emuru_file_write(f, offset, rows, row_bytes * count);
+        offset += row_bytes * count;
+    }
+    free(rows);
+    emuru_object_close(f.token);
+    if (w < 0 || !rows) return -1;
+    printf("desk: screenshot %s\n", path);
+    return 0;
+}
+
 static int query_all;
 
 int desk_query_edit(char *q, size_t cap, uint32_t code, uint32_t mods) {

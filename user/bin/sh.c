@@ -708,6 +708,7 @@ static unsigned grants_for(const char *abs, const char *name) {
     if (!strcmp(name, "trace") && env->ark) g |= EMURU_GRANT_TRACE;
     /* app opens GUI apps (it hands on GPU and input); gpu queries Rayleigh. */
     if (!strcmp(name, "app") || !strcmp(name, "gpu") || !strcmp(name, "fps") || !strcmp(name, "media") ||
+        !strcmp(name, "screenshot") ||
         !strncmp(abs, "/system/apps/", 13) ||
         !strncmp(abs, "/home/", 6)) {
         if (env->gpu) g |= EMURU_GRANT_GPU;

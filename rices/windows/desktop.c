@@ -112,6 +112,7 @@ static struct {
     char wallpaper_path[128];
     int cursor_dark, menu_window, menu_slot_app;
     float user_x;
+    int capture_pending;      /* render the next frame into a screenshot */
     float clock_x0, clock_x1;   /* taskbar clock: opens Calendar */
 } d;
 
@@ -1009,7 +1010,10 @@ static void menu_choose(int id) {
 static void render(void) {
     uint64_t now = emuru_time_us();
     ui_gfx *g = &d.g;
-    ui_gfx_begin(g, d.display, d.width, d.height, 1, 0xff0a2a5a);
+    /* A screenshot renders this frame offscreen instead of presenting it. */
+    rl_image capture_target = d.capture_pending ? desk_capture_target(d.width, d.height) : 0;
+    d.capture_pending = 0;
+    ui_gfx_begin(g, capture_target ? capture_target : d.display, d.width, d.height, 1, 0xff0a2a5a);
     if (desk_live_draw(d.wallpaper_path, g, 0, 0, (float)d.width, (float)work_height(), (float)d.width, (float)d.height, now)) {
         d.dirty = 1;
     } else if (d.wallpaper.handle)
@@ -1030,8 +1034,15 @@ static void render(void) {
         desk_lock_draw(g, &d.lock, (float)d.width, (float)d.height, &st, ui_font_get("ui-light", 96), now);
         d.dirty = 1;
     }
-    draw_cursor();
+    if (!capture_target) draw_cursor();
     ui_gfx_end(g);
+    if (capture_target) {
+        char path[160];
+        if (desk_capture_save(path, sizeof(path)) == 0) toast("Screenshot saved", path);
+        else toast("Screenshot failed", "the GPU could not read the frame back");
+        d.dirty = 1;
+        return;
+    }
     rl_display_present();
 }
 
@@ -1274,6 +1285,13 @@ static void motion(void) {
 static void key(const emuru_input_event *e) {
     int pressed = e->value != 0;
     uint32_t code = e->code;
+    /* Print Screen (or Super+Shift+S) saves a screenshot; never while locked. */
+    if (pressed && !d.lock.locked &&
+        (code == 99 || ((e->modifiers & EMURU_MOD_META) && (e->modifiers & EMURU_MOD_SHIFT) && code == 31))) {
+        d.capture_pending = 1;
+        d.dirty = 1;
+        return;
+    }
     if (d.lock.locked) {
         if (pressed) desk_lock_key(&d.lock, code, emuru_key_text(code, e->modifiers));
         d.dirty = 1;
@@ -1478,6 +1496,7 @@ int main(int argc, char **argv) {
         if (desk_settings_poll(&d.settings, 0, now)) apply_settings();
         desk_note note;
         if (desk_notify_poll(&note, now >= d.toast_until, now)) toast(note.title[0] ? note.title : note.app, note.body);
+        if (desk_capture_requested(now)) { d.capture_pending = 1; d.dirty = 1; }
         if (now - last_clock > 1000000) { last_clock = now; d.dirty = 1; }
         if (d.search_focus) d.dirty = 1;
         if (d.dirty) {

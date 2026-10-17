@@ -5,7 +5,7 @@
 #include <emuru/object.h>
 
 enum { OP_QUERY, OP_IMAGE, OP_BUFFER, OP_DESTROY, OP_UPLOAD, OP_SHADER, OP_PIPELINE,
-       OP_SUBMIT, OP_DISPLAY_ACQUIRE, OP_DISPLAY_PRESENT, OP_STATS };
+       OP_SUBMIT, OP_DISPLAY_ACQUIRE, OP_DISPLAY_PRESENT, OP_STATS, OP_DOWNLOAD };
 enum { CMD_BEGIN_PASS = 1, CMD_END_PASS, CMD_VIEWPORT, CMD_SCISSOR, CMD_PIPELINE, CMD_VERTEX_BUFFER,
        CMD_INDEX_BUFFER, CMD_TEXTURE, CMD_CONSTANTS, CMD_DRAW, CMD_DRAW_INDEXED, CMD_DRAW_INLINE, CMD_COPY };
 
@@ -65,6 +65,11 @@ int rl_destroy(uint32_t handle) { return emuru_call(SYS_RAYLEIGH, OP_DESTROY, 0,
 int rl_upload(uint32_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
     struct { uint32_t handle, x, y, width, height, reserved; } r = { handle, x, y, width, height, 0 };
     return call(OP_UPLOAD, &r, sizeof(r)) < 0 ? -1 : 0;
+}
+
+int rl_download(uint32_t handle, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    struct { uint32_t handle, x, y, width, height, reserved; } r = { handle, x, y, width, height, 0 };
+    return call(OP_DOWNLOAD, &r, sizeof(r)) < 0 ? -1 : 0;
 }
 
 int rl_display_acquire(rl_image *image, uint32_t *width, uint32_t *height) {

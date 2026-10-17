@@ -1999,6 +1999,33 @@ pub fn rl_transfer_to_host(
     })
 }
 
+/// The inverse of rl_transfer_to_host: copies a host resource region into the
+/// guest backing attached to it (screen capture, GPU readback).
+pub fn rl_transfer_from_host(
+    context_id: u32,
+    resource_id: u32,
+    region: RlBox,
+    offset: u64,
+    stride: u32,
+) -> Result<(), VirtioGpuError> {
+    rl_device(|device| unsafe {
+        let queue = &mut device.queue;
+        queue.begin_context_command(GPU_CMD_TRANSFER_FROM_HOST_3D, context_id, 72);
+        queue.write_control_u32(24, region.x);
+        queue.write_control_u32(28, region.y);
+        queue.write_control_u32(32, region.z);
+        queue.write_control_u32(36, region.w);
+        queue.write_control_u32(40, region.h);
+        queue.write_control_u32(44, region.d.max(1));
+        queue.write_control_u64(48, offset);
+        queue.write_control_u32(56, resource_id);
+        queue.write_control_u32(60, 0); // level
+        queue.write_control_u32(64, stride);
+        queue.write_control_u32(68, 0); // layer stride
+        queue.submit_nodata(72)
+    })
+}
+
 /// Deferred reaping of the frame-pacing no-op measured slower (QEMU queues the
 /// next flush behind the outstanding fence), so it is off by default.
 const DEFER_FENCED_NOOP: bool = false;

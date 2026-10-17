@@ -96,6 +96,17 @@ int desk_tap(desk_tapper *t, int target, int x, int y, uint64_t now_us, int doub
 typedef struct { char title[64]; char body[160]; char app[32]; } desk_note;
 int desk_notify_poll(desk_note *out, int idle, uint64_t now_us);
 
+/* ---- screenshots ------------------------------------------------------------ */
+/* Only the desktop owns the display, so only it can read the screen back.
+ * Print Screen asks it; so does the `screenshot` command, through a request
+ * file the desktop polls (it cannot read pixels itself). The desktop renders
+ * one frame into desk_capture_target() instead of presenting it, then
+ * desk_capture_save() downloads it and writes ~/Pictures/screenshot-*.ppm. */
+#define DESK_CAPTURE_REQUEST "/home/system/.config/screenshot.request"
+int desk_capture_requested(uint64_t now_us);
+rl_image desk_capture_target(uint32_t width, uint32_t height);
+int desk_capture_save(char *path, size_t size);
+
 /* ---- power and session -------------------------------------------------- */
 enum { DESK_POWER_OFF = 1, DESK_POWER_REBOOT = 2 };
 /* Asks the broker; `why` receives its answer when it says no. */
