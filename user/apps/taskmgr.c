@@ -27,7 +27,12 @@ static int history_len;
 static emuru_system_info sys;
 static int tab;
 static uint64_t selected_pid;
-static int sort_key, sort_desc;          /* 0 name, 1 pid, 2 parent, 3 running, 4 session */
+static int sort_key = 5, sort_desc = 1;  /* 0 name, 1 pid, 2 parent, 3 running, 4 session, 5 cpu */
+/* CPU share of one processor since the previous sample, per procs[] row. */
+static float cpu_pct[64];
+static struct { uint64_t pid, cpu_us; } cpu_prev[64];
+static int cpu_prev_count;
+static uint64_t cpu_prev_at;
 static float scroll_y;
 static uint64_t last_sample;
 static uint64_t last_present_count;
@@ -109,6 +114,16 @@ static void sample(void) {
     emuru_system_query(&sys);
     proc_count = (int)emuru_system_processes(procs, 64);
     if (proc_count < 0) proc_count = 0;
+    /* CPU%: the scheduler's per-process time, differenced between samples. */
+    for (int i = 0; i < proc_count; ++i) {
+        cpu_pct[i] = 0;
+        for (int k = 0; k < cpu_prev_count; ++k)
+            if (cpu_prev[k].pid == procs[i].pid && cpu_prev_at && now > cpu_prev_at && procs[i].cpu_us >= cpu_prev[k].cpu_us)
+                cpu_pct[i] = 100.0f * (float)(procs[i].cpu_us - cpu_prev[k].cpu_us) / (float)(now - cpu_prev_at);
+    }
+    cpu_prev_count = 0;
+    for (int i = 0; i < proc_count; ++i) { cpu_prev[cpu_prev_count].pid = procs[i].pid; cpu_prev[cpu_prev_count++].cpu_us = procs[i].cpu_us; }
+    cpu_prev_at = now;
     sample_sessions();
     rl_stats st;
     rl_statistics(&st);
@@ -134,6 +149,11 @@ static int by(const void *pa, const void *pb) {
     case 1: r = a->pid < b->pid ? -1 : a->pid > b->pid; break;
     case 2: r = a->parent < b->parent ? -1 : a->parent > b->parent; break;
     case 4: r = strcmp(user_of(a->pid), user_of(b->pid)); break;
+    case 5: {
+        float ca = cpu_pct[a - procs], cb = cpu_pct[b - procs];
+        r = ca < cb ? -1 : ca > cb;
+        break;
+    }
     default: r = a->started_us < b->started_us ? 1 : a->started_us > b->started_us ? -1 : 0; break;   /* oldest first = longest running */
     }
     if (!r) r = a->pid < b->pid ? -1 : 1;
@@ -176,15 +196,17 @@ static void head_cell(ui_app *a, ui_gfx *g, ui_rect r, const char *label, int ke
 }
 
 static void draw_processes(ui_app *a, ui_gfx *g, float w, float h) {
-    int show_parent = w >= 560, show_run = w >= 340, show_user = w >= 440;
+    int show_parent = w >= 640, show_run = w >= 420, show_user = w >= 520, show_cpu = w >= 340;
     float run_w = show_run ? 96 : 0, parent_w = show_parent ? 80 : 0, pid_w = 72, user_w = show_user ? 112 : 0;
-    float cols_w = user_w + pid_w + parent_w + run_w;
+    float cpu_w = show_cpu ? 96 : 0;
+    float cols_w = user_w + cpu_w + pid_w + parent_w + run_w;
     float top = TAB_H + HEAD_H, view = h - top - FOOT_H, list_w = w - SCROLL_W;
     ui_fill(g, 0, TAB_H, w, HEAD_H, K.panel);
     ui_fill(g, 0, top - 1, w, 1, K.border);
     head_cell(a, g, (ui_rect){ 8, TAB_H, list_w - cols_w - 8, HEAD_H }, "Name", 0, 0);
     float x = list_w - cols_w;
     if (show_user) { head_cell(a, g, (ui_rect){ x, TAB_H, user_w, HEAD_H }, "Session", 4, 0); x += user_w; }
+    if (show_cpu) { head_cell(a, g, (ui_rect){ x, TAB_H, cpu_w, HEAD_H }, "CPU", 5, 2); x += cpu_w; }
     head_cell(a, g, (ui_rect){ x, TAB_H, pid_w, HEAD_H }, "PID", 1, 2);
     x += pid_w;
     if (show_parent) { head_cell(a, g, (ui_rect){ x, TAB_H, parent_w, HEAD_H }, "Parent", 2, 2); x += parent_w; }
@@ -210,6 +232,15 @@ static void draw_processes(ui_app *a, ui_gfx *g, float w, float h) {
         if (show_user) {
             kit_label(g, K.body, (ui_rect){ cx, r.y, user_w - 8, ROW_H }, 0, K.dim, user_of(p->pid));
             cx += user_w;
+        }
+        if (show_cpu) {
+            float pct = cpu_pct[order[i]];
+            /* A bar behind the number: full width is one whole processor. */
+            float bw = (cpu_w - 16) * kit_clampf(pct / 100.0f, 0, 1);
+            if (bw > 0.5f) ui_round(g, cx + 4, r.y + 6, bw, ROW_H - 12, 3, UI_ALPHA(K.accent, pct > 50 ? 0x70 : 0x40));
+            snprintf(t, sizeof(t), "%.1f%%", pct);
+            ui_text_box(g, K.body, (ui_rect){ cx, r.y, cpu_w - 8, ROW_H }, 2, pct >= 1 ? K.text : K.dim, t);
+            cx += cpu_w;
         }
         snprintf(t, sizeof(t), "%lu", (unsigned long)p->pid);
         ui_text_box(g, K.body, (ui_rect){ cx, r.y, pid_w - 8, ROW_H }, 2, K.text, t);
