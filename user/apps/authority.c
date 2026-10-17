@@ -302,8 +302,14 @@ static const char *const try_steps[3] = {
 static void draw_tree(ui_app *a, ui_gfx *g, ui_rect area) {
     /* Column header */
     ui_fill(g, area.x, area.y, area.w, 30, K.surface);
-    ui_text_box(g, K.small, (ui_rect){ area.x + 12, area.y, 200, 30 }, 0, K.dim, "CONTAINMENT TREE  (parent created child)");
-    ui_text_box(g, K.small, (ui_rect){ area.x, area.y, area.w - SCROLL_W - 12, 30 }, 2, K.dim, "BROKER VERDICT");
+    /* The long label shortens before it can run into the right-hand one. */
+    const char *verdict_head = "BROKER VERDICT";
+    float head_w = ui_text_width(K.small, verdict_head) + SCROLL_W + 24;
+    const char *tree = "CONTAINMENT TREE  (parent created child)";
+    if (ui_text_width(K.small, tree) > area.w - head_w - 12) tree = "CONTAINMENT TREE";
+    if (ui_text_width(K.small, tree) > area.w - head_w - 12) tree = "TREE";
+    ui_text_box(g, K.small, (ui_rect){ area.x + 12, area.y, area.w - head_w - 12, 30 }, 0, K.dim, tree);
+    ui_text_box(g, K.small, (ui_rect){ area.x, area.y, area.w - SCROLL_W - 12, 30 }, 2, K.dim, verdict_head);
     ui_fill(g, area.x, area.y + 29, area.w, 1, K.border);
     float top = area.y + 30, view = area.h - 30, list_w = area.w - SCROLL_W;
     float content = nrows * (float)ROW_H + 8;
