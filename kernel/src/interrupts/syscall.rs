@@ -886,11 +886,39 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 crate::ipc::PIPE_WRITE_OPERATION if ctx.rdx == crate::ipc::PIPE_WRITE_RIGHT => {
                     crate::ipc::PIPE_WRITE_RIGHT
                 }
+                crate::ipc::PIPE_WAIT_OPERATION if ctx.rdx == crate::ipc::PIPE_READ_RIGHT => {
+                    crate::ipc::PIPE_READ_RIGHT
+                }
                 _ => {
                     ctx.rax = ERR_INVALID_ARGUMENT;
                     return;
                 }
             };
+            if operation == crate::ipc::PIPE_WAIT_OPERATION {
+                // r8 = timeout in microseconds. Returns 1 when readable now;
+                // otherwise parks until a pipe changes or the timeout, and
+                // returns 0: the caller re-checks either way.
+                let ready = crate::process::with_current_access(|process, _| {
+                    let grant = process
+                        .capabilities
+                        .authorize(crate::objects::AccessRequest {
+                            token,
+                            subject,
+                            required_rights: crate::objects::Rights::from_bits(required_bits),
+                            expected_object_type: crate::objects::TYPE_ID_PIPE,
+                            context: process.pid,
+                        })
+                        .map_err(|_| ERR_PERMISSION)?;
+                    crate::ipc::readable(grant.object).map_err(|_| ERR_BROKEN_PIPE)
+                });
+                match ready {
+                    Some(Ok(true)) => ctx.rax = 1,
+                    Some(Ok(false)) => crate::sleep::block(ctx_ptr, Some(&crate::ipc::PIPE_WAKE), ctx.r8),
+                    Some(Err(error)) => ctx.rax = error,
+                    None => ctx.rax = ERR_PERMISSION,
+                }
+                return;
+            }
             let Ok(length) = usize::try_from(ctx.r8) else {
                 ctx.rax = ERR_INVALID_ARGUMENT;
                 return;

@@ -57,6 +57,10 @@ long emuru_file_write(emuru_file file, uint64_t offset, const void *buffer, size
  * its stdin (spawn transfers it); the write end stays with the caller. */
 long emuru_pipe_create(emuru_pipe *read_end, emuru_pipe *write_end);
 long emuru_pipe_read(emuru_pipe pipe, void *buffer, size_t length);
+/* Sleeps until the pipe is readable (data, or its writer closed) or the
+ * timeout passes (the kernel caps one wait at 50 ms). 1 = readable now,
+ * 0 = woke (re-check), < 0 error. */
+long emuru_pipe_wait(emuru_pipe pipe, uint64_t timeout_us);
 long emuru_pipe_write(emuru_pipe pipe, const void *buffer, size_t length);
 
 /* ---- processes ------------------------------------------------------------ */

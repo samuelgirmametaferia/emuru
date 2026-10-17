@@ -46,7 +46,7 @@ typedef struct __attribute__((packed)) {
 #define EMURU_SPAWN_EXT_BYTES 1536
 
 /* Pipes and files */
-enum { PIPE_READ_OP = 1, PIPE_WRITE_OP = 2, PIPE_READ_RIGHT = 1, PIPE_WRITE_RIGHT = 2 };
+enum { PIPE_READ_OP = 1, PIPE_WRITE_OP = 2, PIPE_WAIT_OP = 3, PIPE_READ_RIGHT = 1, PIPE_WRITE_RIGHT = 2 };
 enum { FS_OPEN_OP = 1, FS_READ_OP = 2, FS_WRITE_OP = 3, FS_LIST_OP = 4, FS_MKDIR_OP = 5, FS_IS_DIR_OP = 6, FS_DELETE_OP = 7 };
 enum { ROOT_OPEN_RIGHT = 1, ROOT_LIST_RIGHT = 2, ROOT_CREATE_RIGHT = 4 };
 enum { FILE_READ_RIGHT = 1, FILE_WRITE_RIGHT = 2 };

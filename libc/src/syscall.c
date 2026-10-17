@@ -164,6 +164,10 @@ long emuru_pipe_read(emuru_pipe pipe, void *buffer, size_t length) {
     return emuru_syscall(SYS_PIPE, pipe.token, PIPE_READ_OP, PIPE_READ_RIGHT, buffer, length, principal());
 }
 
+long emuru_pipe_wait(emuru_pipe pipe, uint64_t timeout_us) {
+    return emuru_syscall(SYS_PIPE, pipe.token, PIPE_WAIT_OP, PIPE_READ_RIGHT, 0, (size_t)timeout_us, principal());
+}
+
 long emuru_pipe_write(emuru_pipe pipe, const void *buffer, size_t length) {
     if (length > 4096) length = 4096;
     return emuru_syscall(SYS_PIPE, pipe.token, PIPE_WRITE_OP, PIPE_WRITE_RIGHT, buffer, length, principal());

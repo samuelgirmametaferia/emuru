@@ -148,6 +148,12 @@ impl PipeObject {
         Ok(count)
     }
 
+    /// Data waiting, or the writer gone (a read would not block).
+    pub fn readable(&self) -> bool {
+        let state = self.state.lock();
+        state.tail != state.head || self.writers.load(Ordering::Acquire) == 0
+    }
+
     pub fn read(&self, output: &mut [u8]) -> Result<usize, IpcError> {
         let mut state = self.state.lock();
         let available = state.tail.wrapping_sub(state.head) as usize;

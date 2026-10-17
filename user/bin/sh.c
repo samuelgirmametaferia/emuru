@@ -126,6 +126,16 @@ static int input_poll(unsigned char *byte) {
     return -1;
 }
 
+/* At the prompt the only thing to wait for is a key (or a background job,
+ * checked between waits): sleep in the kernel until the input pipe has data,
+ * up to 250 ms, instead of polling. */
+static void prompt_wait(void) {
+    const emuru_environment *env = emuru_env();
+    if (typeahead_len > typeahead_pos) return;
+    if (env->stdin_pipe && emuru_pipe_wait((emuru_pipe){ env->stdin_pipe }, 250000) >= 0) return;
+    idle_sleep();
+}
+
 /* Escape sequences arriving while a program runs in the foreground are the
  * terminal talking to the shell (keys, size reports), not program input:
  * returns 1 when `b` belongs to one. A size report (CSI 8;rows;cols t)
@@ -1151,7 +1161,12 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
             }
             if (!alive && !out_pipe.token) break;
             if (!alive) { emuru_object_close(out_pipe.token); out_pipe.token = 0; break; }
-            if (activity) idle_reset(); else idle_sleep();
+            /* Nothing moved: sleep in the kernel until the job writes (or
+             * exits, closing its pipe) or a key arrives; at most 16 ms, so
+             * jobs writing to files are still noticed promptly. */
+            if (activity) idle_reset();
+            else if (out_pipe.token) emuru_pipe_wait(out_pipe, 16000);
+            else idle_sleep();
         }
         if (out_to_file == 1) {
             if (file_len) emuru_file_write(out_file, out_offset, file_buf, file_len);
@@ -2052,7 +2067,7 @@ static int read_line_interactive(const char *prompt_override) {
         if (r < 0) return 0;
         if (r == 0) {
             if (service_jobs()) redraw_line();
-            idle_sleep();
+            prompt_wait();
             continue;
         }
         idle_reset();
