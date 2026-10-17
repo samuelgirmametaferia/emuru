@@ -232,6 +232,11 @@ long emuru_process_spawn(const char *path, const char *arguments, unsigned grant
     }
     if (request.flags & SPAWN_GPU) request.gpu_capability = env->gpu;
     if (request.flags & SPAWN_INPUT) request.input_capability = env->input;
+    /* A right we do not hold cannot be handed on: drop it. */
+    if (request.flags & SPAWN_NET) {
+        if (env->network) request.network_capability = env->network;
+        else request.flags &= (uint16_t)~SPAWN_NET;
+    }
     if (request.flags & SPAWN_ARK) {
         if (!env->ark) request.flags &= (uint16_t)~(SPAWN_ARK | SPAWN_TRACE);
         else request.ark_capability = env->ark;

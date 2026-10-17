@@ -26,7 +26,9 @@ pub const NETWORK_BIND_RIGHT: u64 = 1 << 0;
 pub const NETWORK_SEND_RIGHT: u64 = 1 << 1;
 pub const NETWORK_RECV_RIGHT: u64 = 1 << 2;
 pub const NETWORK_CONFIGURE_RIGHT: u64 = 1 << 3;
-pub const NETWORK_RIGHTS: u64 = NETWORK_BIND_RIGHT | NETWORK_SEND_RIGHT | NETWORK_RECV_RIGHT;
+/// Open outgoing TCP connections (each one becomes its own capability).
+pub const NETWORK_CONNECT_RIGHT: u64 = 1 << 4;
+pub const NETWORK_RIGHTS: u64 = NETWORK_BIND_RIGHT | NETWORK_SEND_RIGHT | NETWORK_RECV_RIGHT | NETWORK_CONNECT_RIGHT;
 pub const NETWORK_ADMIN_RIGHTS: u64 = NETWORK_RIGHTS | NETWORK_CONFIGURE_RIGHT;
 
 pub const MAX_UDP_PAYLOAD: usize = 1472;
@@ -39,6 +41,7 @@ const TYPE_ARP: u16 = 0x0806;
 const TYPE_IPV4: u16 = 0x0800;
 const PROTO_ICMP: u8 = 1;
 const PROTO_UDP: u8 = 17;
+const PROTO_TCP: u8 = 6;
 const NETWORK_POLICY: u64 = 0x454d_5552_4e45_5401;
 
 #[repr(C, packed)]
@@ -420,6 +423,7 @@ fn ingest_ipv4(packet: &[u8]) {
     match packet[9] {
         PROTO_UDP => ingest_udp(source, &packet[ihl..total]),
         PROTO_ICMP => ingest_icmp(source, destination, &packet[ihl..total]),
+        PROTO_TCP => ingest_tcp(source, &packet[ihl..total]),
         _ => {}
     }
 }
@@ -480,6 +484,300 @@ fn internet_checksum(bytes: &[u8]) -> u16 {
 
 pub fn poll_device() {
     crate::driver::virtio_net::poll_receive();
+}
+
+// ---------------------------------------------------------------------------
+// TCP: outgoing connections, each one a capability object
+// ---------------------------------------------------------------------------
+//
+// A process holding NETWORK_CONNECT_RIGHT opens a connection and receives a
+// capability naming exactly that connection (object type TCP_CONNECTION);
+// send, receive and close are checked against it, and closing retires its
+// authority so the token stops working. Client side only: SYN, data with
+// cumulative ACKs and timeout retransmission, FIN. Packets are taken off the
+// device whenever a network call runs (polled receive).
+
+pub const TCP_SEND_RIGHT: u64 = 1 << 0;
+pub const TCP_RECV_RIGHT: u64 = 1 << 1;
+pub const TCP_CLOSE_RIGHT: u64 = 1 << 2;
+pub const TCP_RIGHTS: u64 = TCP_SEND_RIGHT | TCP_RECV_RIGHT | TCP_CLOSE_RIGHT;
+
+const TCP_HEADER: usize = 20;
+const MSS: usize = 1460;
+const MAX_RX: usize = 256 * 1024;
+const MAX_UNACKED: usize = 64 * 1024;
+const RETRANSMIT_US: u64 = 400_000;
+const MAX_TRIES: u32 = 20;
+const FLAG_FIN: u8 = 0x01;
+const FLAG_SYN: u8 = 0x02;
+const FLAG_RST: u8 = 0x04;
+const FLAG_PSH: u8 = 0x08;
+const FLAG_ACK: u8 = 0x10;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TcpState { SynSent = 1, Established = 2, PeerClosed = 3, Closed = 4, Reset = 5 }
+
+struct TcpConn {
+    local_port: u16,
+    remote: [u8; 4],
+    remote_port: u16,
+    state: TcpState,
+    iss: u32,
+    snd_una: u32,
+    snd_nxt: u32,
+    rcv_nxt: u32,
+    unacked: VecDeque<u8>,
+    rx: VecDeque<u8>,
+    last_tx_us: u64,
+    tries: u32,
+    advertised: u16,
+    authority: usize,   // *const AuthorityRecord, retired on close
+}
+
+struct TcpTable { conns: BTreeMap<u32, TcpConn>, next_id: u32, next_port: u16 }
+static TCP: Spinlock<TcpTable> = Spinlock::new(TcpTable { conns: BTreeMap::new(), next_id: 1, next_port: 49152 });
+const TCP_POLICY: u64 = 0x454d_5552_5443_5001;
+
+struct Segment { dst: [u8; 4], src_port: u16, dst_port: u16, seq: u32, ack: u32, flags: u8, window: u16, payload: Vec<u8> }
+
+fn tcp_checksum(src: [u8; 4], dst: [u8; 4], segment: &[u8]) -> u16 {
+    let mut pseudo = Vec::with_capacity(12 + segment.len());
+    pseudo.extend_from_slice(&src);
+    pseudo.extend_from_slice(&dst);
+    pseudo.push(0);
+    pseudo.push(PROTO_TCP);
+    pseudo.extend_from_slice(&(segment.len() as u16).to_be_bytes());
+    pseudo.extend_from_slice(segment);
+    internet_checksum(&pseudo)
+}
+
+fn transmit_segment(segment: &Segment) -> Result<(), NetError> {
+    let source = STATE.lock().interface.address;
+    let mut tcp = vec![0u8; TCP_HEADER + segment.payload.len()];
+    tcp[0..2].copy_from_slice(&segment.src_port.to_be_bytes());
+    tcp[2..4].copy_from_slice(&segment.dst_port.to_be_bytes());
+    tcp[4..8].copy_from_slice(&segment.seq.to_be_bytes());
+    tcp[8..12].copy_from_slice(&segment.ack.to_be_bytes());
+    tcp[12] = ((TCP_HEADER / 4) as u8) << 4;
+    tcp[13] = segment.flags;
+    tcp[14..16].copy_from_slice(&segment.window.to_be_bytes());
+    tcp[TCP_HEADER..].copy_from_slice(&segment.payload);
+    let sum = tcp_checksum(source, segment.dst, &tcp);
+    tcp[16..18].copy_from_slice(&sum.to_be_bytes());
+    match send_ipv4_raw(segment.dst, PROTO_TCP, &tcp) {
+        Err(NetError::ResolutionPending) => {
+            // First contact: ask for the next hop's MAC; the retransmit timer
+            // resends once ARP has answered.
+            let interface = STATE.lock().interface;
+            let hop = if same_subnet(interface.address, segment.dst, interface.netmask) { segment.dst } else { interface.gateway };
+            send_arp_request(hop)?;
+            Err(NetError::ResolutionPending)
+        }
+        other => other,
+    }
+}
+
+fn window_of(conn: &TcpConn) -> u16 {
+    (MAX_RX - conn.rx.len()).min(65535) as u16
+}
+
+fn segment_for(conn: &TcpConn, seq: u32, flags: u8, payload: Vec<u8>) -> Segment {
+    Segment { dst: conn.remote, src_port: conn.local_port, dst_port: conn.remote_port, seq,
+              ack: conn.rcv_nxt, flags, window: window_of(conn), payload }
+}
+
+/// Opens a connection; returns its id (the syscall wraps it in a capability).
+pub fn tcp_connect(remote: [u8; 4], remote_port: u16) -> Result<u32, NetError> {
+    let interface = STATE.lock().interface;
+    if !interface.link_up || !interface.configured { return Err(NetError::Unavailable); }
+    if remote_port == 0 || remote == [0; 4] { return Err(NetError::Invalid); }
+    let iss = crate::scheduler::executor::read_tsc() as u32;
+    let (id, segment) = {
+        let mut table = TCP.lock();
+        if table.conns.len() >= 64 { return Err(NetError::QueueFull); }
+        let id = table.next_id;
+        table.next_id = table.next_id.wrapping_add(1).max(1);
+        let local_port = table.next_port;
+        table.next_port = if table.next_port >= 65000 { 49152 } else { table.next_port + 1 };
+        let object = EmuruHandle::new(id, crate::objects::TYPE_ID_TCP_CONNECTION, 1);
+        let authority = Box::into_raw(Box::new(
+            AuthorityRecord::new(object, PolicyId::new(TCP_POLICY).unwrap(), 1).map_err(|_| NetError::Invalid)?,
+        )) as usize;
+        let conn = TcpConn {
+            local_port, remote, remote_port, state: TcpState::SynSent, iss,
+            snd_una: iss, snd_nxt: iss.wrapping_add(1), rcv_nxt: 0,
+            unacked: VecDeque::new(), rx: VecDeque::new(),
+            last_tx_us: crate::sleep::now_us(), tries: 0, advertised: 65535, authority,
+        };
+        let segment = segment_for(&conn, iss, FLAG_SYN, Vec::new());
+        table.conns.insert(id, conn);
+        (id, segment)
+    };
+    let _ = transmit_segment(&segment);
+    Ok(id)
+}
+
+/// The authority record naming connection `id` (to issue its capability).
+pub fn tcp_authority(id: u32) -> Option<&'static AuthorityRecord> {
+    TCP.lock().conns.get(&id).map(|conn| unsafe { &*(conn.authority as *const AuthorityRecord) })
+}
+
+/// Takes in packets and runs retransmission timers.
+pub fn tcp_service() {
+    poll_device();
+    let now = crate::sleep::now_us();
+    let mut resend = Vec::new();
+    {
+        let mut table = TCP.lock();
+        for conn in table.conns.values_mut() {
+            let waiting = match conn.state {
+                TcpState::SynSent => true,
+                TcpState::Established | TcpState::PeerClosed => !conn.unacked.is_empty(),
+                _ => false,
+            };
+            if !waiting || now.saturating_sub(conn.last_tx_us) < RETRANSMIT_US { continue; }
+            conn.tries += 1;
+            conn.last_tx_us = now;
+            if conn.tries > MAX_TRIES { conn.state = TcpState::Reset; continue; }
+            if conn.state == TcpState::SynSent {
+                resend.push(segment_for(conn, conn.iss, FLAG_SYN, Vec::new()));
+            } else {
+                let n = conn.unacked.len().min(MSS);
+                let payload: Vec<u8> = conn.unacked.iter().take(n).copied().collect();
+                resend.push(segment_for(conn, conn.snd_una, FLAG_ACK | FLAG_PSH, payload));
+            }
+        }
+    }
+    for segment in resend { let _ = transmit_segment(&segment); }
+}
+
+pub fn tcp_state(id: u32) -> Result<TcpState, NetError> {
+    tcp_service();
+    TCP.lock().conns.get(&id).map(|c| c.state).ok_or(NetError::NotBound)
+}
+
+pub fn tcp_send(id: u32, data: &[u8]) -> Result<usize, NetError> {
+    tcp_service();
+    let mut out = Vec::new();
+    let accepted = {
+        let mut table = TCP.lock();
+        let conn = table.conns.get_mut(&id).ok_or(NetError::NotBound)?;
+        match conn.state {
+            TcpState::Established | TcpState::PeerClosed => {}
+            TcpState::SynSent => return Err(NetError::WouldBlock),
+            _ => return Err(NetError::LinkFailure),
+        }
+        let room = MAX_UNACKED.saturating_sub(conn.unacked.len());
+        let n = data.len().min(room);
+        if n == 0 { return Err(NetError::WouldBlock); }
+        for chunk in data[..n].chunks(MSS) {
+            out.push(segment_for(conn, conn.snd_nxt, FLAG_ACK | FLAG_PSH, chunk.to_vec()));
+            conn.snd_nxt = conn.snd_nxt.wrapping_add(chunk.len() as u32);
+        }
+        conn.unacked.extend(&data[..n]);
+        conn.last_tx_us = crate::sleep::now_us();
+        n
+    };
+    for segment in out { let _ = transmit_segment(&segment); }
+    Ok(accepted)
+}
+
+/// Ok(0) is end of stream (the peer closed and everything was read).
+pub fn tcp_recv(id: u32, output: &mut [u8]) -> Result<usize, NetError> {
+    tcp_service();
+    let mut update = None;
+    let n = {
+        let mut table = TCP.lock();
+        let conn = table.conns.get_mut(&id).ok_or(NetError::NotBound)?;
+        let n = conn.rx.len().min(output.len());
+        for (slot, byte) in output.iter_mut().zip(conn.rx.drain(..n)) { *slot = byte; }
+        if n == 0 {
+            return match conn.state {
+                TcpState::PeerClosed | TcpState::Closed => Ok(0),
+                TcpState::Reset => Err(NetError::LinkFailure),
+                _ => Err(NetError::WouldBlock),
+            };
+        }
+        // The window had nearly closed: tell the peer it reopened.
+        if conn.advertised < 16 * 1024 && window_of(conn) >= 32 * 1024 {
+            conn.advertised = window_of(conn);
+            update = Some(segment_for(conn, conn.snd_nxt, FLAG_ACK, Vec::new()));
+        }
+        n
+    };
+    if let Some(segment) = update { let _ = transmit_segment(&segment); }
+    Ok(n)
+}
+
+pub fn tcp_close(id: u32) {
+    let fin = {
+        let mut table = TCP.lock();
+        let Some(conn) = table.conns.remove(&id) else { return };
+        unsafe { (*(conn.authority as *const AuthorityRecord)).retire() };
+        match conn.state {
+            TcpState::Established | TcpState::PeerClosed => Some(segment_for(&conn, conn.snd_nxt, FLAG_FIN | FLAG_ACK, Vec::new())),
+            _ => None,
+        }
+    };
+    if let Some(segment) = fin { let _ = transmit_segment(&segment); }
+}
+
+fn ingest_tcp(source: [u8; 4], packet: &[u8]) {
+    if packet.len() < TCP_HEADER { return drop_packet(); }
+    let destination = STATE.lock().interface.address;
+    if tcp_checksum(source, destination, packet) != 0 { return drop_packet(); }
+    let src_port = u16::from_be_bytes([packet[0], packet[1]]);
+    let dst_port = u16::from_be_bytes([packet[2], packet[3]]);
+    let seq = u32::from_be_bytes(packet[4..8].try_into().unwrap());
+    let ack = u32::from_be_bytes(packet[8..12].try_into().unwrap());
+    let offset = ((packet[12] >> 4) as usize) * 4;
+    let flags = packet[13];
+    if offset < TCP_HEADER || offset > packet.len() { return drop_packet(); }
+    let payload = &packet[offset..];
+    let mut reply = None;
+    {
+        let mut table = TCP.lock();
+        let Some(conn) = table.conns.values_mut().find(|c| c.remote == source && c.remote_port == src_port && c.local_port == dst_port) else { return };
+        if flags & FLAG_RST != 0 { conn.state = TcpState::Reset; return; }
+        if conn.state == TcpState::SynSent {
+            if flags & (FLAG_SYN | FLAG_ACK) == (FLAG_SYN | FLAG_ACK) && ack == conn.iss.wrapping_add(1) {
+                conn.rcv_nxt = seq.wrapping_add(1);
+                conn.snd_una = ack;
+                conn.state = TcpState::Established;
+                conn.tries = 0;
+                reply = Some(segment_for(conn, conn.snd_nxt, FLAG_ACK, Vec::new()));
+            }
+        } else {
+            if flags & FLAG_ACK != 0 {
+                let acked = ack.wrapping_sub(conn.snd_una);
+                let outstanding = conn.snd_nxt.wrapping_sub(conn.snd_una);
+                if acked > 0 && acked <= outstanding {
+                    let drop_n = (acked as usize).min(conn.unacked.len());
+                    conn.unacked.drain(..drop_n);
+                    conn.snd_una = ack;
+                    conn.tries = 0;
+                }
+            }
+            let mut need_ack = false;
+            if !payload.is_empty() {
+                need_ack = true;
+                if seq == conn.rcv_nxt && conn.rx.len() + payload.len() <= MAX_RX {
+                    conn.rx.extend(payload);
+                    conn.rcv_nxt = conn.rcv_nxt.wrapping_add(payload.len() as u32);
+                }
+            }
+            if flags & FLAG_FIN != 0 && seq.wrapping_add(payload.len() as u32) == conn.rcv_nxt {
+                conn.rcv_nxt = conn.rcv_nxt.wrapping_add(1);
+                conn.state = TcpState::PeerClosed;
+                need_ack = true;
+            }
+            if need_ack {
+                conn.advertised = window_of(conn);
+                reply = Some(segment_for(conn, conn.snd_nxt, FLAG_ACK, Vec::new()));
+            }
+        }
+    }
+    if let Some(segment) = reply { let _ = transmit_segment(&segment); }
 }
 
 #[cfg(feature = "boot-tests")]

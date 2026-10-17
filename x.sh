@@ -75,7 +75,7 @@ run_project() {
           -m "$VM_MEMORY"
           -smp "$SMP_CPUS"
           -cpu "$VM_CPU"
-          -net none
+          -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on
           -nographic
           -serial mon:stdio
           -no-reboot
@@ -160,7 +160,7 @@ run_project() {
           -device virtio-gpu-pci,edid=on,xres=1920,yres=1080,iommu_platform=on \
           -m 512M \
           -cpu max \
-          -net none \
+          -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on \
           -serial stdio \
           -gdb tcp::1234 &
 
@@ -210,7 +210,7 @@ run_project() {
           -m 512M \
           -smp 4,sockets=1,cores=4,threads=1 \
           -cpu qemu64,+apic \
-          -net none \
+          -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on \
           -serial stdio \
           -d int,cpu_reset \
           -D "$LOG_FILE" \
@@ -242,7 +242,7 @@ run_project() {
           -m 4G
           -smp 12
           -cpu max
-          -net none
+          -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on
           -serial stdio
         )
         qemu-system-x86_64 "${QEMU_ARGS[@]}"

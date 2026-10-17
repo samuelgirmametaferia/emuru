@@ -726,6 +726,11 @@ static unsigned grants_for(const char *abs, const char *name) {
     for (int i = 0; brokered[i]; ++i)
         if (!strcmp(name, brokered[i]) && env->ark) g |= EMURU_GRANT_ARK;
     if (!strcmp(name, "trace") && env->ark) g |= EMURU_GRANT_TRACE;
+    /* The network goes to the tools that use it, and to nested shells and
+     * scripts (which may run them); libc drops it if we were not given it. */
+    static const char *networked[] = { "get", "net", "sh", 0 };
+    for (int i = 0; networked[i]; ++i)
+        if (!strcmp(name, networked[i]) && env->network) g |= EMURU_GRANT_NETWORK;
     /* app opens GUI apps (it hands on GPU and input); gpu queries Rayleigh. */
     if (!strcmp(name, "app") || !strcmp(name, "gpu") || !strcmp(name, "fps") || !strcmp(name, "media") ||
         !strcmp(name, "screenshot") ||

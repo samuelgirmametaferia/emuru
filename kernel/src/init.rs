@@ -32,6 +32,8 @@ pub const SPAWN_FLAG_TRACE: u16 = 1 << 8;
 /// Hands the parent's live elevation lease to the child. Without it a child
 /// always starts unelevated, even inside an elevated shell.
 pub const SPAWN_FLAG_LEASE: u16 = 1 << 9;
+/// Hands on the network-stack capability (connect, UDP). The parent must hold it.
+pub const SPAWN_FLAG_NETWORK: u16 = 1 << 10;
 pub const SPAWN_REQUEST_VERSION: u16 = 2;
 
 /// Rights on the ark capability a spawn delegates.
@@ -80,6 +82,8 @@ pub struct SpawnRequest {
     pub ark_capability: u64,
     /// Out: process-control capability naming the new child.
     pub control_capability: u64,
+    /// In: the parent's network capability when SPAWN_FLAG_NETWORK is set.
+    pub network_capability: u64,
     pub ext: [u8; SPAWN_EXT_BYTES],
 }
 
@@ -98,6 +102,7 @@ pub struct AppBootstrap {
     pub input_capability: u64,
     pub launcher_capability: u64,
     pub ark_capability: u64,
+    pub network_capability: u64,
     pub cycles_per_us: u64,
     pub display_width: u32,
     pub display_height: u32,
@@ -123,6 +128,7 @@ impl AppBootstrap {
             input_capability: 0,
             launcher_capability: 0,
             ark_capability: 0,
+            network_capability: 0,
             cycles_per_us: crate::scheduler::cycles_per_us(),
             display_width: width,
             display_height: height,
@@ -191,7 +197,8 @@ pub unsafe fn spawn(
                 | SPAWN_FLAG_FILESYSTEM_WRITE
                 | SPAWN_FLAG_ARK
                 | SPAWN_FLAG_TRACE
-                | SPAWN_FLAG_LEASE)
+                | SPAWN_FLAG_LEASE
+                | SPAWN_FLAG_NETWORK)
             != 0
         || request.flags & SPAWN_FLAG_FILESYSTEM_WRITE != 0
             && request.flags & SPAWN_FLAG_FILESYSTEM_READ == 0
@@ -265,6 +272,21 @@ pub unsafe fn spawn(
             token,
             crate::objects::Rights::from_bits(ark_rights(request.flags)),
             crate::objects::TYPE_ID_ARK_BROKER,
+        )?;
+    }
+    if request.flags & SPAWN_FLAG_NETWORK == 0 && request.network_capability != 0
+        || request.flags & SPAWN_FLAG_NETWORK != 0 && request.network_capability == 0
+    {
+        return Err("init: invalid spawn request");
+    }
+    if request.flags & SPAWN_FLAG_NETWORK != 0 {
+        let token = crate::objects::CapabilityToken::from_raw(request.network_capability)
+            .ok_or("init: invalid network capability")?;
+        crate::process::authorize_owned_capability(
+            parent,
+            token,
+            crate::objects::Rights::from_bits(crate::net::NETWORK_RIGHTS),
+            crate::objects::TYPE_ID_NETWORK_STACK,
         )?;
     }
     if request.flags & SPAWN_FLAG_INPUT != 0 {
@@ -369,6 +391,16 @@ pub unsafe fn spawn(
     bootstrap.input_capability = input;
     bootstrap.launcher_capability = launcher;
     bootstrap.ark_capability = ark;
+    bootstrap.network_capability = if request.flags & SPAWN_FLAG_NETWORK != 0 {
+        crate::process::issue_object_capability(
+            created.process,
+            crate::objects::Rights::from_bits(crate::net::NETWORK_RIGHTS),
+            crate::net::authority(),
+        )?
+        .raw()
+    } else {
+        0
+    };
     let ext_length = request.ext_length as usize;
     bootstrap.ext[..ext_length].copy_from_slice(&request.ext[..ext_length]);
     bootstrap.ext_length = ext_length as u32;

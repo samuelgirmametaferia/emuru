@@ -167,6 +167,17 @@ pub const SYSCALL_MEMORY: u64 = 14;
 pub const SYSCALL_TIME: u64 = 15;
 pub const SYSCALL_SYSTEM: u64 = 16;
 pub const MAX_SYSCALL_BUFFER: usize = 4096;
+/// Network: rdi token, rsi operation, rdx required rights, r10 buffer,
+/// r8 length, r9 principal (the pipe/file convention).
+pub const SYSCALL_NETWORK: u64 = 17;
+pub const NET_INFO_OPERATION: u8 = 1;
+pub const NET_CONNECT_OPERATION: u8 = 2;
+pub const NET_SEND_OPERATION: u8 = 3;
+pub const NET_RECV_OPERATION: u8 = 4;
+pub const NET_CLOSE_OPERATION: u8 = 5;
+pub const NET_STATUS_OPERATION: u8 = 6;
+const ERR_NET_UNREACHABLE: u64 = (-101i64) as u64;
+const ERR_NOT_CONNECTED: u64 = (-107i64) as u64;
 const MAX_FILE_TRANSFER: usize = 128 * 1024;
 /// Directory listings: up to 512 records of 140 bytes.
 const MAX_LIST_BYTES: usize = 512 * 140;
@@ -1636,6 +1647,126 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             4 => ctx.rax = crate::scheduler::cycles_per_us(),
             _ => ctx.rax = ERR_INVALID_ARGUMENT,
         },
+        SYSCALL_NETWORK => {
+            let Some(token) = crate::objects::CapabilityToken::from_raw(ctx.rdi) else {
+                ctx.rax = ERR_PERMISSION;
+                return;
+            };
+            let Some(subject) = crate::objects::PrincipalId::new(ctx.r9) else {
+                ctx.rax = ERR_PERMISSION;
+                return;
+            };
+            let operation = ctx.rsi as u8;
+            // Which object and right each operation needs. The stack
+            // capability opens connections; a connection's own capability
+            // is the only way to use it.
+            let (object_type, right) = match operation {
+                NET_INFO_OPERATION => (crate::objects::TYPE_ID_NETWORK_STACK, crate::net::NETWORK_RECV_RIGHT),
+                NET_CONNECT_OPERATION => (crate::objects::TYPE_ID_NETWORK_STACK, crate::net::NETWORK_CONNECT_RIGHT),
+                NET_SEND_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_SEND_RIGHT),
+                NET_RECV_OPERATION | NET_STATUS_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_RECV_RIGHT),
+                NET_CLOSE_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_CLOSE_RIGHT),
+                _ => {
+                    ctx.rax = ERR_INVALID_ARGUMENT;
+                    return;
+                }
+            };
+            if ctx.rdx != right {
+                ctx.rax = ERR_INVALID_ARGUMENT;
+                return;
+            }
+            let length = (ctx.r8 as usize).min(MAX_SYSCALL_BUFFER);
+            let map_err = |error: crate::net::NetError| match error {
+                crate::net::NetError::WouldBlock | crate::net::NetError::ResolutionPending => ERR_WOULD_BLOCK,
+                crate::net::NetError::Unavailable => ERR_NET_UNREACHABLE,
+                crate::net::NetError::LinkFailure => ERR_BROKEN_PIPE,
+                crate::net::NetError::NotBound => ERR_NOT_CONNECTED,
+                _ => ERR_INVALID_ARGUMENT,
+            };
+            let result = crate::process::with_current_access(|process, space| {
+                let grant = process
+                    .capabilities
+                    .authorize(crate::objects::AccessRequest {
+                        token,
+                        subject,
+                        required_rights: crate::objects::Rights::from_bits(right),
+                        expected_object_type: object_type,
+                        context: process.pid,
+                    })
+                    .map_err(|_| ERR_PERMISSION)?;
+                let id = grant.object.index();
+                match operation {
+                    NET_INFO_OPERATION => {
+                        let info = crate::net::info();
+                        let bytes = unsafe {
+                            core::slice::from_raw_parts(&info as *const _ as *const u8, core::mem::size_of_val(&info))
+                        };
+                        let n = bytes.len().min(length);
+                        crate::memory::copy_to_user(space, ctx.r10, &bytes[..n]).map_err(|_| ERR_BAD_ADDRESS)?;
+                        Ok(n as u64)
+                    }
+                    NET_CONNECT_OPERATION => {
+                        // Buffer: 4 address bytes, then the port (big-endian).
+                        let mut target = [0u8; 6];
+                        if length < 6 {
+                            return Err(ERR_INVALID_ARGUMENT);
+                        }
+                        crate::memory::copy_from_user(space, &mut target, ctx.r10).map_err(|_| ERR_BAD_ADDRESS)?;
+                        let address = [target[0], target[1], target[2], target[3]];
+                        let port = u16::from_be_bytes([target[4], target[5]]);
+                        // The new capability is issued after this closure
+                        // (it needs the process arena); return the id.
+                        crate::net::tcp_connect(address, port).map(|id| (1u64 << 63) | id as u64).map_err(map_err)
+                    }
+                    NET_SEND_OPERATION => {
+                        let mut bytes = alloc::vec![0u8; length];
+                        crate::memory::copy_from_user(space, &mut bytes, ctx.r10).map_err(|_| ERR_BAD_ADDRESS)?;
+                        crate::net::tcp_send(id, &bytes).map(|n| n as u64).map_err(map_err)
+                    }
+                    NET_RECV_OPERATION => {
+                        crate::memory::validate_user_range(space, ctx.r10, length, crate::objects::UserAccess::Write)
+                            .map_err(|_| ERR_BAD_ADDRESS)?;
+                        let mut bytes = alloc::vec![0u8; length];
+                        let n = crate::net::tcp_recv(id, &mut bytes).map_err(map_err)?;
+                        if n > 0 {
+                            crate::memory::copy_to_user(space, ctx.r10, &bytes[..n]).map_err(|_| ERR_BAD_ADDRESS)?;
+                        }
+                        Ok(n as u64)
+                    }
+                    NET_STATUS_OPERATION => crate::net::tcp_state(id).map(|s| s as u64).map_err(map_err),
+                    _ => {
+                        crate::net::tcp_close(id);
+                        Ok(0)
+                    }
+                }
+            });
+            ctx.rax = match result {
+                Some(Ok(value)) if operation == NET_CONNECT_OPERATION => {
+                    let id = (value & 0xffff_ffff) as u32;
+                    let issued = crate::process::current_handle().and_then(|process| {
+                        let authority = crate::net::tcp_authority(id)?;
+                        unsafe {
+                            crate::process::issue_object_capability(
+                                process,
+                                crate::objects::Rights::from_bits(crate::net::TCP_RIGHTS),
+                                authority,
+                            )
+                        }
+                        .ok()
+                    });
+                    match issued {
+                        Some(capability) => capability.raw(),
+                        None => {
+                            crate::net::tcp_close(id);
+                            ERR_PERMISSION
+                        }
+                    }
+                }
+                Some(Ok(value)) => value,
+                Some(Err(error)) => error,
+                None => ERR_PERMISSION,
+            };
+        }
         SYSCALL_SYSTEM => {
             ctx.rax = crate::sysinfo::syscall(ctx.rdi, ctx.rsi, ctx.r10, ctx.r8);
         }

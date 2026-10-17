@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+pub mod net;
 pub mod ark;
 pub mod display;
 pub mod events;
@@ -155,6 +156,16 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
                 ),
             }
             driver::virtio_input::probe();
+            match driver::virtio_net::probe() {
+                Ok(true) => {
+                    // QEMU user networking: the guest is 10.0.2.15 behind a
+                    // NAT gateway at 10.0.2.2 (DHCP can replace this later).
+                    let _ = net::configure_ipv4([10, 0, 2, 15], [255, 255, 255, 0], [10, 0, 2, 2]);
+                    serial_log!("net: 10.0.2.15/24 via 10.0.2.2");
+                }
+                Ok(false) => serial_log!("net: no network device"),
+                Err(error) => serial_log!("net: virtio-net probe failed ({:?})", error),
+            }
             trace::phase_end(trace::BootPhase::DisplayAndDrivers);
 
             let package_size = usize::try_from((*boot_info).system_package_size)

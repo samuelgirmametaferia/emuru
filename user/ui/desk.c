@@ -247,6 +247,7 @@ static unsigned parse_grants(const char *list) {
             else if (!strcmp(word, "ark")) g |= EMURU_GRANT_ARK;
             else if (!strcmp(word, "trace")) g |= EMURU_GRANT_ARK | EMURU_GRANT_TRACE;
             else if (!strcmp(word, "input")) g |= EMURU_GRANT_INPUT;
+            else if (!strcmp(word, "network")) g |= EMURU_GRANT_NETWORK;
         }
         list += n;
         while (*list == ',' || *list == ' ') ++list;

@@ -198,7 +198,8 @@ class Vm:
             "-device", "virtio-tablet-pci",
             "-device", "virtio-keyboard-pci",
             "-display", display,
-            "-net", "none",
+            # QEMU user networking: guest 10.0.2.15, host reachable at 10.0.2.2.
+            "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
             "-serial", f"file:{self.serial_path}",
             "-qmp", f"unix:{self.qmp_path},server=on,wait=off",
             "-no-reboot",

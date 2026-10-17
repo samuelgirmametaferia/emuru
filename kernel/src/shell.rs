@@ -21,6 +21,8 @@ struct ShellBootstrap {
     height: u32,
     flags: u32,
     reserved: u32,
+    /// The network stack (the first process hands it on by spawn grant).
+    network_capability: u64,
 }
 
 /// Runs a packaged libc program synchronously with explicit capabilities and
@@ -120,6 +122,13 @@ unsafe fn load_image(
         height: info.height,
         flags,
         reserved: 0,
+        network_capability: crate::process::issue_object_capability(
+            created.process,
+            crate::objects::Rights::from_bits(crate::net::NETWORK_RIGHTS),
+            crate::net::authority(),
+        )
+        .map(|token| token.raw())
+        .unwrap_or(0),
     };
     let bootstrap_bytes = core::slice::from_raw_parts(
         &bootstrap as *const ShellBootstrap as *const u8,

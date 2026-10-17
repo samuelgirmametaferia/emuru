@@ -31,7 +31,8 @@ const RX_QUEUE: u16 = 0;
 const TX_QUEUE: u16 = 1;
 const QUEUE_DEPTH: u16 = 64;
 const PACKET_BYTES: usize = 2048;
-const NET_HEADER_BYTES: usize = 10;
+/// struct virtio_net_hdr with num_buffers: always 12 bytes once VERSION_1 is negotiated.
+const NET_HEADER_BYTES: usize = 12;
 const NET_DMA_DOMAIN_ID: u64 = 2;
 const POLL_LIMIT: usize = 20_000_000;
 const DESC_F_NEXT: u16 = 1;
@@ -287,7 +288,10 @@ pub fn poll_receive(){
 
 pub unsafe fn probe()->Result<bool,VirtioNetError>{
     if DEVICE.lock().is_some(){return Ok(true);}
-    let Some(function)=pci::find_vendor_device(VIRTIO_VENDOR_ID,VIRTIO_NET_DEVICE_ID) else{return Ok(false);};
+    // Modern (0x1041) or transitional (0x1000) virtio-net; both expose the
+    // modern capabilities this driver uses (QEMU's default is transitional).
+    let Some(function)=pci::find_vendor_device(VIRTIO_VENDOR_ID,VIRTIO_NET_DEVICE_ID)
+        .or_else(||pci::find_vendor_device(VIRTIO_VENDOR_ID,0x1000)) else{return Ok(false);};
     let caps=function.capabilities().map_err(|_|VirtioNetError::InvalidCapability)?;
     let mut common=None; let mut notify=None; let mut device_config=None; let mut multiplier=0u32;
     for cap in caps {
@@ -298,6 +302,9 @@ pub unsafe fn probe()->Result<bool,VirtioNetError>{
         let bar_index=function.read_u8(cap.offset.wrapping_add(4));
         let offset=function.read_u32(cap.offset.wrapping_add(8)) as u64;
         let bytes=function.read_u32(cap.offset.wrapping_add(12)) as u64;
+        // Only the regions this driver uses; the ISR and PCI-config-access
+        // windows (kinds 3 and 5, the latter zero-length) are not mapped.
+        if kind!=CAP_COMMON && kind!=CAP_NOTIFY && kind!=CAP_DEVICE {continue;}
         let region=map_region(function,bar_index,offset,bytes)?;
         match kind {
             CAP_COMMON=>common=Some(region),

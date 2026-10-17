@@ -74,6 +74,7 @@ enum {
     EMURU_GRANT_ARK = SPAWN_ARK,      /* attenuated: broker requests only */
     EMURU_GRANT_TRACE = SPAWN_TRACE,  /* + kernel trace read; dropped if we lack it */
     EMURU_GRANT_LEASE = SPAWN_LEASE,  /* + our live ark elevation lease, if any */
+    EMURU_GRANT_NETWORK = SPAWN_NET,  /* open connections; dropped if we lack it */
 };
 long emuru_process_spawn(const char *path, const char *arguments, unsigned grants,
                          emuru_pipe input, emuru_process *out);

@@ -168,7 +168,8 @@ static int start_desktop(desktop_t *d, const char *rice) {
         }
     }
     unsigned grants = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER |
-                      EMURU_GRANT_GPU | EMURU_GRANT_INPUT | (env->ark ? EMURU_GRANT_ARK | EMURU_GRANT_TRACE : 0);
+                      EMURU_GRANT_GPU | EMURU_GRANT_INPUT | (env->ark ? EMURU_GRANT_ARK | EMURU_GRANT_TRACE : 0) |
+                      (env->network ? EMURU_GRANT_NETWORK : 0);
     memset(&d->proc, 0, sizeof(d->proc));
     long r = emuru_process_spawn(path, "", grants, (emuru_pipe){ 0 }, &d->proc);
     if (r < 0) {
