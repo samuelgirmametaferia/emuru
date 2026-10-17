@@ -2,7 +2,7 @@
  *
  * Menus (File / Edit / Format / View / Help), undo/redo, word wrap with
  * horizontal scrolling when it is off, keyboard and mouse selection, a
- * clipboard object shared by every app (/home/system/.clipboard), open and
+ * clipboard every app shares (ui_clipboard_*), open and
  * save-as dialogs over ObjectFS, a status bar and zoom.
  */
 #include <stdio.h>
@@ -17,7 +17,12 @@
 #define STATUS_H 24
 #define SCROLL_W 12
 #define MARGIN 16
-#define DOCS "/home/system/Documents"
+static const char *docs_dir(void) {
+    static char path[200];
+    if (!path[0]) ui_home_path(path, sizeof(path), "Documents");
+    return path;
+}
+#define DOCS docs_dir()
 
 static ui_app app;
 static char *text;
@@ -224,7 +229,8 @@ static void open_dialog(int mode) {
     dialog_open = mode;
     dialog_error[0] = 0;
     char start[160];
-    emuru_strlcpy(start, path[0] ? path : DOCS "/", sizeof(start));
+    if (path[0]) emuru_strlcpy(start, path, sizeof(start));
+    else snprintf(start, sizeof(start), "%s/", DOCS);
     if (mode == 1) {
         char *slash = strrchr(start, '/');
         if (slash) slash[1] = 0;
@@ -233,7 +239,7 @@ static void open_dialog(int mode) {
         const char *slash = path[0] ? strrchr(path, '/') : 0;
         emuru_strlcpy(dialog_name, slash ? slash + 1 : "untitled.txt", sizeof(dialog_name));
         if (path[0]) emuru_strlcpy(dialog_path, path, sizeof(dialog_path));
-        else snprintf(dialog_path, sizeof(dialog_path), DOCS "/%s", dialog_name);
+        else snprintf(dialog_path, sizeof(dialog_path), "%s/%s", DOCS, dialog_name);
     }
 }
 
@@ -251,7 +257,7 @@ static void autosave_on_exit(void) {
     if (!length) return;
     char p[96];
     for (int n = 0; n < 100; ++n) {
-        if (n) snprintf(p, sizeof(p), DOCS "/untitled-%d.txt", n); else snprintf(p, sizeof(p), DOCS "/untitled.txt");
+        if (n) snprintf(p, sizeof(p), "%s/untitled-%d.txt", DOCS, n); else snprintf(p, sizeof(p), "%s/untitled.txt", DOCS);
         emuru_entry e;
         if (emuru_namespace_describe(emuru_root_namespace(), p, &e) != EMURU_OK) break;
     }

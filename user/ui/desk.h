@@ -101,8 +101,12 @@ int desk_notify_poll(desk_note *out, int idle, uint64_t now_us);
  * Print Screen asks it; so does the `screenshot` command, through a request
  * file the desktop polls (it cannot read pixels itself). The desktop renders
  * one frame into desk_capture_target() instead of presenting it, then
- * desk_capture_save() downloads it and writes ~/Pictures/screenshot-*.ppm. */
+ * desk_capture_save() downloads it, writes ~/Pictures/screenshot-*.ppm and
+ * records the path in DESK_CAPTURE_DONE. */
 #define DESK_CAPTURE_REQUEST "/home/system/.config/screenshot.request"
+/* The desktop writes the saved picture's path here (it lands in the
+ * desktop user's ~/Pictures, which a requester may not be able to guess). */
+#define DESK_CAPTURE_DONE "/home/system/.config/screenshot.done"
 int desk_capture_requested(uint64_t now_us);
 rl_image desk_capture_target(uint32_t width, uint32_t height);
 int desk_capture_save(char *path, size_t size);

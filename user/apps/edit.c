@@ -2,7 +2,7 @@
  *
  * Line numbers, syntax highlighting for C and shell scripts, keyboard and
  * mouse selection, undo/redo, incremental search (Ctrl+F), auto-indent and
- * the clipboard object every app shares (/home/system/.clipboard). Files are
+ * the clipboard every app shares (ui_clipboard_*). Files are
  * opened and saved through the root namespace capability the app was granted;
  * closing with unsaved changes asks first.
  *
@@ -23,7 +23,12 @@
 #define STATUS_H 26
 #define SCROLL_W 12
 #define TAB_COLS 4
-#define DOCS "/home/system/Documents"
+static const char *docs_dir(void) {
+    static char path[200];
+    if (!path[0]) ui_home_path(path, sizeof(path), "Documents");
+    return path;
+}
+#define DOCS docs_dir()
 #define KEY_F3 61                      /* evdev */
 
 static ui_app app;
@@ -546,7 +551,7 @@ static void open_dialog(int mode) {
     if (path[0]) {
         emuru_strlcpy(dialog_path, path, sizeof(dialog_path));
         if (mode == 1) { char *s = strrchr(dialog_path, '/'); if (s) s[1] = 0; }
-    } else snprintf(dialog_path, sizeof(dialog_path), DOCS "/%s", mode == 2 ? "untitled.c" : "");
+    } else snprintf(dialog_path, sizeof(dialog_path), "%s/%s", DOCS, mode == 2 ? "untitled.c" : "");
     listed_dir[0] = 0;
     app.keyboard_focus = 0;
 }
@@ -567,6 +572,12 @@ static void guarded(int what) {
     after_prompt();
 }
 static void dialog_confirm(void) {
+    /* "~/x" means the user's home. */
+    if (dialog_path[0] == '~' && (dialog_path[1] == '/' || !dialog_path[1])) {
+        char expanded[200];
+        snprintf(expanded, sizeof(expanded), "%s%s", ui_home(), dialog_path + 1);
+        emuru_strlcpy(dialog_path, expanded, sizeof(dialog_path));
+    }
     if (dialog == 1) {
         if (emuru_namespace_is_directory(emuru_root_namespace(), dialog_path) == 1) {
             size_t n = strlen(dialog_path);
@@ -930,7 +941,7 @@ static void draw_dialog(ui_app *a, ui_gfx *g) {
     ui_rect r = kit_modal(a, g, 560, 420);
     ui_text(g, K.bold, r.x + KIT_PAD, r.y + KIT_PAD, K.text, dialog == 1 ? "Open file" : "Save as");
     ui_rect field = { r.x + KIT_PAD, r.y + 44, r.w - 2 * KIT_PAD, KIT_ROW };
-    kit_field(a, g, 30, field, dialog_path, sizeof(dialog_path), "/home/system/Documents/file.c", 1);
+    kit_field(a, g, 30, field, dialog_path, sizeof(dialog_path), "~/Documents/file.c", 1);
     /* Directory listing of the path typed so far. */
     char dir[200];
     emuru_strlcpy(dir, dialog_path, sizeof(dir));

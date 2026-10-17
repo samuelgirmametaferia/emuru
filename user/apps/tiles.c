@@ -4,7 +4,7 @@
  * equal tiles that meet become one with their sum, once per move. Each move
  * adds a 2 (or, rarely, a 4). Reach 2048 to win, then keep going if you like.
  * U / Ctrl+Z undoes one move, N starts again. The best score is kept in
- * /home/system/.config/tiles.best.
+ * ~/.config/tiles.best.
  *
  * Tiles are objects with a previous and a current cell, so a move animates:
  * slides ease over 110 ms, then merged tiles pop and new tiles grow in.
@@ -20,7 +20,12 @@
 #define MAX_TILES 32
 #define SLIDE_US 110000
 #define POP_US 140000
-#define BEST_PATH "/home/system/.config/tiles.best"
+static const char *best_path(void) {
+    static char path[200];
+    if (!path[0]) ui_home_path(path, sizeof(path), ".config/tiles.best");
+    return path;
+}
+#define BEST_PATH best_path()
 
 typedef struct {
     int value;              /* 0 = slot unused */
@@ -90,7 +95,9 @@ static void save_best(void) {
     emuru_file f;
     char buf[24];
     int n = snprintf(buf, sizeof(buf), "%d\n", best);
-    emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/.config");
+    char config[200];
+    ui_home_path(config, sizeof(config), ".config");
+    emuru_namespace_create_directory(emuru_root_namespace(), config);
     if (emuru_namespace_open(emuru_root_namespace(), BEST_PATH,
                              EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0) return;
     emuru_file_write(f, 0, buf, (size_t)n);

@@ -196,6 +196,12 @@ int ui_scrollbar(ui_app *app, ui_gfx *g, uintptr_t id, ui_rect track, float *off
 /* ---- clipboard and line editing (shared by every app) ------------------- */
 /* The clipboard is one file every app reads and writes. get returns a malloc'd
  * copy (caller frees) or 0 when empty. */
+/* The user's home ($HOME, set by init from the session: /home/<owner> with
+ * auto-login, /home/system before setup). Personal files live under it;
+ * machine-wide coordination files (desktop settings, notifications,
+ * clipboard, rice choice) stay in /home/system. */
+const char *ui_home(void);
+void ui_home_path(char *out, size_t size, const char *relative);
 int ui_clipboard_put(const char *data, size_t n);
 /* Posts a notification every desktop shows as a toast (one small file in
  * /home/system/.notifications; the desktop removes it once shown). Needs the

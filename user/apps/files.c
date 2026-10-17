@@ -361,9 +361,16 @@ static void draw(ui_app *a, ui_gfx *g) {
     if (show_side) {
         ui_fill(g, 0, body_y, side, body_h, K.surface);
         ui_fill(g, side - 1, body_y, 1, body_h, K.border);
-        static const struct { const char *label, *path; uint32_t icon; } places[] = {
-            { "Home", "/home/system", ICON_HOME }, { "Documents", "/home/system/Documents", ICON_DOCUMENT },
-            { "Pictures", "/home/system/Pictures", ICON_IMAGE }, { "Videos", "/home/system/Videos", ICON_MOVIE },
+        static char home[160], docs[180], pics[180], vids[180];
+        if (!home[0]) {
+            emuru_strlcpy(home, ui_home(), sizeof(home));
+            ui_home_path(docs, sizeof(docs), "Documents");
+            ui_home_path(pics, sizeof(pics), "Pictures");
+            ui_home_path(vids, sizeof(vids), "Videos");
+        }
+        const struct { const char *label, *path; uint32_t icon; } places[] = {
+            { "Home", home, ICON_HOME }, { "Documents", docs, ICON_DOCUMENT },
+            { "Pictures", pics, ICON_IMAGE }, { "Videos", vids, ICON_MOVIE },
             { "Data", "/data", ICON_STORAGE }, { "System", "/system", ICON_SETTINGS }, { "Apps", "/system/apps", ICON_APPS },
         };
         ui_text_box(g, K.small, (ui_rect){ 16, body_y + 8, side - 32, 24 }, 0, K.dim, "QUICK ACCESS");
@@ -500,6 +507,7 @@ int main(int argc, char **argv) {
     if (ui_app_init(&app, "Files", 960, 600, 320, 240, EMURU_WINDOW_RESIZABLE)) return 1;
     kit_init();
     app_count = desk_apps_load(apps, DESK_MAX_APPS);
+    emuru_strlcpy(cwd, ui_home(), sizeof(cwd));
     if (argc > 1 && argv[1][0] == '/') emuru_strlcpy(cwd, argv[1], sizeof(cwd));
     refresh();
     app.draw = draw;

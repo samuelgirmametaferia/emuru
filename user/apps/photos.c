@@ -169,9 +169,10 @@ static void set_wallpaper(void) {
         snprintf(target, sizeof(target), "%s", path);
     } else {
         const char *name = strrchr(path, '/');
-        emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/.config");
-        snprintf(target, sizeof(target), "/home/system/.config/wallpaper-%.*s.img",
-                 (int)(strlen(name + 1) - 4), name + 1);
+        char config[160];
+        ui_home_path(config, sizeof(config), ".config");
+        emuru_namespace_create_directory(emuru_root_namespace(), config);
+        snprintf(target, sizeof(target), "%s/wallpaper-%.*s.img", config, (int)(strlen(name + 1) - 4), name + 1);
         emuru_file f;
         if (emuru_namespace_open(emuru_root_namespace(), target,
                                  EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0) {
@@ -305,7 +306,9 @@ int main(int argc, char **argv) {
         for (int i = 0; i < file_count; ++i) if (!strcmp(files[i], argv[1])) start = i;
         if (!file_count) snprintf(files[file_count++], sizeof(files[0]), "%s", argv[1]);
     } else {
-        add_folder("/home/system/Pictures", 0);
+        char pictures[160];
+        ui_home_path(pictures, sizeof(pictures), "Pictures");
+        add_folder(pictures, 0);
         add_folder("/system/assets", "wall-");
     }
     if (file_count) load(start);

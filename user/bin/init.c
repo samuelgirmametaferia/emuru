@@ -154,9 +154,18 @@ static int start_desktop(desktop_t *d, const char *rice) {
      * init itself stays the system principal. */
     char who[128];
     if (env->ark && emuru_ark_simple(ARK_AUTOLOGIN, 0, 0, 0, who, sizeof(who)) == 0 && !strncmp(who, "session=", 8)) {
+        /* Reply: "session=NAME\nhome=/home/NAME\n". */
+        char *home = strstr(who, "\nhome=");
         char *end = strchr(who, '\n');
         if (end) *end = 0;
         emuru_setenv("USER", who + 8);
+        if (home) {
+            home += 6;
+            char *nl = strchr(home, '\n');
+            if (nl) *nl = 0;
+            emuru_setenv("HOME", home);
+            emuru_setenv("PWD", home);
+        }
     }
     unsigned grants = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER |
                       EMURU_GRANT_GPU | EMURU_GRANT_INPUT | (env->ark ? EMURU_GRANT_ARK | EMURU_GRANT_TRACE : 0);

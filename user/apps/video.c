@@ -1,7 +1,7 @@
 /* Video — plays EMURVID1 (.emv) clips on the GPU: frames are expanded from
  * RGB565 into a GPU texture and drawn as one linear-filtered quad.
  * Controls: play/pause, restart, loop, drag-to-seek bar with a hover preview,
- * and a picker for the clips in /home/system/Videos.
+ * and a picker for the clips in ~/Videos and the shared samples.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +17,7 @@ typedef struct __attribute__((packed)) {
 } emv_header;
 
 #define CONTROLS_H 64
-#define VIDEO_DIR "/home/system/Videos"
+#define SHARED_VIDEOS "/home/system/Videos"   /* the sample clips the system installs */
 
 static ui_app app;
 static emuru_file file;
@@ -27,7 +27,7 @@ static uint8_t *raw;
 static int have_file, playing = 1, frame_index = -1, loop = 1;
 static uint64_t started_us, play_offset_us;
 static char name[96] = "No video";
-static char list[32][96];
+static char list[32][192];          /* full paths */
 static int list_count;
 static char open_error[96];
 static float list_scroll;
@@ -39,14 +39,23 @@ static float list_scroll;
 #define V_DIM 0xff9a9a9au
 #define V_TRACK 0xff4a4a4au
 
-static void scan(void) {
+/* Your ~/Videos, then the shared sample clips (when your home is not the
+ * system's). */
+static void scan_dir(const char *dir) {
     static emuru_entry entries[64];
-    long n = emuru_namespace_list(emuru_root_namespace(), VIDEO_DIR, entries, 64);
-    list_count = 0;
+    long n = emuru_namespace_list(emuru_root_namespace(), dir, entries, 64);
     for (long i = 0; i < n && list_count < 32; ++i) {
         size_t len = strlen(entries[i].name);
-        if (len > 4 && !strcmp(entries[i].name + len - 4, ".emv")) emuru_strlcpy(list[list_count++], entries[i].name, 96);
+        if (len > 4 && !strcmp(entries[i].name + len - 4, ".emv"))
+            snprintf(list[list_count++], sizeof(list[0]), "%s/%s", dir, entries[i].name);
     }
+}
+static void scan(void) {
+    char mine[160];
+    ui_home_path(mine, sizeof(mine), "Videos");
+    list_count = 0;
+    scan_dir(mine);
+    if (strcmp(mine, SHARED_VIDEOS)) scan_dir(SHARED_VIDEOS);
 }
 
 static uint64_t total_us(void) { return have_file && header.fps ? (uint64_t)header.frames * 1000000ull / header.fps : 0; }
@@ -245,7 +254,7 @@ static void draw_picker(ui_app *a, ui_gfx *g, float w, float h) {
     }
     if (!list_count) {
         ui_icon(g, ui_font_get("icons", 48), ICON_MOVIE, (ui_rect){ 0, top + 24, w, 56 }, 0xff555555);
-        ui_text_box(g, K.body, (ui_rect){ 0, top + 88, w, 24 }, 1, V_DIM, "No .emv clips in " VIDEO_DIR);
+        ui_text_box(g, K.body, (ui_rect){ 0, top + 88, w, 24 }, 1, V_DIM, "No .emv clips in ~/Videos");
         return;
     }
     float content = list_count * 48.0f;
@@ -259,11 +268,9 @@ static void draw_picker(ui_app *a, ui_gfx *g, float w, float h) {
         int down = over && a->mouse_down;
         ui_round(g, r.x, r.y, r.w, r.h, K.radius, down ? 0xff3a3a3a : over ? 0xff2a2a2a : 0xff1a1a1a);
         ui_icon(g, K.icons, ICON_MOVIE, (ui_rect){ r.x + 8, r.y, 32, r.h }, K.accent);
-        kit_label(g, K.body, (ui_rect){ r.x + 48, r.y, r.w - 56, r.h }, 0, V_TEXT, list[i]);
+        kit_label(g, K.body, (ui_rect){ r.x + 48, r.y, r.w - 56, r.h }, 0, V_TEXT, strrchr(list[i], '/') + 1);
         if (over && a->mouse_pressed) {
-            char path[160];
-            snprintf(path, sizeof(path), VIDEO_DIR "/%s", list[i]);
-            open_clip(path);
+            open_clip(list[i]);
         }
     }
     ui_clip_pop(g);
@@ -281,11 +288,7 @@ int main(int argc, char **argv) {
     kit_init();
     scan();
     if (argc > 1 && argv[1][0] == '/') open_clip(argv[1]);
-    else if (list_count) {
-        char path[160];
-        snprintf(path, sizeof(path), VIDEO_DIR "/%s", list[0]);
-        open_clip(path);
-    }
+    else if (list_count) open_clip(list[0]);
     app.draw = draw;
     app.event = event;
     ui_app_run(&app);

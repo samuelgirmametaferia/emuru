@@ -142,8 +142,10 @@ int desk_capture_save(char *path, size_t size) {
     struct tm *tm = gmtime(&now);
     char stamp[32];
     strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", tm);
-    emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/Pictures");
-    snprintf(path, size, "/home/system/Pictures/screenshot-%s.ppm", stamp);
+    char pictures[160];
+    ui_home_path(pictures, sizeof(pictures), "Pictures");
+    emuru_namespace_create_directory(emuru_root_namespace(), pictures);
+    snprintf(path, size, "%s/screenshot-%s.ppm", pictures, stamp);
     emuru_file f;
     if (emuru_namespace_open(emuru_root_namespace(), path, EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &f) < 0)
         return -1;
@@ -172,6 +174,12 @@ int desk_capture_save(char *path, size_t size) {
     emuru_object_close(f.token);
     if (w < 0 || !rows) return -1;
     printf("desk: screenshot %s\n", path);
+    emuru_file done;
+    if (emuru_namespace_open(emuru_root_namespace(), DESK_CAPTURE_DONE,
+                             EMURU_OPEN_WRITE | EMURU_OPEN_CREATE | EMURU_OPEN_TRUNCATE, &done) >= 0) {
+        emuru_file_write(done, 0, path, strlen(path));
+        emuru_object_close(done.token);
+    }
     return 0;
 }
 

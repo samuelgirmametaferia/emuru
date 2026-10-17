@@ -232,10 +232,11 @@ static int load_ppm(const char *path) {
 }
 
 static void save_image(void) {
-    emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/Pictures");
-    char path[128];
+    char pictures[160], path[200];
+    ui_home_path(pictures, sizeof(pictures), "Pictures");
+    emuru_namespace_create_directory(emuru_root_namespace(), pictures);
     for (int n = 1; n < 1000; ++n) {            /* first free name: never overwrite an earlier drawing */
-        snprintf(path, sizeof(path), "/home/system/Pictures/paint-%d.ppm", n);
+        snprintf(path, sizeof(path), "%s/paint-%d.ppm", pictures, n);
         emuru_entry e;
         if (emuru_namespace_describe(emuru_root_namespace(), path, &e) != EMURU_OK) break;
     }
@@ -449,7 +450,11 @@ int main(int argc, char **argv) {
         say(msg);
     }
     upload();
-    emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/Pictures");
+    {
+        char pictures[160];
+        ui_home_path(pictures, sizeof(pictures), "Pictures");
+        emuru_namespace_create_directory(emuru_root_namespace(), pictures);
+    }
     app.draw = draw;
     app.event = event;
     ui_app_run(&app);

@@ -6,6 +6,15 @@
 
 #define UI_CLIPBOARD "/home/system/.clipboard"
 
+const char *ui_home(void) {
+    const char *home = getenv("HOME");
+    return home && home[0] == '/' ? home : "/home/system";
+}
+
+void ui_home_path(char *out, size_t size, const char *relative) {
+    snprintf(out, size, "%s/%s", ui_home(), relative);
+}
+
 int ui_clipboard_put(const char *data, size_t n) {
     emuru_file f;
     if (emuru_namespace_open(emuru_root_namespace(), UI_CLIPBOARD,
