@@ -8,7 +8,8 @@ extern int emuru_submit(unsigned pointer);
 
 __attribute__((export_name("driver_main")))
 int driver_main(void) {
-    /* A zero pointer is a deliberate no-op probe: the kit rejects it before
-     * touching hardware, proving the module crossed the protected boundary. */
-    return emuru_submit(0);
+    /* A zero pointer is a deliberate no-op probe: the kit must reject it
+     * (EINVAL, -22) before touching hardware. 0 = the boundary held;
+     * 1 = the kit accepted a request it should have refused. */
+    return emuru_submit(0) == -22 ? 0 : 1;
 }
