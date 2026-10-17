@@ -122,6 +122,7 @@ static struct {
     int cursor_dark;
     desk_galaxy *galaxy;      /* live wallpaper, when chosen */
     float power_x;            /* left edge of the power chip */
+    float clock_x0, clock_x1; /* date and time in the bar: opens Calendar */
     int menu_window;          /* window a title-bar menu acts on */
 } d;
 
@@ -1014,6 +1015,7 @@ static void draw_bar(uint64_t now) {
             if (d.mouse_x >= ws_cell_x(i) && d.mouse_x < ws_cell_x(i) + 26) d.hover_bar = 2 + i;
         if (d.mouse_x >= ws_cell_x(ws_count()) && d.mouse_x < ws_cell_x(ws_count()) + 76) d.hover_bar = 20;
         if (d.power_x > 0 && d.mouse_x >= d.power_x) d.hover_bar = 21;
+        if (d.mouse_x >= d.clock_x0 && d.mouse_x < d.clock_x1) d.hover_bar = 22;
     }
     /* Wordmark opens the palette. */
     if (d.hover_bar == 1 || d.palette_open) ui_fill(g, 0, 0, 84, BAR_H - 1, C_HOVER);
@@ -1067,8 +1069,11 @@ static void draw_bar(uint64_t now) {
     ui_icon(g, i14, ICON_POWER, (ui_rect){ r - chip_w + 4, cy, 20, ch }, C_AMBER);
     ui_text_box(g, f_small, (ui_rect){ r - chip_w + 26, cy, chip_w - 30, ch }, 0, C_DIM, who);
     r -= chip_w + 16;
+    if (d.hover_bar == 22) ui_fill(g, d.clock_x0, cy, d.clock_x1 - d.clock_x0, ch, C_HOVER);
+    d.clock_x1 = r + 8;
     r = bar_text_left(g, r, f_bold, C_TEXT, clock) - 8;
     r = bar_text_left(g, r, f_ui, C_DIM, day) - 14;
+    d.clock_x0 = r + 6;
     if (!(d.settings.widgets & DESK_W_BAR_STATS)) return;
     ui_fill(g, r, 9, 1, BAR_H - 19, C_LINE);
     r -= 14;
@@ -1264,6 +1269,7 @@ static void press(void) {
     if (d.mouse_y < BAR_H) {
         if (d.mouse_x < 84) { open_palette(); return; }
         if (d.power_x > 0 && d.mouse_x >= d.power_x) { open_menu_page(DESK_PAGE_POWER, d.power_x, BAR_H + 4); return; }
+        if (d.mouse_x >= d.clock_x0 && d.mouse_x < d.clock_x1) { launch(app_by_command("calendar")); return; }
         for (int i = 0; i < ws_count(); ++i)
             if (d.mouse_x >= ws_cell_x(i) && d.mouse_x < ws_cell_x(i) + 26) { switch_workspace(i); return; }
         if (d.mouse_x >= ws_cell_x(ws_count()) && d.mouse_x < ws_cell_x(ws_count()) + 76) {

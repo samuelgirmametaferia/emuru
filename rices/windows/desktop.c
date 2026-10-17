@@ -112,6 +112,7 @@ static struct {
     char wallpaper_path[128];
     int cursor_dark, menu_window, menu_slot_app;
     float user_x;
+    float clock_x0, clock_x1;   /* taskbar clock: opens Calendar */
     desk_galaxy *galaxy;
 } d;
 
@@ -635,6 +636,9 @@ static void draw_taskbar(uint64_t now) {
     while (*c == ' ') ++c;
     float cw = fmaxf(ui_text_width(f_clock, c), ui_text_width(f_clock, date)) + 20;
     right -= cw + 4;
+    d.clock_x0 = right;
+    d.clock_x1 = right + cw;
+    if (point_in((ui_rect){ right, y, cw, TASKBAR_H })) ui_fill(g, right, y, cw, TASKBAR_H, 0x20ffffff);
     ui_text_box(g, f_clock, (ui_rect){ right, y + 2, cw, 18 }, 1, 0xffffffff, c);
     ui_text_box(g, f_clock, (ui_rect){ right, y + 19, cw, 18 }, 1, 0xffffffff, date);
     const char *who = desk_user();
@@ -1116,6 +1120,10 @@ static void press(void) {
         if (point_in(search_rect())) { if (!d.start_open) toggle_start(); d.search_focus = 1; return; }
         ui_rect tv = { search_rect().x + search_rect().w, (float)work_height(), 48, TASKBAR_H };
         if (point_in(tv)) { d.taskview_open = !d.taskview_open; d.start_open = 0; d.dirty = 1; return; }
+        if (d.clock_x1 > 0 && d.mouse_x >= d.clock_x0 && d.mouse_x < d.clock_x1) {
+            launch(app_by_command("calendar"));
+            return;
+        }
         if (d.user_x > 0 && d.mouse_x >= d.user_x && d.mouse_x < (int)d.width - 8) {
             open_power_menu(d.user_x, (float)work_height());
             return;

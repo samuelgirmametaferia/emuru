@@ -126,6 +126,7 @@ static struct {
     char wallpaper_path[128];
     int cursor_dark, menu_window;
     float power_x;
+    float clock_x0, clock_x1;   /* date and time in the menu bar: opens Calendar */
     desk_galaxy *galaxy;
 } d;
 
@@ -638,8 +639,12 @@ static void draw_menubar(void) {
     ui_icon(g, i16, ICON_PERSON, (ui_rect){ r - chip_w + 6, 0, 22, MENU_H }, C_INK2);
     ui_text_box(g, f_menu, (ui_rect){ r - chip_w + 30, 0, chip_w - 34, MENU_H - 1 }, 0, C_INK, who);
     r -= chip_w + 14;
+    if (d.mouse_y < MENU_H && d.mouse_x >= d.clock_x0 && d.mouse_x < d.clock_x1)
+        ui_round(g, d.clock_x0, 3, d.clock_x1 - d.clock_x0, MENU_H - 6, 7, 0x141b2a4a);
+    d.clock_x1 = r + 6;
     r = menu_text_left(g, r, f_menu_bold, C_INK, clock) - 10;
     r = menu_text_left(g, r, f_menu, C_INK2, day) - 24;
+    d.clock_x0 = r + 18;
     if (!(d.settings.widgets & DESK_W_BAR_STATS)) return;
     uint64_t used_mb = (d.sys.memory_total - d.sys.memory_free) >> 20;
     snprintf(s, sizeof(s), "%llu MB in use", (unsigned long long)used_mb);
@@ -890,6 +895,10 @@ static void press(void) {
     }
     if (d.mouse_y < MENU_H && d.power_x > 0 && d.mouse_x >= d.power_x) {
         open_menu_page(DESK_PAGE_POWER, d.power_x - 120, MENU_H + 4);
+        return;
+    }
+    if (d.mouse_y < MENU_H && d.mouse_x >= d.clock_x0 && d.mouse_x < d.clock_x1) {
+        launch(app_by_command("calendar"));
         return;
     }
     if (d.mouse_y < MENU_H && d.mouse_x < 110) {
