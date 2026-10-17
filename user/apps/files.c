@@ -10,6 +10,7 @@
 #include <emuru/ark.h>
 #include <emuru/bootstrap.h>
 #include "kit.h"
+#include "../ui/desk.h"
 
 #define MAX_ENTRIES 512
 #define TOOLBAR_H 48
@@ -71,7 +72,8 @@ static const char *ext_of(const char *n) {
     return dot && dot != n && dot[1] ? dot + 1 : "";
 }
 
-static int ext_is(const char *n, const char *e) { return !emuru_strcasecmp(ext_of(n), e); }
+static desk_app apps[DESK_MAX_APPS];
+static int app_count;
 
 static void type_label(const item *it, char *out, size_t n) {
     if (it->dir) { snprintf(out, n, "Folder"); return; }
@@ -163,16 +165,22 @@ static void open_entry(int i) {
     join(path, sizeof(path), items[i].name);
     if (items[i].dir) { emuru_strlcpy(pending_go, path, sizeof(pending_go)); return; }
     const char *n = items[i].name;
-    const char *app_path = "/system/apps/edit";
-    if (ext_is(n, "mesh")) app_path = "/system/apps/studio3d";
-    else if (ext_is(n, "emv")) app_path = "/system/apps/video";
-    else if (!strncmp(cwd, "/system/bin", 11) || !strncmp(cwd, "/system/apps", 12)) app_path = path;     /* run a program */
     emuru_process p;
-    emuru_pipe none = { 0 };
-    long r = emuru_process_spawn(app_path, app_path == path ? "" : path,
-                                 EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_GPU, none, &p);
-    if (r >= 0) { emuru_object_close(p.output.token); snprintf(status, sizeof(status), "Opened %s", n); }
-    else snprintf(status, sizeof(status), "Could not open %s", n);
+    long r;
+    int program = (!strncmp(cwd, "/system/bin", 11) || !strncmp(cwd, "/system/apps", 12)) && !strchr(n, '.');
+    if (program) {
+        emuru_pipe none = { 0 };
+        r = emuru_process_spawn(path, "", EMURU_GRANT_FILES_READ | EMURU_GRANT_GPU, none, &p);
+    } else {
+        /* The app that declared this extension in its manifest opens it, with
+         * the grants it declared (desk.h). */
+        r = desk_open_file(path, &p);
+    }
+    if (r >= 0) {
+        emuru_object_close(p.output.token);
+        if (p.control) emuru_object_close(p.control);
+        snprintf(status, sizeof(status), "Opened %s", n);
+    } else snprintf(status, sizeof(status), "No app opens %s", n);
 }
 
 static void create_folder(void) {
@@ -408,10 +416,12 @@ static void draw(ui_app *a, ui_gfx *g) {
         kit_row_bg(g, r, selected == i, over, 0);
         const item *it = &items[i];
         uint32_t icon = it->dir ? ICON_FOLDER : ICON_DOCUMENT, color = it->dir ? K.warn : K.dim;
-        if (ext_is(it->name, "mesh")) { icon = ICON_VIEW_3D; color = K.accent; }
-        else if (ext_is(it->name, "emv")) { icon = ICON_MOVIE; color = K.danger; }
-        else if (ext_is(it->name, "txt") || ext_is(it->name, "md")) { icon = ICON_NOTE; color = K.accent; }
-        else if (!it->dir && (!strncmp(cwd, "/system/bin", 11) || !strncmp(cwd, "/system/apps", 12))) { icon = ICON_APPS; color = K.ok; }
+        int handler = it->dir ? -1 : desk_app_for(it->name, apps, app_count);
+        /* A file whose extension an app declared wears that app's icon. */
+        if (handler >= 0 && ext_of(it->name)[0] && desk_list_has(apps[handler].opens, ext_of(it->name))) {
+            icon = apps[handler].icon;
+            color = apps[handler].color | 0xff000000u;
+        } else if (!it->dir && (!strncmp(cwd, "/system/bin", 11) || !strncmp(cwd, "/system/apps", 12))) { icon = ICON_APPS; color = K.ok; }
         ui_icon(g, K.icons, icon, (ui_rect){ r.x + 8, r.y, 24, ROW_H }, color);
         kit_label(g, K.body, (ui_rect){ r.x + 40, r.y, r.w - 40 - size_w - type_w - 8, ROW_H }, 0, K.text, it->name);
         {
@@ -489,6 +499,7 @@ static void draw(ui_app *a, ui_gfx *g) {
 int main(int argc, char **argv) {
     if (ui_app_init(&app, "Files", 960, 600, 320, 240, EMURU_WINDOW_RESIZABLE)) return 1;
     kit_init();
+    app_count = desk_apps_load(apps, DESK_MAX_APPS);
     if (argc > 1 && argv[1][0] == '/') emuru_strlcpy(cwd, argv[1], sizeof(cwd));
     refresh();
     app.draw = draw;

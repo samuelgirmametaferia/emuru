@@ -113,9 +113,13 @@ void __libc_init(void) {
     else stream_init(stdout, S_CONSOLE, 0, 0, 1);
     *stderr = *stdout;
     stderr->buffer = stderr->inline_buffer;
-    stdout->mode = _IOLBF;
     stderr->mode = _IONBF;
     __env_init();
+    /* Line buffering is for people watching a terminal. When the shell says
+     * output goes to a file, pipe or $() (EMURU_TTY=0), fill whole buffers:
+     * one write per 4 KB instead of one per line. */
+    const char *tty = getenv("EMURU_TTY");
+    stdout->mode = tty && tty[0] == '0' ? _IOFBF : _IOLBF;
 }
 
 void __libc_fini(void) {

@@ -8,3 +8,4 @@ category=media
 description=Play Emuru video files
 keywords=movie,player,media
 grants=files-read
+opens=emv

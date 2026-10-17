@@ -27,12 +27,20 @@ typedef struct {
     uint32_t icon;          /* codepoint in the shared icon font */
     uint32_t color;         /* tile colour the app asked for (ARGB) */
     unsigned grants;        /* EMURU_GRANT_* the app declares it needs */
+    char opens[96];         /* file extensions it opens: "txt,md,*" (* = any other file) */
 } desk_app;
 
 /* Reads /system/apps/<name>.app manifests, sorted by name. */
 int desk_apps_load(desk_app *out, int max);
 /* Icon font codepoint for a name used in manifests ("terminal", "folder"). */
 uint32_t desk_icon_named(const char *name);
+/* The app that declared it opens this file's extension (case-insensitive),
+ * else the one that declared "*", else -1. */
+int desk_app_for(const char *path, const desk_app *apps, int count);
+/* 1 when a comma-separated list ("txt,md,*") holds `word`, ignoring case. */
+int desk_list_has(const char *list, const char *word);
+/* Opens a file with the app that declared it; returns the pid or < 0. */
+long desk_open_file(const char *path, emuru_process *out);
 /* Search-box editing for launchers: printable keys append, Backspace deletes,
  * Ctrl+A selects all (the next key replaces it), Ctrl+V pastes, Ctrl+C copies,
  * Ctrl+U clears, Ctrl+W / Ctrl+Backspace delete a word. Returns 1 when the key

@@ -8,3 +8,4 @@ category=media
 description=Inspect 3D models on the GPU
 keywords=3d,models,mesh
 grants=files-read
+opens=mesh

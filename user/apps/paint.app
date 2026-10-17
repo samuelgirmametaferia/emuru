@@ -8,3 +8,4 @@ category=create
 description=Draw with brushes and shapes
 keywords=draw,image,canvas
 grants=files-write
+opens=ppm

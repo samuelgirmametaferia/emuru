@@ -150,6 +150,43 @@ static void app_pair(void *user, const char *key, const char *value) {
     else if (!strcmp(key, "icon")) a->icon = desk_icon_named(value);
     else if (!strcmp(key, "color")) a->color = 0xff000000u | (uint32_t)strtoul(value, 0, 16);
     else if (!strcmp(key, "grants")) a->grants = parse_grants(value);
+    else if (!strcmp(key, "opens")) snprintf(a->opens, sizeof(a->opens), "%s", value);
+}
+
+int desk_list_has(const char *list, const char *word) {
+    size_t n = strlen(word);
+    for (const char *p = list; *p;) {
+        while (*p == ',' || *p == ' ') p++;
+        const char *e = p;
+        while (*e && *e != ',' && *e != ' ') e++;
+        if ((size_t)(e - p) == n && !emuru_strncasecmp(p, word, n)) return 1;
+        p = e;
+    }
+    return 0;
+}
+
+int desk_app_for(const char *path, const desk_app *apps, int count) {
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    const char *dot = strrchr(base, '.');
+    int fallback = -1;
+    for (int i = 0; i < count; ++i) {
+        if (dot && dot != base && dot[1] && desk_list_has(apps[i].opens, dot + 1)) return i;
+        if (fallback < 0 && desk_list_has(apps[i].opens, "*")) fallback = i;
+    }
+    return fallback;
+}
+
+long desk_open_file(const char *path, emuru_process *out) {
+    static desk_app apps[DESK_MAX_APPS];
+    int count = desk_apps_load(apps, DESK_MAX_APPS);
+    int i = desk_app_for(path, apps, count);
+    if (i < 0) return -1;
+    /* One argument: quote it when the path has spaces. */
+    char arg[300];
+    if (strchr(path, ' ')) snprintf(arg, sizeof(arg), "'%s'", path);
+    else snprintf(arg, sizeof(arg), "%s", path);
+    return desk_launch(&apps[i], arg, out);
 }
 
 static int by_name(const void *pa, const void *pb) {

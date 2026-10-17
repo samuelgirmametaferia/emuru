@@ -676,36 +676,15 @@ impl ObjectFileSystem {
             .ok_or(FsError::FileTooLarge)?;
         let last_block = usize::try_from(last_byte / block_size as u64)
             .map_err(|_| FsError::FileTooLarge)?;
-        let mut ciphertext = vec![0u8; block_size];
-        let mut plaintext = vec![0u8; block_size];
-        let mut copied = 0usize;
-        for block_index in first_block..=last_block {
-            let integrity = node.integrity.get(block_index).ok_or(FsError::CorruptMetadata)?;
-            self.device.read_blocks(
-                self.media_generation,
-                integrity.physical_block,
-                &mut ciphertext,
-            )?;
-            self.crypto.open_block(
-                &self.uuid,
-                integrity.physical_block,
-                integrity.transaction,
-                &ciphertext,
-                &integrity.tag,
-                &mut plaintext,
-            )?;
-            if crc32c(&plaintext) != integrity.checksum {
-                return Err(FsError::CorruptMetadata);
-            }
-            let block_start = block_index as u64 * block_size as u64;
-            let source_start = offset.saturating_sub(block_start) as usize;
-            let source_end = core::cmp::min(block_size, source_start + count - copied);
-            let chunk = source_end - source_start;
-            output[copied..copied + chunk]
-                .copy_from_slice(&plaintext[source_start..source_end]);
-            copied += chunk;
-        }
-        Ok(copied)
+        let entries = node
+            .integrity
+            .get(first_block..=last_block)
+            .ok_or(FsError::CorruptMetadata)?;
+        let mut plaintext = vec![0u8; entries.len() * block_size];
+        self.open_blocks(entries, &mut plaintext)?;
+        let skip = (offset - first_block as u64 * block_size as u64) as usize;
+        output[..count].copy_from_slice(&plaintext[skip..skip + count]);
+        Ok(count)
     }
 
     /// O(number of extents) reflink. Data blocks become copy-on-write shared;
@@ -946,6 +925,199 @@ impl ObjectFileSystem {
         Ok(())
     }
 
+    /// Writes `input` at `offset`, re-encrypting only the blocks it touches.
+    /// Untouched blocks keep their physical location; replaced blocks are cut
+    /// out of their extents and freed, so a file's extents still cover exactly
+    /// its blocks. Appending N bytes costs O(N) data work instead of
+    /// O(file size). Extents shared with a reflink clone are not split: that
+    /// rare case falls back to rewriting the whole file.
+    pub fn write_file_range(
+        &mut self,
+        capabilities: &CapabilitySpace<'_>,
+        access: FsAccess,
+        id: ObjectId,
+        offset: u64,
+        input: &[u8],
+    ) -> Result<(), FsError> {
+        self.authorize(capabilities, access, Rights::from_bits(RIGHT_FS_WRITE))?;
+        self.ensure_writable()?;
+        if input.is_empty() {
+            return Ok(());
+        }
+        let old = self.nodes.get(&id).cloned().ok_or(FsError::NotFound)?;
+        if old.kind != ObjectKind::File {
+            return Err(FsError::NotFile);
+        }
+        let block_size = self.device.geometry().logical_block_size as u64;
+        let end = offset
+            .checked_add(input.len() as u64)
+            .ok_or(FsError::FileTooLarge)?;
+        let old_blocks = old.integrity.len() as u64;
+        let first = offset / block_size;
+        let last = (end - 1) / block_size;
+        // A write past the end zero-fills the gap blocks too.
+        let start = first.min(old_blocks);
+        let count = last - start + 1;
+
+        // Logical blocks [start, replaced_end) already exist and are replaced.
+        // Extents list a file's blocks in logical order, so each extent
+        // covers a known logical span.
+        let replaced_end = (last + 1).min(old_blocks);
+        let mut shared = false;
+        let mut span = 0u64;
+        for extent in &old.extents {
+            let (l0, l1) = (span, span + extent.blocks);
+            span = l1;
+            if start.max(l0) < replaced_end.min(l1)
+                && self.extent_references.get(extent).copied().unwrap_or(0) > 1
+            {
+                shared = true;
+            }
+        }
+        if shared {
+            let mut bytes = self.read_file_unchecked(id)?;
+            let end_usize = usize::try_from(end).map_err(|_| FsError::FileTooLarge)?;
+            if bytes.len() < end_usize {
+                bytes.resize(end_usize, 0);
+            }
+            bytes[offset as usize..end_usize].copy_from_slice(input);
+            return self.rewrite_file(id, &bytes);
+        }
+
+        // Only the first and last blocks can be partly overwritten existing
+        // data (blocks in a gap past the end are new zeros): read those two.
+        let bs = block_size as usize;
+        let mut head: Option<Vec<u8>> = None;
+        let mut tail: Option<Vec<u8>> = None;
+        for (logical, slot) in [(first, &mut head), (last, &mut tail)] {
+            let block_start = logical * block_size;
+            let covered = offset <= block_start && end >= block_start + block_size;
+            if logical < old_blocks && !covered && slot.is_none() {
+                let mut ciphertext = vec![0u8; bs];
+                let mut plaintext = vec![0u8; bs];
+                let integrity = old.integrity[logical as usize];
+                self.open_block_into(&integrity, &mut ciphertext, &mut plaintext)?;
+                *slot = Some(plaintext);
+            }
+        }
+        if first == last && tail.is_none() {
+            tail = head.clone();
+        }
+
+        let new_extents = self.allocate_extents(count, u64::MAX, true)?;
+        let transaction = self
+            .generation
+            .checked_add(1)
+            .ok_or(FsError::ObjectIdExhausted)?;
+        let sealed = self.seal_extents(&new_extents, transaction, |index, block| {
+            let logical = start + index as u64;
+            if logical == first {
+                if let Some(old_block) = &head { block.copy_from_slice(old_block); }
+            } else if logical == last {
+                if let Some(old_block) = &tail { block.copy_from_slice(old_block); }
+            }
+            let block_start = logical * block_size;
+            let from = offset.max(block_start);
+            let to = end.min(block_start + block_size);
+            if from < to {
+                block[(from - block_start) as usize..(to - block_start) as usize]
+                    .copy_from_slice(&input[(from - offset) as usize..(to - offset) as usize]);
+            }
+        });
+        let written = match sealed.and_then(|w| self.device.flush(self.media_generation).map(|_| w).map_err(Into::into)) {
+            Ok(written) => written,
+            Err(error) => {
+                self.release_unreferenced(&new_extents);
+                return Err(error);
+            }
+        };
+
+        // Cut the replaced span out of the extents that held it, keeping
+        // logical order: pieces before the write, the new blocks, pieces after.
+        let mut before = Vec::with_capacity(old.extents.len());
+        let mut after = Vec::new();
+        let mut split: Vec<(Extent, Vec<Extent>, Extent)> = Vec::new();
+        let mut span = 0u64;
+        for extent in &old.extents {
+            let (l0, l1) = (span, span + extent.blocks);
+            span = l1;
+            let (cut0, cut1) = (start.max(l0), replaced_end.min(l1));
+            if cut0 >= cut1 {
+                if l1 <= start { before.push(*extent) } else { after.push(*extent) }
+                continue;
+            }
+            let mut pieces = Vec::new();
+            if cut0 > l0 {
+                let piece = Extent { start: extent.start, blocks: cut0 - l0 };
+                before.push(piece);
+                pieces.push(piece);
+            }
+            if cut1 < l1 {
+                let piece = Extent { start: extent.start + (cut1 - l0), blocks: l1 - cut1 };
+                after.push(piece);
+                pieces.push(piece);
+            }
+            let hole = Extent { start: extent.start + (cut0 - l0), blocks: cut1 - cut0 };
+            split.push((*extent, pieces, hole));
+        }
+        let mut kept = before;
+        kept.extend_from_slice(&new_extents);
+        kept.extend_from_slice(&after);
+
+        let mut replacement = old.clone();
+        replacement.generation = replacement.generation.wrapping_add(1).max(1);
+        replacement.size = old.size.max(end);
+        let replaced_count = (replaced_end - start) as usize;
+        replacement
+            .integrity
+            .splice(start as usize..start as usize + replaced_count, written);
+        replacement.extents = kept;
+        let encoded = match encode_node(&replacement) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                self.release_unreferenced(&new_extents);
+                return Err(error);
+            }
+        };
+        if let Err(error) = self.commit_record(1, &encoded) {
+            self.release_unreferenced(&new_extents);
+            return Err(error);
+        }
+        self.reference_extents(&new_extents);
+        for (whole, pieces, hole) in split {
+            self.extent_references.remove(&whole);
+            self.reference_extents(&pieces);
+            self.allocator.release(hole)?;
+            if self.device.geometry().supports_discard {
+                let _ = self.device.discard(self.media_generation, hole.start, hole.blocks);
+            }
+        }
+        self.nodes.insert(id, replacement);
+        Ok(())
+    }
+
+    fn open_block_into(
+        &mut self,
+        integrity: &BlockIntegrity,
+        ciphertext: &mut [u8],
+        plaintext: &mut [u8],
+    ) -> Result<(), FsError> {
+        self.device
+            .read_blocks(self.media_generation, integrity.physical_block, ciphertext)?;
+        self.crypto.open_block(
+            &self.uuid,
+            integrity.physical_block,
+            integrity.transaction,
+            ciphertext,
+            &integrity.tag,
+            plaintext,
+        )?;
+        if crc32c(plaintext) != integrity.checksum {
+            return Err(FsError::CorruptMetadata);
+        }
+        Ok(())
+    }
+
     fn read_file_unchecked(&mut self, id: ObjectId) -> Result<Vec<u8>, FsError> {
         let node = self.nodes.get(&id).cloned().ok_or(FsError::NotFound)?;
         if node.kind != ObjectKind::File {
@@ -958,26 +1130,7 @@ impl ObjectFileSystem {
             .checked_mul(block_size)
             .ok_or(FsError::FileTooLarge)?;
         let mut output = vec![0u8; capacity];
-        let mut ciphertext = vec![0u8; block_size];
-        for (index, integrity) in node.integrity.iter().enumerate() {
-            self.device.read_blocks(
-                self.media_generation,
-                integrity.physical_block,
-                &mut ciphertext,
-            )?;
-            let destination = &mut output[index * block_size..(index + 1) * block_size];
-            self.crypto.open_block(
-                &self.uuid,
-                integrity.physical_block,
-                integrity.transaction,
-                &ciphertext,
-                &integrity.tag,
-                destination,
-            )?;
-            if crc32c(destination) != integrity.checksum {
-                return Err(FsError::CorruptMetadata);
-            }
-        }
+        self.open_blocks(&node.integrity, &mut output)?;
         output.truncate(usize::try_from(node.size).map_err(|_| FsError::FileTooLarge)?);
         Ok(output)
     }
@@ -989,38 +1142,105 @@ impl ObjectFileSystem {
         bytes: &[u8],
     ) -> Result<Vec<BlockIntegrity>, FsError> {
         let block_size = self.device.geometry().logical_block_size as usize;
+        self.seal_extents(extents, transaction, |index, block| {
+            let from = index * block_size;
+            if from < bytes.len() {
+                let copy = core::cmp::min(bytes.len() - from, block_size);
+                block[..copy].copy_from_slice(&bytes[from..from + copy]);
+            }
+        })
+    }
+
+    /// Seals blocks into `extents` in order and writes each contiguous run
+    /// with one device command (up to max_transfer_blocks), instead of one
+    /// command per block. `fill(i, block)` writes the i-th block's plaintext
+    /// into a zeroed buffer.
+    fn seal_extents(
+        &mut self,
+        extents: &[Extent],
+        transaction: u64,
+        mut fill: impl FnMut(usize, &mut [u8]),
+    ) -> Result<Vec<BlockIntegrity>, FsError> {
+        let block_size = self.device.geometry().logical_block_size as usize;
+        let max_blocks = (self.device.geometry().max_transfer_blocks as usize).max(1);
+        let total: u64 = extents.iter().map(|extent| extent.blocks).sum();
+        let batch_blocks = core::cmp::min(total as usize, max_blocks).max(1);
         let mut plaintext = vec![0u8; block_size];
-        let mut ciphertext = vec![0u8; block_size];
-        let mut integrity = Vec::new();
-        let mut input_offset = 0usize;
+        let mut batch = vec![0u8; batch_blocks * block_size];
+        let mut integrity = Vec::with_capacity(total as usize);
+        let mut index = 0usize;
         for extent in extents {
-            for physical_block in extent.start..extent.start + extent.blocks {
-                plaintext.fill(0);
-                let remaining = bytes.len().saturating_sub(input_offset);
-                let copy = core::cmp::min(remaining, block_size);
-                if copy != 0 {
-                    plaintext[..copy].copy_from_slice(&bytes[input_offset..input_offset + copy]);
-                    input_offset += copy;
+            let mut physical = extent.start;
+            let end = extent.start + extent.blocks;
+            while physical < end {
+                let run = core::cmp::min((end - physical) as usize, batch_blocks);
+                for k in 0..run {
+                    plaintext.fill(0);
+                    fill(index, &mut plaintext);
+                    let physical_block = physical + k as u64;
+                    let checksum = crc32c(&plaintext);
+                    let tag = self.crypto.seal_block(
+                        &self.uuid,
+                        physical_block,
+                        transaction,
+                        &plaintext,
+                        &mut batch[k * block_size..(k + 1) * block_size],
+                    )?;
+                    integrity.push(BlockIntegrity {
+                        physical_block,
+                        transaction,
+                        checksum,
+                        tag,
+                    });
+                    index += 1;
                 }
-                let checksum = crc32c(&plaintext);
-                let tag = self.crypto.seal_block(
-                    &self.uuid,
-                    physical_block,
-                    transaction,
-                    &plaintext,
-                    &mut ciphertext,
-                )?;
-                self.device
-                    .write_blocks(self.media_generation, physical_block, &ciphertext)?;
-                integrity.push(BlockIntegrity {
-                    physical_block,
-                    transaction,
-                    checksum,
-                    tag,
-                });
+                self.write_chunks(physical, &batch[..run * block_size])?;
+                physical += run as u64;
             }
         }
         Ok(integrity)
+    }
+
+    /// Reads and verifies `integrity` blocks into `output` (one block size
+    /// each), one device command per physically contiguous run.
+    fn open_blocks(
+        &mut self,
+        integrity: &[BlockIntegrity],
+        output: &mut [u8],
+    ) -> Result<(), FsError> {
+        let block_size = self.device.geometry().logical_block_size as usize;
+        let max_blocks = (self.device.geometry().max_transfer_blocks as usize).max(1);
+        let batch_blocks = core::cmp::min(integrity.len(), max_blocks).max(1);
+        let mut batch = vec![0u8; batch_blocks * block_size];
+        let mut i = 0usize;
+        while i < integrity.len() {
+            let first = integrity[i].physical_block;
+            let mut run = 1usize;
+            while i + run < integrity.len()
+                && run < batch_blocks
+                && integrity[i + run].physical_block == first + run as u64
+            {
+                run += 1;
+            }
+            self.read_chunks(first, &mut batch[..run * block_size])?;
+            for k in 0..run {
+                let entry = &integrity[i + k];
+                let destination = &mut output[(i + k) * block_size..(i + k + 1) * block_size];
+                self.crypto.open_block(
+                    &self.uuid,
+                    entry.physical_block,
+                    entry.transaction,
+                    &batch[k * block_size..(k + 1) * block_size],
+                    &entry.tag,
+                    destination,
+                )?;
+                if crc32c(destination) != entry.checksum {
+                    return Err(FsError::CorruptMetadata);
+                }
+            }
+            i += run;
+        }
+        Ok(())
     }
 
     fn allocate_extents(

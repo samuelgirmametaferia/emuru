@@ -171,6 +171,18 @@ if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); faile
 got=$(which ls | grep -c /system/bin/ls)
 want=$(printf '1')
 if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed which"; echo "FAIL which: got [$got] want [$want]"; fi
+got=$(app for /x/picture.PPM | cut -f1)
+want=$(printf 'paint')
+if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed app-for"; echo "FAIL app-for: got [$got] want [$want]"; fi
+got=$(app for /x/unknown.zzz | cut -f1)
+want=$(printf 'edit')
+if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed app-for-any"; echo "FAIL app-for-any: got [$got] want [$want]"; fi
+got=$(seq 1 60000 > /home/system/.selftest/big && wc -c < /home/system/.selftest/big)
+want=$(printf '348894')
+if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed big-write"; echo "FAIL big-write: got [$got] want [$want]"; fi
+got=$(tail -n 1 /home/system/.selftest/big)
+want=$(printf '60000')
+if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed big-tail"; echo "FAIL big-tail: got [$got] want [$want]"; fi
 got=$(rm -r /home/system/.selftest && echo clean)
 want=$(printf 'clean')
 if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed cleanup"; echo "FAIL cleanup: got [$got] want [$want]"; fi

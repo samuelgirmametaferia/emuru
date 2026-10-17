@@ -4,6 +4,8 @@
  *   app --json          the same, for agents
  *   app info NAME       name, description, category, icon, declared grants
  *   app open NAME [ARGS]  start it with the grants it declares
+ *   app for PATH        which app opens this file (manifests declare opens=)
+ *   app file PATH       open the file with that app
  *
  * Apps declare themselves in /system/apps/NAME.app; every rice and this tool
  * read the same manifests (desk.h). */
@@ -32,7 +34,7 @@ static int find(int count, const char *name) {
 }
 
 int main(int argc, char **argv) {
-    static const char usage[] = "usage: app [--json] | app info NAME | app open NAME [ARGS...]\n";
+    static const char usage[] = "usage: app [--json] | app info NAME | app open NAME [ARGS...] | app for PATH | app file PATH\n";
     if (cu_help(argc, argv, usage)) return 0;
     int count = desk_apps_load(apps, DESK_MAX_APPS);
     char g[96];
@@ -52,12 +54,30 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 3) { fputs(usage, stderr); return 2; }
+    if (!strcmp(argv[1], "for") || !strcmp(argv[1], "file")) {
+        char path[256];
+        cu_resolve(argv[2], path, sizeof(path));
+        int h = desk_app_for(path, apps, count);
+        if (h < 0) { cu_error("app", "no app declares it opens %s", path); return 1; }
+        if (!strcmp(argv[1], "for")) { printf("%s\t%s\n", apps[h].command, apps[h].name); return 0; }
+        int kind = cu_stat(path, 0);
+        if (kind == 0) { cu_error("app", "%s: no such file", path); return 1; }
+        if (kind == 1) { cu_error("app", "%s is a folder (try: app open files %s)", path, path); return 1; }
+        emuru_process p;
+        long r = desk_open_file(path, &p);
+        if (r < 0) { cu_error("app", "%s: cannot start %s (%ld)", path, apps[h].name, r); return 1; }
+        emuru_object_close(p.output.token);
+        if (p.control) emuru_object_close(p.control);
+        printf("opened %s in %s (pid %llu)\n", path, apps[h].name, (unsigned long long)p.pid);
+        return 0;
+    }
     int i = find(count, argv[2]);
     if (i < 0) { cu_error("app", "no app named '%s' (try: app)", argv[2]); return 1; }
     if (!strcmp(argv[1], "info")) {
         grants_text(apps[i].grants, g, sizeof(g));
-        printf("%s\n  %s\n  command   %s\n  program   %s\n  category  %s\n  keywords  %s\n  grants    %s\n",
-               apps[i].name, apps[i].description, apps[i].command, apps[i].exec, apps[i].category, apps[i].keywords, g);
+        printf("%s\n  %s\n  command   %s\n  program   %s\n  category  %s\n  keywords  %s\n  grants    %s\n  opens     %s\n",
+               apps[i].name, apps[i].description, apps[i].command, apps[i].exec, apps[i].category, apps[i].keywords, g,
+               apps[i].opens[0] ? apps[i].opens : "-");
         return 0;
     }
     if (!strcmp(argv[1], "open")) {

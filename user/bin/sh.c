@@ -97,7 +97,16 @@ static void errf(const char *format, ...) {
 /* ---- raw terminal input ------------------------------------------------------ */
 static int stdin_open = 1;
 /* One byte from the host: 1 got a byte, 0 nothing yet, -1 end of input. */
+/* Keys typed ahead while a quick command ran, handed back to the editor. */
+static unsigned char typeahead[256];
+static int typeahead_len, typeahead_pos;
+
 static int input_poll(unsigned char *byte) {
+    if (typeahead_pos < typeahead_len) {
+        *byte = typeahead[typeahead_pos++];
+        if (typeahead_pos == typeahead_len) typeahead_pos = typeahead_len = 0;
+        return 1;
+    }
     const emuru_environment *env = emuru_env();
     if (!env->stdin_pipe || !stdin_open) return -1;
     long r = emuru_pipe_read((emuru_pipe){ env->stdin_pipe }, byte, 1);
@@ -1008,7 +1017,25 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
     }
     (void)out_path;
 
+    /* Output bound for a file is gathered into large writes. */
+    static char *file_buf;
+    size_t file_len = 0;
+    enum { FILE_BUF = 64 * 1024 };
+    if (out_to_file == 1 && !file_buf) file_buf = malloc(FILE_BUF);
+#define FILE_PUT(data, n) do { \
+        size_t n_ = (size_t)(n); \
+        if (!file_buf) { emuru_file_write(out_file, out_offset, (data), n_); out_offset += n_; break; } \
+        if (file_len + n_ > FILE_BUF) { emuru_file_write(out_file, out_offset, file_buf, file_len); out_offset += file_len; file_len = 0; } \
+        if (n_ > FILE_BUF) { emuru_file_write(out_file, out_offset, (data), n_); out_offset += n_; break; } \
+        memcpy(file_buf + file_len, (data), n_); file_len += n_; \
+    } while (0)
+
     int interrupted = 0;
+    /* Keys typed in a command's first moments are usually the next command,
+     * typed ahead: hold them unechoed, and if the command finishes quickly
+     * give them back to the prompt instead of losing them. */
+    uint64_t hold_until = emuru_time_us() + 300000;
+    int holding = 1;
     if (ok && job->count && !background) {
         char buf[2048];
         for (;;) {
@@ -1017,6 +1044,10 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
             for (int i = 0; i < n; ++i) {
                 feed_t *f = &feeds[i];
                 if (!f->wr.token) continue;
+                if (f->tty && holding && emuru_time_us() >= hold_until) {
+                    holding = 0;
+                    if (f->line_len) sink_put(out_sink, f->line, (size_t)f->line_len);
+                }
                 if (f->tty) {
                     unsigned char b;
                     int got;
@@ -1033,15 +1064,16 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
                             feed_close(f);
                             break;
                         } else if (b == '\r' || b == '\n') {
+                            if (holding) { holding = 0; sink_put(out_sink, f->line, (size_t)f->line_len); }
                             f->line[f->line_len++] = '\n';
                             sink_put(out_sink, "\r\n", 2);
                             emuru_pipe_write(f->wr, f->line, (size_t)f->line_len);
                             f->line_len = 0;
                         } else if (b == 0x7f || b == 8) {
-                            if (f->line_len) { f->line_len--; sink_put(out_sink, "\b \b", 3); }
+                            if (f->line_len) { f->line_len--; if (!holding) sink_put(out_sink, "\b \b", 3); }
                         } else if (b >= 32 && f->line_len < (int)sizeof(f->line) - 2) {
                             f->line[f->line_len++] = (char)b;
-                            sink_put(out_sink, (char *)&b, 1);
+                            if (!holding) sink_put(out_sink, (char *)&b, 1);
                         }
                     }
                     if (got < 0 && f->wr.token) { feed_close(f); }
@@ -1075,8 +1107,7 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
                 if (r > 0) {
                     activity = 1;
                     if (out_to_file == 1) {
-                        emuru_file_write(out_file, out_offset, buf, (size_t)r);
-                        out_offset += (uint64_t)r;
+                        FILE_PUT(buf, r);
                     } else if (out_to_file == 0) {
                         sink_put(out_sink, buf, (size_t)r);
                     }
@@ -1094,7 +1125,7 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
                         /* last stage gone: drain what remains */
                         long r;
                         while ((r = emuru_pipe_read(out_pipe, buf, sizeof(buf))) > 0) {
-                            if (out_to_file == 1) { emuru_file_write(out_file, out_offset, buf, (size_t)r); out_offset += (uint64_t)r; }
+                            if (out_to_file == 1) FILE_PUT(buf, r);
                             else if (out_to_file == 0) sink_put(out_sink, buf, (size_t)r);
                         }
                         emuru_object_close(out_pipe.token);
@@ -1108,7 +1139,20 @@ static int run_pipeline(cmd_t *cmds, int n, int background, const char *text) {
             if (!alive) { emuru_object_close(out_pipe.token); out_pipe.token = 0; break; }
             if (!activity) emuru_sleep_us(1500);
         }
-        if (out_to_file == 1) emuru_object_close(out_file.token);
+        if (out_to_file == 1) {
+            if (file_len) emuru_file_write(out_file, out_offset, file_buf, file_len);
+            emuru_object_close(out_file.token);
+        }
+#undef FILE_PUT
+        /* An unfinished line typed while the command ran goes to the prompt. */
+        for (int i = 0; i < n; ++i)
+            if (feeds[i].tty && feeds[i].line_len && !interrupted) {
+                int room = (int)sizeof(typeahead) - typeahead_len;
+                int k = feeds[i].line_len < room ? feeds[i].line_len : room;
+                memcpy(typeahead + typeahead_len, feeds[i].line, (size_t)k);
+                typeahead_len += k;
+                feeds[i].line_len = 0;
+            }
         for (int i = 0; i < n; ++i) feed_close(&feeds[i]);
         status = interrupted ? 130 : job->stages[job->count - 1].status;
         for (int s = 0; s < job->count; ++s) stage_finish(&job->stages[s]);

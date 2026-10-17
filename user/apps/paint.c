@@ -193,6 +193,44 @@ static int save_ppm(const char *path) {
     return ok;
 }
 
+/* Reads a binary PPM (P6, maxval 255) into the canvas, clipped to its size.
+ * Paint saves this format, and Files opens .ppm here (paint.app opens=ppm). */
+static int load_ppm(const char *path) {
+    emuru_file f;
+    if (emuru_namespace_open(emuru_root_namespace(), path, EMURU_OPEN_READ, &f) < 0) return -1;
+    unsigned char head[64];
+    long got = emuru_file_read(f, 0, head, sizeof(head));
+    int field[3] = { 0, 0, 0 }, k = 0;
+    long i = 2;
+    if (got < 8 || head[0] != 'P' || head[1] != '6') { emuru_object_close(f.token); return -1; }
+    while (k < 3 && i < got) {
+        if (head[i] == '#') { while (i < got && head[i] != '\n') i++; continue; }
+        if (head[i] >= '0' && head[i] <= '9') {
+            while (i < got && head[i] >= '0' && head[i] <= '9') field[k] = field[k] * 10 + (head[i++] - '0');
+            k++;
+        } else i++;
+    }
+    i++;                                    /* one whitespace byte ends the header */
+    int w = field[0], h = field[1];
+    if (k < 3 || field[2] != 255 || w <= 0 || h <= 0 || w > 16384 || h > 16384) { emuru_object_close(f.token); return -1; }
+    unsigned char *row = malloc((size_t)w * 3);
+    if (!row) { emuru_object_close(f.token); return -1; }
+    begin_stroke();
+    for (int p = 0; p < CW * CH; ++p) pixels[p] = 0xffffffff;
+    for (int y = 0; y < h && y < CH; ++y) {
+        if (emuru_file_read(f, (uint64_t)i + (uint64_t)y * w * 3, row, (size_t)w * 3) != (long)w * 3) break;
+        for (int x = 0; x < w && x < CW; ++x)
+            pixels[y * CW + x] = 0xff000000u | (uint32_t)row[x * 3] << 16 | (uint32_t)row[x * 3 + 1] << 8 | row[x * 3 + 2];
+    }
+    free(row);
+    emuru_object_close(f.token);
+    mark_all();
+    const char *slash = strrchr(path, '/');
+    emuru_strlcpy(saved_name, slash ? slash + 1 : path, sizeof(saved_name));
+    touched = 0;
+    return 0;
+}
+
 static void save_image(void) {
     emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/Pictures");
     char path[128];
@@ -396,7 +434,7 @@ static void draw(ui_app *a, ui_gfx *g) {
     a->redraw_interval_us = status[0] ? 1000000 : 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     if (ui_app_init(&app, "Untitled - Paint", 1100, 720, 320, 360, EMURU_WINDOW_RESIZABLE)) return 1;
     kit_init();
     pixels = malloc((size_t)CW * CH * 4);
@@ -405,6 +443,11 @@ int main(void) {
     for (int i = 0; i < CW * CH; ++i) pixels[i] = 0xffffffff;
     if (rl_image_create(CW, CH, RL_FORMAT_BGRA8, RL_USAGE_SAMPLED | RL_USAGE_CPU, &canvas_image)) return 1;
     mark_all();
+    if (argc > 1 && argv[1][0] == '/') {
+        char msg[160];
+        snprintf(msg, sizeof(msg), load_ppm(argv[1]) ? "Could not open %s" : "Opened %s", argv[1]);
+        say(msg);
+    }
     upload();
     emuru_namespace_create_directory(emuru_root_namespace(), "/home/system/Pictures");
     app.draw = draw;

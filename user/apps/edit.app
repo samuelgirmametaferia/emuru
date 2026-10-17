@@ -8,3 +8,4 @@ category=create
 description=Text editor with find and replace
 keywords=text,editor,code
 grants=files-write
+opens=txt,md,c,h,rs,py,sh,ini,json,app,log,toml,csv,conf,*

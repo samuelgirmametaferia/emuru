@@ -186,6 +186,8 @@ fn test_crypto() -> VolumeCrypto {
 }
 
 pub unsafe fn run() {
+    super::checksum::self_test().expect("crc32c self-test");
+    crate::serial_log!("storage: crc32c PASS (tables + hardware agree with the bitwise reference)");
     crate::serial_log!("storage self-tests: begin");
     partition_tests();
     crate::serial_log!("storage self-tests: partition suite PASS");
@@ -461,6 +463,40 @@ pub unsafe fn run() {
         Err(FsError::Denied(AccessDenial::MissingRights))
     );
 
+    // Ranged writes: appends, overwrites and a gap past the end, checked
+    // against a byte model. Only touched blocks are rewritten; mount below
+    // re-validates that the extents still cover exactly the blocks.
+    let log = filesystem
+        .create(&capabilities, full, models, b"append.log", ObjectKind::File)
+        .unwrap();
+    let mut model: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    let mut put = |fs: &mut ObjectFileSystem, model: &mut alloc::vec::Vec<u8>, offset: usize, bytes: &[u8]| {
+        fs.write_file_range(&capabilities, full, log, offset as u64, bytes).unwrap();
+        if model.len() < offset + bytes.len() {
+            model.resize(offset + bytes.len(), 0);
+        }
+        model[offset..offset + bytes.len()].copy_from_slice(bytes);
+    };
+    for round in 0..40usize {
+        let chunk: alloc::vec::Vec<u8> = (0..(97 + round * 31)).map(|i| (i * 7 + round) as u8).collect();
+        let at = model.len();
+        put(&mut filesystem, &mut model, at, &chunk);
+    }
+    put(&mut filesystem, &mut model, 1000, &[0xab; 3000]);
+    put(&mut filesystem, &mut model, 5, b"head");
+    let past = model.len() + 5000;
+    put(&mut filesystem, &mut model, past, b"after a gap");
+    assert_eq!(filesystem.read_file(&capabilities, read, log).unwrap(), model);
+    // A reflink clone shares extents: the ranged write must not disturb it.
+    let log_clone = filesystem
+        .clone_file(&capabilities, full, log, models, b"append.snapshot")
+        .unwrap();
+    let frozen = model.clone();
+    put(&mut filesystem, &mut model, 700, b"changed after clone");
+    assert_eq!(filesystem.read_file(&capabilities, read, log_clone).unwrap(), frozen);
+    assert_eq!(filesystem.read_file(&capabilities, read, log).unwrap(), model);
+    let log_model = model;
+
     let transaction_before_batch = filesystem.stats().transaction;
     let batch = [
         CreateSpec {
@@ -516,6 +552,8 @@ pub unsafe fn run() {
     let mut mounted = ObjectFileSystem::mount(device, volume_handle, crypto, 255).unwrap();
     assert_eq!(mounted.stats().transaction, before.transaction);
     assert_eq!(mounted.read_file(&capabilities, read, clone).unwrap(), data);
+    assert_eq!(mounted.read_file(&capabilities, read, log).unwrap(), log_model);
+    assert_eq!(mounted.read_file(&capabilities, read, log_clone).unwrap(), frozen);
     assert_eq!(
         mounted.read_file(&capabilities, read, weights).unwrap(),
         newest_weights
@@ -531,6 +569,6 @@ pub unsafe fn run() {
     ));
 
     crate::serial_log!(
-        "Emuru object filesystem: PASS (256-TiB geometry, queues, barriers, caps, COW, reflink, move, checksums, encryption, dual-bank checkpoints, group commit, recovery)"
+        "Emuru object filesystem: PASS (256-TiB geometry, queues, barriers, caps, COW, reflink, move, checksums, encryption, dual-bank checkpoints, group commit, ranged writes, recovery)"
     );
 }

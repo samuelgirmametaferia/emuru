@@ -273,17 +273,9 @@ pub fn write_at(id: ObjectId, offset: u64, input: &[u8]) -> Result<usize, &'stat
     if end > 16 * 1024 * 1024 {
         return Err("rootfs: userspace file write limit exceeded");
     }
-    let mut bytes = runtime
-        .filesystem
-        .read_file(&runtime.capabilities, runtime.access, id)
-        .map_err(|_| "rootfs: read-before-write failed")?;
-    if bytes.len() < end {
-        bytes.resize(end, 0);
-    }
-    bytes[start..end].copy_from_slice(input);
     runtime
         .filesystem
-        .write_file(&runtime.capabilities, runtime.access, id, &bytes)
+        .write_file_range(&runtime.capabilities, runtime.access, id, offset, input)
         .map_err(|_| "rootfs: write failed")?;
     Ok(input.len())
 }
