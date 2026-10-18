@@ -250,11 +250,24 @@ run_project() {
 }
 # Core build logic
 build_project() {
-    # Check if the SECOND script argument is "-c"
-    if [ "$2" = "-c" ] && [ -d "build" ]; then
+    # Flags after the command: -c cleans the build folder first; -t builds the
+    # test configuration (in-kernel boot tests, the shell self-test script,
+    # kernel debug info). Without -t the image is the production build: no
+    # tests, NDEBUG, one codegen unit, no debug info, stripped binaries.
+    local clean=0 tests="${EMURU_BOOT_TESTS:-0}"
+    for arg in "${@:2}"; do
+        case "$arg" in
+            -c) clean=1 ;;
+            -t) tests=1 ;;
+        esac
+    done
+    EMURU_BOOT_TESTS="$tests"
+    export EMURU_SELFTEST="$tests"
+    if [ "$clean" = "1" ] && [ -d "build" ]; then
         rm -rf build
         echo "Removed build folder"
     fi
+    if [ "$tests" = "1" ]; then echo "--- configuration: tests (-t) ---"; else echo "--- configuration: production ---"; fi
 
     # Create build directory if missing
     if [ ! -d "build" ]; then 
@@ -267,6 +280,7 @@ build_project() {
     USER_CFLAGS=(-target x86_64-unknown-none-elf -std=c11 -O2 -ffreestanding -fno-builtin
       -fno-stack-protector -fno-pic -mcmodel=large -mno-red-zone -msse2 -Wall -Wextra -Wshadow
       -I libc/include)
+    if [ "$tests" != "1" ]; then USER_CFLAGS+=(-DNDEBUG); fi
     mkdir -p build/libc build/ui build/apps
     LIBC_OBJECTS=()
     for source in libc/src/*.c; do
@@ -359,7 +373,14 @@ build_project() {
     if [ -f tools/bake_video.py ] && [ ! -f build/media/.stamp ]; then
       python3 tools/bake_video.py build/media && touch build/media/.stamp
     fi
-    python3 tools/gen_manifest.py . build/manifest.json "${EMURU_RICE:-lupine}"
+    if [ "$tests" != "1" ]; then
+      # Production: drop symbols from every program the image carries.
+      LLVM_STRIP="$(dirname "$LLVM_AR")/llvm-strip"
+      if [ -x "$LLVM_STRIP" ]; then
+        "$LLVM_STRIP" --strip-all build/bin/*.elf build/apps/*.elf build/rices/*/desktop.elf
+      fi
+    fi
+    python3 tools/gen_manifest.py . build/manifest.json "${EMURU_RICE:-future}"
 
     echo "--- 0.4 Compiling Filesystem WASM Drivers ---"
     mkdir -p build/drivers
@@ -399,6 +420,11 @@ build_project() {
     fi
     if [ "${EMURU_LONG_TRACE:-0}" = "1" ]; then
       KERNEL_FEATURES="${KERNEL_FEATURES:+${KERNEL_FEATURES},}trace-long"
+    fi
+    if [ "$tests" != "1" ]; then
+      export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+    else
+      unset CARGO_PROFILE_RELEASE_DEBUG CARGO_PROFILE_RELEASE_CODEGEN_UNITS
     fi
     if [ -n "$KERNEL_FEATURES" ]; then
       $CARGO build --target x86_64-pc-windows-gnu --release --features "$KERNEL_FEATURES"
@@ -545,6 +571,6 @@ elif [ "$1" = "boot-bench" ]; then
 elif [ "$1" = "trace-build" ]; then
     EMURU_LONG_TRACE=1 build_project "$@"
 else
-    echo "Usage: $0 build [-c] | trace-build | desktop [-sw] | run [-headless|-g|-o|-utm] | test | perf | boot-bench [options]"
+    echo "Usage: $0 build [-c] [-t] | trace-build | desktop [-sw] | run [-headless|-g|-o|-utm] | test | perf | boot-bench [options]"
     exit 1
 fi

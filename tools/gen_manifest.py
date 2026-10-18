@@ -5,7 +5,7 @@ import os
 import sys
 
 root, out = sys.argv[1], sys.argv[2]
-default_rice = sys.argv[3] if len(sys.argv) > 3 else "lupine"
+default_rice = sys.argv[3] if len(sys.argv) > 3 else "future"
 with open(os.path.join(root, "system/manifest.json")) as handle:
     manifest = json.load(handle)
 entries = manifest["entries"]
@@ -106,7 +106,11 @@ add_dir("/home/system/.config")
 # Shared scripts and data (selftest.sh, ...).
 add_dir("/system/share")
 share = os.path.join(root, "system/share")
+# The shell self-test ships only in test builds (x.sh build -t).
+selftest = os.environ.get("EMURU_SELFTEST") == "1"
 for name in sorted(os.listdir(share)) if os.path.isdir(share) else []:
+    if name == "selftest.sh" and not selftest:
+        continue
     add_file(f"/system/share/{name}", f"system/share/{name}")
 for directory, prefix in (("build/sdf", "/system/fonts"), ("build/assets", "/system/assets"),
                           ("build/models", "/system/models")):
