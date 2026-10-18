@@ -765,3 +765,11 @@ void desk_lock_draw(ui_gfx *g, desk_lock *l, float w, float h, const desk_style 
     if (l->message[0]) ui_text_box(g, st->small, (ui_rect){ 0, fy + fh + 10, w, 20 }, 1, 0xffe06c5bu, l->message);
     else ui_text_box(g, st->small, (ui_rect){ 0, fy + fh + 10, w, 20 }, 1, st->dim, "checked by the ark broker  \xc2\xb7  Enter to unlock");
 }
+
+/* ---- session -------------------------------------------------------------- */
+int desk_session_key(uint32_t code, uint32_t modifiers, int value) {
+    if (code != EMURU_KEY_F12 || (modifiers & (EMURU_MOD_CTRL | EMURU_MOD_SHIFT)) != (EMURU_MOD_CTRL | EMURU_MOD_SHIFT))
+        return 0;
+    if (value == 1) ui_rice_request("tty");
+    return 1;
+}

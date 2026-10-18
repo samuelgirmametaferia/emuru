@@ -203,6 +203,11 @@ int desk_live_is(const char *wallpaper);
 int desk_live_draw(const char *wallpaper, ui_gfx *g, float x, float y, float w, float h, float target_w,
                    float target_h, uint64_t now_us);
 
+/* ---- session -------------------------------------------------------------- */
+/* Ctrl+Shift+F12 in any desktop asks init for the text tty (the same request
+ * `desktop stop` writes). Feed every key; returns 1 when it was that chord. */
+int desk_session_key(uint32_t code, uint32_t modifiers, int value);
+
 /* ---- lock screen -------------------------------------------------------- */
 typedef struct {
     int locked;

@@ -73,8 +73,11 @@ static void write_name(const char *path, const char *name) {
     if (f) { fputs(name, f); fclose(f); }
 }
 
+/* "tty" is the text session (/system/bin/tty: one full-screen terminal);
+ * every other name is a rice. */
 static int rice_path(const char *rice, char *out, size_t size) {
-    snprintf(out, size, "/system/rices/%s/desktop", rice);
+    if (!strcmp(rice, "tty")) snprintf(out, size, "/system/bin/tty");
+    else snprintf(out, size, "/system/rices/%s/desktop", rice);
     return path_exists(out);
 }
 
@@ -216,10 +219,12 @@ static void desktop_exited(desktop_t *d) {
 int main(void) {
     const emuru_environment *env = emuru_env();
     self_pid = env->pid;
-    char current[48] = "", fallback[48] = "";
-    if (!read_name(REQUEST_PATH, current, sizeof(current)) && !read_name("/system/rice/default", current, sizeof(current)))
-        emuru_strlcpy(current, "lupine", sizeof(current));
-    read_name("/system/rice/default", fallback, sizeof(fallback));
+    /* Emuru boots into the text session; `desktop RICE` (or Settings) asks
+     * for a desktop through the request file, `desktop stop` or
+     * Ctrl+Shift+F12 asks for the tty again. A crashing desktop falls back
+     * to the tty, which always works. */
+    char current[48] = "tty", fallback[48] = "tty";
+    write_name(REQUEST_PATH, current);
     emuru_log("init: pid %llu, rice '%s', ark=%s", (unsigned long long)self_pid, current, env->ark ? "yes" : "no");
 
     desktop_t desktop;

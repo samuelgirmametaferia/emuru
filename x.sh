@@ -565,7 +565,10 @@ elif [ "$1" = "desktop" ]; then
     if [ "$2" = "-sw" ]; then
         exec python3 tools/emuru_vm.py --cpus "${EMURU_CPUS:-4}" --keep
     fi
-    exec python3 tools/emuru_vm.py --gl --display gtk --cpus "${EMURU_CPUS:-4}" --keep
+    # QEMU's GTK window cannot hold a GL context under Wayland (black screen,
+    # "eglMakeCurrent failed"); SDL can. EMURU_DISPLAY=gtk|sdl overrides.
+    display="${EMURU_DISPLAY:-$([ -n "$WAYLAND_DISPLAY" ] && echo sdl || echo gtk)}"
+    exec python3 tools/emuru_vm.py --gl --display "$display" --cpus "${EMURU_CPUS:-4}" --keep
 elif [ "$1" = "boot-bench" ]; then
     python3 tools/emuru_boot_bench.py "${@:2}"
 elif [ "$1" = "trace-build" ]; then

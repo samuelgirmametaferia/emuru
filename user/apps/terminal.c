@@ -28,7 +28,8 @@ static struct {
     int line_len[SCROLLBACK];
     int head;            /* index of the oldest line in the ring */
     int count;           /* lines in use (>= 1) */
-    int cursor_x;        /* column on the current (last) line */
+    int cursor_x;        /* column on the current line */
+    int up;              /* rows the cursor sits above the last line (CSI A/B) */
     uint32_t fg, bg;
     int bold, inverse;
     int scroll;          /* lines scrolled back from the bottom */
@@ -58,10 +59,13 @@ static const uint32_t palette16[16] = {
 static int sel_active, sel_down, sel_al, sel_ac, sel_bl, sel_bc;   /* mouse selection, in (line, column) */
 
 static int line_index(int n) { return (term.head + n) % SCROLLBACK; }
-static cell *current_line(void) { return term.lines[line_index(term.count - 1)]; }
-static int *current_length(void) { return &term.line_len[line_index(term.count - 1)]; }
+static cell *current_line(void) { return term.lines[line_index(term.count - 1 - term.up)]; }
+static int *current_length(void) { return &term.line_len[line_index(term.count - 1 - term.up)]; }
 
 static void new_line(void) {
+    /* Above the last line (after CSI A) a newline moves down a row; at the
+     * bottom it starts a new one. */
+    if (term.up > 0) { term.up--; term.cursor_x = 0; return; }
     if (term.count < SCROLLBACK) term.count++;
     else term.head = (term.head + 1) % SCROLLBACK;
     *current_length() = 0;
@@ -128,6 +132,7 @@ static void apply_sgr(void) {
 
 static void clear_screen(void) {
     term.head = 0;
+    term.up = 0;
     term.count = 1;
     term.line_len[0] = 0;
     term.cursor_x = 0;
@@ -140,6 +145,8 @@ static void csi(char final) {
     if (n <= 0) n = 1;
     switch (final) {
     case 'm': apply_sgr(); break;
+    case 'A': term.up += n; if (term.up > term.count - 1) term.up = term.count - 1; break;
+    case 'B': term.up -= n; if (term.up < 0) term.up = 0; break;
     case 'C': term.cursor_x += n; if (term.cursor_x >= cols) term.cursor_x = cols - 1; break;
     case 'D': term.cursor_x -= n; if (term.cursor_x < 0) term.cursor_x = 0; break;
     case 'G': term.cursor_x = n - 1; break;

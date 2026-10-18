@@ -53,7 +53,7 @@ FAMILIES = {
     "open-sans": (f"{TTF}/OpenSans-Regular.ttf", TEXT_SET, None),
     "open-sans-semibold": (f"{TTF}/OpenSans-SemiBold.ttf", TEXT_SET, None),
     "open-sans-light": (f"{TTF}/OpenSans-Light.ttf", TEXT_SET, None),
-    "jetbrains-mono": (f"{TTF}/JetBrainsMonoNLNerdFontMono-Regular.ttf", TEXT_SET, None),
+    "jetbrains-mono": (f"{TTF}/JetBrainsMonoNLNerdFontMono-Regular.ttf", MONO_SET, None),
     "jetbrains-mono-bold": (f"{TTF}/JetBrainsMonoNLNerdFontMono-Bold.ttf", TEXT_SET, None),
     "icons": (ICONS, None, [0, 0, 24, 350]),       # FILL GRAD opsz wght
     "icons-fill": (ICONS, None, [1, 0, 24, 400]),

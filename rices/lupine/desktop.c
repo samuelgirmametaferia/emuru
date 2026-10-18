@@ -1575,7 +1575,7 @@ int main(int argc, char **argv) {
                 }
                 break;
             case EMURU_INPUT_WHEEL: wheel(e->value); break;
-            case EMURU_INPUT_KEY: key(e); break;
+            case EMURU_INPUT_KEY: if (d.lock.locked || !desk_session_key(e->code, e->modifiers, e->value)) key(e); break;
             }
             d.dirty = 1;
         }
