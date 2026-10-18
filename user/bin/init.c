@@ -148,6 +148,11 @@ static int start_desktop(desktop_t *d, const char *rice) {
     char path[96];
     if (!rice_path(rice, path, sizeof(path))) snprintf(path, sizeof(path), "/system/desktop");
     emuru_setenv("RICE", rice);
+    /* The first desktop of the boot plays the title (desk_intro). */
+    static int intro_played;
+    int first = strcmp(rice, "tty") && !intro_played;
+    if (first) intro_played = 1;
+    emuru_setenv("EMURU_INTRO", first ? "1" : "0");
     emuru_setenv("HOME", "/home/system");
     emuru_setenv("PWD", "/home/system");
     emuru_setenv("USER", "system");

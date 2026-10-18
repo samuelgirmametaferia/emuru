@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 #include <emuru/object.h>
 #include <emuru/bootstrap.h>
 #include <emuru/ark.h>
@@ -771,5 +772,99 @@ int desk_session_key(uint32_t code, uint32_t modifiers, int value) {
     if (code != EMURU_KEY_F12 || (modifiers & (EMURU_MOD_CTRL | EMURU_MOD_SHIFT)) != (EMURU_MOD_CTRL | EMURU_MOD_SHIFT))
         return 0;
     if (value == 1) ui_rice_request("tty");
+    return 1;
+}
+
+/* ---- boot title ------------------------------------------------------------
+ * Timeline (seconds):
+ *   0.4-1.4  "This is Emuru" rises out of black, "Emuru" in white
+ *   1.5-2.6  a band of light sweeps across the line
+ *   2.8-3.9  "Emuru" blooms into violet; a soft glow gathers behind it
+ *   4.1-4.7  the line dissolves
+ *   4.6-5.6  the wordmark "emuru" rises, then "the future." beneath it
+ *   6.2-7.4  title and black fade away; the desktop is underneath */
+#define INTRO_SECONDS 7.4f
+#define INTRO_FADE 6.2f
+
+static float intro_clamp(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+static float intro_smooth(float a, float b, float t) { float x = intro_clamp((t - a) / (b - a)); return x * x * (3 - 2 * x); }
+static uint32_t intro_alpha(uint32_t c, float a) { return (c & 0x00ffffffu) | ((uint32_t)(((c >> 24) & 0xff) * intro_clamp(a) + 0.5f) << 24); }
+static uint32_t intro_mix(uint32_t a, uint32_t b, float t) {
+    uint32_t out = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        float ca = (float)((a >> shift) & 0xff), cb = (float)((b >> shift) & 0xff);
+        out |= (uint32_t)(ca + (cb - ca) * t + 0.5f) << shift;
+    }
+    return out;
+}
+static float intro_spaced_width(const ui_font *f, const char *s, float spacing) {
+    float w = 0;
+    for (const char *p = s; *p; ++p) w += ui_text_width_n(f, p, 1) + (p[1] ? spacing : 0);
+    return w;
+}
+static void intro_spaced(ui_gfx *g, const ui_font *f, float x, float y, uint32_t c, const char *s, float spacing) {
+    for (const char *p = s; *p; ++p) x += ui_text_n(g, f, x, y, c, p, 1) + spacing;
+}
+
+void desk_intro_start(desk_intro *intro) {
+    const char *flag = getenv("EMURU_INTRO");
+    intro->active = flag && flag[0] == '1';
+    intro->start_us = emuru_time_us();
+}
+
+int desk_intro_input(desk_intro *intro, const emuru_input_event *e) {
+    if (!intro->active) return 0;
+    int press = (e->kind == EMURU_INPUT_KEY || e->kind == EMURU_INPUT_BUTTON) && e->value;
+    uint64_t now = emuru_time_us(), fade = (uint64_t)(INTRO_FADE * 1000000);
+    if (press && now - intro->start_us < fade) intro->start_us = now - fade;
+    return 1;
+}
+
+int desk_intro_draw(desk_intro *intro, ui_gfx *g, float W, float H, uint64_t now) {
+    if (!intro->active) return 0;
+    float t = (now - intro->start_us) / 1000000.0f;
+    if (t >= INTRO_SECONDS) { intro->active = 0; return 0; }
+    /* Raw families: the title looks the same under every rice. */
+    ui_font *serif = ui_font_get("instrument-serif", 96), *word = ui_font_get("instrument-sans-bold", 128),
+            *tag = ui_font_get("open-sans-light", 30);
+    ui_fill(g, 0, 0, W, H, intro_alpha(0xff000000u, 1 - intro_smooth(INTRO_FADE, INTRO_SECONDS, t)));
+    if (!serif || !word || !tag) return 1;
+    float line = intro_smooth(0.4f, 1.4f, t) * (1 - intro_smooth(4.1f, 4.7f, t));
+    if (line > 0.001f) {
+        const char *lead = "This is ", *name = "Emuru";
+        float lw = ui_text_width(serif, lead), nw = ui_text_width(serif, name);
+        float x = floorf((W - lw - nw) * 0.5f);
+        float y = floorf(H * 0.5f - serif->ascent * 0.6f) + (1 - intro_smooth(0.4f, 1.6f, t)) * 14;
+        float bloom = intro_smooth(2.8f, 3.9f, t);
+        if (bloom > 0)
+            ui_shadow(g, x + lw + 10, y + 10, nw - 20, serif->line_height - 20, 40, 70 + 50 * bloom,
+                      intro_alpha(0x3d9d7bffu, line * bloom));
+        ui_text(g, serif, x, y, intro_alpha(0xffa3acb9u, line), lead);
+        ui_text(g, serif, x + lw, y, intro_alpha(intro_mix(0xfff4f6fau, 0xffa98bffu, bloom), line), name);
+        /* The sweep: three nested strips of light, clipped over the text. */
+        float sweep = (t - 1.5f) / 1.1f;
+        if (sweep > 0 && sweep < 1) {
+            float cx = x - 120 + (lw + nw + 240) * (sweep * sweep * (3 - 2 * sweep));
+            static const float widths[3] = { 90, 46, 16 };
+            static const float strength[3] = { 0.27f, 0.47f, 0.9f };
+            for (int k = 0; k < 3; ++k) {
+                ui_clip_push(g, cx - widths[k] * 0.5f, y - 8, widths[k], (float)serif->line_height + 16);
+                ui_text(g, serif, x, y, intro_alpha(0xffffffffu, strength[k] * line), lead);
+                ui_text(g, serif, x + lw, y, intro_alpha(0xffffffffu, strength[k] * line), name);
+                ui_clip_pop(g);
+            }
+        }
+    }
+    float mark = intro_smooth(4.6f, 5.4f, t) * (1 - intro_smooth(INTRO_FADE, 7.0f, t));
+    if (mark > 0.001f) {
+        float ww = ui_text_width(word, "emuru");
+        float y = floorf(H * 0.5f - word->ascent * 0.75f) + (1 - intro_smooth(4.6f, 5.6f, t)) * 18;
+        ui_shadow(g, (W - ww) * 0.5f + 20, y + 20, ww - 40, word->line_height - 40, 50, 110, intro_alpha(0x2e9d7bffu, mark));
+        ui_text(g, word, floorf((W - ww) * 0.5f), y, intro_alpha(0xffb9a1ffu, mark), "emuru");
+        float tagline = intro_smooth(5.0f, 5.8f, t) * (1 - intro_smooth(INTRO_FADE, 7.0f, t));
+        float tw = intro_spaced_width(tag, "the future.", 6);
+        intro_spaced(g, tag, floorf((W - tw) * 0.5f), y + word->line_height + 6, intro_alpha(0xffa3acb9u, tagline),
+                     "the future.", 6);
+    }
     return 1;
 }

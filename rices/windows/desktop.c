@@ -997,6 +997,9 @@ static void menu_choose(int id) {
     else if (id == M_W_MIN) minimize(d.menu_window);
 }
 
+/* The boot title (desk.h); the first desktop of each boot plays it. */
+static desk_intro intro;
+
 static void render(void) {
     uint64_t now = emuru_time_us();
     ui_gfx *g = &d.g;
@@ -1024,7 +1027,8 @@ static void render(void) {
         desk_lock_draw(g, &d.lock, (float)d.width, (float)d.height, &st, ui_font_get("ui-light", 96), now);
         d.dirty = 1;
     }
-    if (!capture_target) draw_cursor();
+    if (desk_intro_draw(&intro, g, (float)d.width, (float)d.height, emuru_time_us())) d.dirty = 1;
+    else if (!capture_target) draw_cursor();
     ui_gfx_end(g);
     if (capture_target) {
         char path[160];
@@ -1424,6 +1428,7 @@ int main(int argc, char **argv) {
     snprintf(body, sizeof(body), "%s · %u CPUs", info.backend == RL_BACKEND_GPU ? "Host GPU via Rayleigh + VirGL" : "CPU via Rayleigh software", info.cpu_count);
     toast("Welcome to Emuru", body);
     printf("EMURU: desktop online %ux%u backend=%u rice=windows\n", d.width, d.height, info.backend);
+    desk_intro_start(&intro);
     d.dirty = 1;
     uint64_t last_reap = 0, last_clock = 0;
     for (;;) {
@@ -1432,6 +1437,7 @@ int main(int argc, char **argv) {
         int n = emuru_compositor_wait_input(events, 64, timeout);
         for (int i = 0; i < n; ++i) {
             emuru_input_event *e = &events[i];
+            if (desk_intro_input(&intro, e)) { d.dirty = 1; continue; }
             d.modifiers = e->modifiers;
             switch (e->kind) {
             case EMURU_INPUT_POINTER:

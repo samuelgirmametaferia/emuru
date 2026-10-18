@@ -127,8 +127,6 @@ static struct {
     int capture_pending;      /* render the next frame into a screenshot */
     ui_rect clock_hit, mark_hit;  /* clock opens Calendar, wordmark the main menu */
     rl_image_info range;      /* mountains and lake, alpha over the live sky */
-    int intro;                /* boot title playing */
-    uint64_t intro_start;
 } d;
 
 #define FUTURE_WIDGETS DESK_W_CLOCK
@@ -136,7 +134,7 @@ static const desk_rice_info future_info = { "future", "Aurora over the lake (liv
 
 static ui_font *f_ui, *f_bold, *f_small, *f_title, *f_search;
 static ui_font *i20, *i24, *i28;
-static ui_font *f_clock, *f_day, *f_mark, *f_serif, *f_word, *f_tag;
+static ui_font *f_clock, *f_day, *f_mark;
 
 /* ---- helpers ------------------------------------------------------------- */
 static int load_image(const char *path, rl_image_info *out, uint8_t hot[8][2]) {
@@ -781,79 +779,6 @@ static void menu_choose(int id) {
     else if (id == M_W_MIN) minimize(d.menu_window);
 }
 
-/* ---- boot title ---------------------------------------------------------------
- * Timeline (seconds):
- *   0.4-1.4  "This is Emuru" rises out of black, "Emuru" in white
- *   1.5-2.6  a band of light sweeps across the line
- *   2.8-3.9  "Emuru" blooms into violet; a soft violet glow gathers behind it
- *   4.1-4.7  the line dissolves
- *   4.6-5.6  the wordmark "emuru" rises, then "the future." beneath it
- *   6.2-7.4  title and black fade away; the scene is underneath */
-#define INTRO_SECONDS 7.4f
-static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
-static float smooth(float a, float b, float t) { float x = clamp01((t - a) / (b - a)); return x * x * (3 - 2 * x); }
-static uint32_t mix(uint32_t a, uint32_t b, float t) {
-    uint32_t out = 0;
-    for (int shift = 0; shift < 32; shift += 8) {
-        float ca = (float)((a >> shift) & 0xff), cb = (float)((b >> shift) & 0xff);
-        out |= (uint32_t)(ca + (cb - ca) * t + 0.5f) << shift;
-    }
-    return out;
-}
-
-static void draw_intro(uint64_t now) {
-    ui_gfx *g = &d.g;
-    float t = (now - d.intro_start) / 1000000.0f;
-    if (t >= INTRO_SECONDS) { d.intro = 0; return; }
-    d.dirty = 1;
-    float W = (float)d.width, H = (float)d.height;
-    ui_fill(g, 0, 0, W, H, fade(0xff000000u, (uint32_t)(255 * (1 - smooth(6.2f, INTRO_SECONDS, t)))));
-    /* The line: "This is " in ink-2, "Emuru" white, then violet. */
-    float line = smooth(0.4f, 1.4f, t) * (1 - smooth(4.1f, 4.7f, t));
-    if (line > 0.001f) {
-        const char *lead = "This is ", *name = "Emuru";
-        float lw = ui_text_width(f_serif, lead), nw = ui_text_width(f_serif, name);
-        float x = floorf((W - lw - nw) * 0.5f);
-        float y = floorf(H * 0.5f - f_serif->ascent * 0.6f) + (1 - smooth(0.4f, 1.6f, t)) * 14;
-        uint32_t a8 = (uint32_t)(255 * line);
-        float bloom = smooth(2.8f, 3.9f, t);
-        if (bloom > 0)
-            ui_shadow(g, x + lw + 10, y + 10, nw - 20, f_serif->line_height - 20, 40, 70 + 50 * bloom,
-                      fade(0x3d9d7bffu, (uint32_t)(a8 * bloom)));
-        uint32_t name_colour = mix(0xfff4f6fau, 0xffa98bffu, bloom);
-        ui_text(g, f_serif, x, y, fade(0xffa3acb9u, a8), lead);
-        ui_text(g, f_serif, x + lw, y, fade(name_colour, a8), name);
-        /* The sweep: a soft band of light moving left to right, three nested
-         * strips (wide and faint to narrow and bright) clipped over the text. */
-        float sweep = (t - 1.5f) / 1.1f;
-        if (sweep > 0 && sweep < 1) {
-            float span = lw + nw + 240;
-            float cx = x - 120 + span * (sweep * sweep * (3 - 2 * sweep));
-            static const float widths[3] = { 90, 46, 16 };
-            static const uint32_t alphas[3] = { 70, 120, 230 };
-            for (int k = 0; k < 3; ++k) {
-                ui_clip_push(g, cx - widths[k] * 0.5f, y - 8, widths[k], (float)f_serif->line_height + 16);
-                ui_text(g, f_serif, x, y, fade(0xffffffffu, alphas[k] * a8 / 255), lead);
-                ui_text(g, f_serif, x + lw, y, fade(0xffffffffu, alphas[k] * a8 / 255), name);
-                ui_clip_pop(g);
-            }
-        }
-    }
-    /* The wordmark and the promise. */
-    float mark = smooth(4.6f, 5.4f, t) * (1 - smooth(6.2f, 7.0f, t));
-    if (mark > 0.001f) {
-        uint32_t a8 = (uint32_t)(255 * mark);
-        float ww = ui_text_width(f_word, "emuru");
-        float y = floorf(H * 0.5f - f_word->ascent * 0.75f) + (1 - smooth(4.6f, 5.6f, t)) * 18;
-        ui_shadow(g, (W - ww) * 0.5f + 20, y + 20, ww - 40, f_word->line_height - 40, 50, 110, fade(0x2e9d7bffu, a8));
-        ui_text(g, f_word, floorf((W - ww) * 0.5f), y, fade(0xffb9a1ffu, a8), "emuru");
-        float tag = smooth(5.0f, 5.8f, t) * (1 - smooth(6.2f, 7.0f, t));
-        float tw = spaced_width(f_tag, "the future.", 6);
-        spaced_text(g, f_tag, floorf((W - tw) * 0.5f), y + f_word->line_height + 6,
-                    fade(0xffa3acb9u, (uint32_t)(255 * tag)), "the future.", 6);
-    }
-}
-
 /* The scene: the live aurora with the baked mountain lake over it; the
  * whole baked scene when the GPU cannot run the live sky. */
 static void draw_scene(uint64_t now) {
@@ -876,6 +801,9 @@ static void draw_scene(uint64_t now) {
     }
 }
 
+/* The boot title (desk.h); the first desktop of each boot plays it. */
+static desk_intro intro;
+
 static void render(void) {
     uint64_t now = emuru_time_us();
     ui_gfx *g = &d.g;
@@ -896,8 +824,8 @@ static void render(void) {
         desk_lock_draw(g, &d.lock, (float)d.width, (float)d.height, &st, f_clock, now);
         d.dirty = 1;
     }
-    if (d.intro) draw_intro(now);
-    if (!capture_target && !d.intro) draw_cursor();
+    if (desk_intro_draw(&intro, g, (float)d.width, (float)d.height, now)) d.dirty = 1;
+    else if (!capture_target) draw_cursor();
     ui_gfx_end(g);
     if (capture_target) {
         char path[160];
@@ -946,7 +874,6 @@ static void launcher_run(int index) {
 
 static void press(void) {
     uint64_t now = emuru_time_us();
-    if (d.intro) { d.intro_start = now - (uint64_t)(6.2f * 1000000); return; }   /* skip to the fade */
     if (d.lock.locked) return;
     if (d.menu.open) {
         int id = desk_menu_click(&d.menu, d.mouse_x, d.mouse_y);
@@ -1098,11 +1025,6 @@ static void motion(void) {
 static void key(const emuru_input_event *e) {
     int pressed = e->value != 0;
     uint32_t code = e->code;
-    if (d.intro) {
-        uint64_t now = emuru_time_us();
-        if (pressed && now - d.intro_start < (uint64_t)(6.2f * 1000000)) d.intro_start = now - (uint64_t)(6.2f * 1000000);
-        return;
-    }
     /* Print Screen (or Super+Shift+S) saves a screenshot; never while locked. */
     if (pressed && !d.lock.locked &&
         (code == 99 || ((e->modifiers & EMURU_MOD_META) && (e->modifiers & EMURU_MOD_SHIFT) && code == 31))) {
@@ -1233,9 +1155,6 @@ int main(int argc, char **argv) {
     f_clock = ui_font_get("display", 64);
     f_day = ui_font_get("ui-bold", 11);
     f_mark = ui_font_get("ui-bold", 15);
-    f_serif = ui_font_get("instrument-serif", 96);
-    f_word = ui_font_get("ui-bold", 128);
-    f_tag = ui_font_get("display", 30);
     app_count = desk_apps_load(apps, DESK_MAX_APPS);
     for (int p = 0; p < PINNED_COUNT; ++p) pinned[p] = app_by_command(pinned_commands[p]);
     load_image("/system/rices/future/assets/wallpaper.img", &d.own_wallpaper, 0);
@@ -1249,19 +1168,19 @@ int main(int argc, char **argv) {
     d.mouse_y = (int)d.height / 2;
     emuru_system_query(&d.sys);
     printf("EMURU: desktop online %ux%u backend=%u rice=future\n", d.width, d.height, info.backend);
-    /* The boot title plays once, when the session is young; switching rices
-     * later goes straight to the desktop. */
-    if (d.sys.uptime_us < 120ull * 1000000) { d.intro = 1; d.intro_start = emuru_time_us(); }
-    else toast("Future", "Tap Super to search apps.");
+    /* init marks the first desktop of the boot: it plays the title. */
+    desk_intro_start(&intro);
+    if (!intro.active) toast("Future", "Tap Super to search apps.");
     d.dirty = 1;
     uint64_t last_reap = 0, last_clock = 0, last_paint = 0;
     for (;;) {
         emuru_input_event events[64];
-        int animating = d.launcher_anim != (d.launcher_open ? 1.0f : 0.0f) || d.dock_focus >= 0 || d.intro;
+        int animating = d.launcher_anim != (d.launcher_open ? 1.0f : 0.0f) || d.dock_focus >= 0 || intro.active;
         uint64_t timeout = d.dirty || animating ? 4000 : 50000;
         int n = emuru_compositor_wait_input(events, 64, timeout);
         for (int i = 0; i < n; ++i) {
             emuru_input_event *e = &events[i];
+            if (desk_intro_input(&intro, e)) { d.dirty = 1; continue; }
             d.modifiers = e->modifiers;
             switch (e->kind) {
             case EMURU_INPUT_POINTER:
@@ -1282,7 +1201,7 @@ int main(int argc, char **argv) {
                         d.menu.open = 0;
                     else if (e->value && index >= 0)
                         open_window_menu(index, (float)d.mouse_x, (float)d.mouse_y);
-                    else if (e->value && !d.launcher_open && !in_dock_zone() && !d.intro)
+                    else if (e->value && !d.launcher_open && !in_dock_zone())
                         open_menu_page(DESK_PAGE_MAIN, (float)d.mouse_x, (float)d.mouse_y);
                 }
                 break;

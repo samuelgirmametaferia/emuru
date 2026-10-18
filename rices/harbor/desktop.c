@@ -806,6 +806,9 @@ static void menu_choose(int id) {
     else if (id == M_W_MIN) minimize(d.menu_window);
 }
 
+/* The boot title (desk.h); the first desktop of each boot plays it. */
+static desk_intro intro;
+
 static void render(void) {
     uint64_t now = emuru_time_us();
     ui_gfx *g = &d.g;
@@ -831,7 +834,8 @@ static void render(void) {
         desk_lock_draw(g, &d.lock, (float)d.width, (float)d.height, &st, ui_font_get("ui-bold", 72), now);
         d.dirty = 1;
     }
-    if (!capture_target) draw_cursor();
+    if (desk_intro_draw(&intro, g, (float)d.width, (float)d.height, emuru_time_us())) d.dirty = 1;
+    else if (!capture_target) draw_cursor();
     ui_gfx_end(g);
     if (capture_target) {
         char path[160];
@@ -1177,6 +1181,7 @@ int main(int argc, char **argv) {
     d.mouse_y = (int)d.height / 2;
     emuru_system_query(&d.sys);
     printf("EMURU: desktop online %ux%u backend=%u rice=harbor\n", d.width, d.height, info.backend);
+    desk_intro_start(&intro);
     toast("Welcome to Harbor", "Tap Super to search apps.");
     d.dirty = 1;
     uint64_t last_reap = 0, last_clock = 0, last_paint = 0;
@@ -1187,6 +1192,7 @@ int main(int argc, char **argv) {
         int n = emuru_compositor_wait_input(events, 64, timeout);
         for (int i = 0; i < n; ++i) {
             emuru_input_event *e = &events[i];
+            if (desk_intro_input(&intro, e)) { d.dirty = 1; continue; }
             d.modifiers = e->modifiers;
             switch (e->kind) {
             case EMURU_INPUT_POINTER:

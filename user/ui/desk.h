@@ -208,6 +208,19 @@ int desk_live_draw(const char *wallpaper, ui_gfx *g, float x, float y, float w, 
  * `desktop stop` writes). Feed every key; returns 1 when it was that chord. */
 int desk_session_key(uint32_t code, uint32_t modifiers, int value);
 
+/* ---- boot title ------------------------------------------------------------ */
+/* The first desktop of each boot plays the title: "This is Emuru" rises from
+ * black (Emuru white, a band of light sweeps across), Emuru blooms violet,
+ * then the wordmark "emuru" over "the future." as the desktop fades in.
+ * init marks that first desktop (EMURU_INTRO=1); any key or click skips. */
+typedef struct { int active; uint64_t start_us; } desk_intro;
+void desk_intro_start(desk_intro *intro);
+/* Draws over the finished frame; returns 1 while it plays (keep redrawing). */
+int desk_intro_draw(desk_intro *intro, ui_gfx *g, float w, float h, uint64_t now_us);
+/* Feed every input event: returns 1 while the title owns input (a key press
+ * or click skips to its fade). */
+int desk_intro_input(desk_intro *intro, const emuru_input_event *e);
+
 /* ---- lock screen -------------------------------------------------------- */
 typedef struct {
     int locked;
