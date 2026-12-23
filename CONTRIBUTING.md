@@ -7,7 +7,7 @@
 ./x.sh desktop    # needs KVM and VirGL
 ```
 
-You need `clang`, `lld`, `llvm`, a nightly Rust with `rust-src`, `python3` with `numpy` and `Pillow`, `mtools`, and QEMU.
+You need `clang`, `lld`, `llvm`, a nightly Rust with `rust-src`, `python3` with `numpy`, `Pillow` and `fonttools`, `ffmpeg`, `mtools`, and QEMU.
 
 ## Before a change goes in
 

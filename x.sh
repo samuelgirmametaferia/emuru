@@ -389,7 +389,7 @@ build_project() {
       -fno-stack-protector -c drivers/rayleigh_probe.c -o build/drivers/rayleigh-probe.o
     $WASM_LD \
       --no-entry --export=driver_main --import-undefined \
-      --initial-memory=65536 --max-memory=65536 \
+      --initial-memory=65536 --max-memory=65536 -z stack-size=8192 \
       build/drivers/rayleigh-probe.o -o build/drivers/rayleigh-probe.wasm
     $CLANG_BIN \
       --target=wasm32-unknown-unknown -O2 -ffreestanding -fno-builtin \

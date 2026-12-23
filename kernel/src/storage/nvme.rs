@@ -4,6 +4,8 @@
 //! boot deterministic and avoids pretending interrupt routing is complete;
 //! the queue/register/DMA protocol is otherwise the real NVMe hardware path.
 
+use crate::scheduler::cycles_per_us;
+use crate::scheduler::executor::read_tsc;
 use crate::driver::pci;
 use crate::memory::{self, PhysAddr};
 use crate::objects::{
@@ -33,6 +35,14 @@ const NVM_READ: u8 = 0x02;
 const PAGE_SIZE: usize = 4096;
 const QUEUE_DEPTH: u16 = 64;
 const BOUNCE_SIZE: usize = 128 * 1024;
+/// How long one command may take. A flush waits for the medium itself, and a
+/// busy disk can hold it for many seconds.
+const COMMAND_TIMEOUT_US: u64 = 30_000_000;
+
+/// The time stamp `us` microseconds from now.
+fn deadline(us: u64) -> u64 {
+    read_tsc().saturating_add(us.saturating_mul(cycles_per_us().max(1)))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NvmeError {
@@ -167,7 +177,6 @@ impl NvmeQueue {
         &mut self,
         mmio: *mut u8,
         doorbell_stride: usize,
-        timeout_loops: u64,
         mut command: NvmeCommand,
     ) -> Result<NvmeCompletion, NvmeError> {
         let cid = self.next_cid;
@@ -185,11 +194,15 @@ impl NvmeQueue {
 
         let completion_ptr = (self.cq.pointer as *const NvmeCompletion).add(self.cq_head as usize);
         let mut completion = None;
-        for _ in 0..timeout_loops {
+        let limit = deadline(COMMAND_TIMEOUT_US);
+        loop {
             let status = read_volatile(core::ptr::addr_of!((*completion_ptr).status));
             if (status & 1 != 0) == self.phase {
                 fence(Ordering::Acquire);
                 completion = Some(read_volatile(completion_ptr));
+                break;
+            }
+            if read_tsc() > limit {
                 break;
             }
             asm!("pause", options(nomem, nostack, preserves_flags));
@@ -219,7 +232,7 @@ impl NvmeQueue {
 struct NvmeController {
     mmio: *mut u8,
     doorbell_stride: usize,
-    timeout_loops: u64,
+    ready_us: u64,
     admin: NvmeQueue,
     io: NvmeQueue,
     bounce: DmaRegion,
@@ -249,10 +262,10 @@ impl NvmeController {
         let depth = core::cmp::min(QUEUE_DEPTH, max_queue_entries);
         let doorbell_stride = 4usize << ((cap >> 32) & 0x0f);
         let timeout_units = core::cmp::max(1, (cap >> 24) & 0xff);
-        let timeout_loops = timeout_units.saturating_mul(10_000_000);
+        let ready_us = timeout_units * 500_000; // CAP.TO counts half seconds
 
         mmio_write32(mmio, REG_CC, mmio_read32(mmio, REG_CC) & !1);
-        wait_ready(mmio, false, timeout_loops)?;
+        wait_ready(mmio, false, ready_us)?;
         let admin = NvmeQueue::new(0, depth)?;
         let io = NvmeQueue::new(1, depth)?;
         let bounce = DmaRegion::new(BOUNCE_SIZE)?;
@@ -267,12 +280,12 @@ impl NvmeController {
         // IOSQES=6 (64 bytes), IOCQES=4 (16 bytes), MPS=0 (4 KiB),
         // CSS=0 (NVM command set), EN=1.
         mmio_write32(mmio, REG_CC, (6 << 16) | (4 << 20) | 1);
-        wait_ready(mmio, true, timeout_loops)?;
+        wait_ready(mmio, true, ready_us)?;
 
         let mut controller = Self {
             mmio,
             doorbell_stride,
-            timeout_loops,
+            ready_us,
             admin,
             io,
             bounce,
@@ -320,7 +333,7 @@ impl NvmeController {
         command.prp1 = self.bounce.physical();
         command.cdw10 = 1;
         self.admin
-            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
+            .submit(self.mmio, self.doorbell_stride, command)?;
         Ok(read_volatile(self.bounce.pointer.add(77)))
     }
 
@@ -330,7 +343,7 @@ impl NvmeController {
         command.prp1 = self.bounce.physical();
         command.cdw10 = 2;
         self.admin
-            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
+            .submit(self.mmio, self.doorbell_stride, command)?;
         let namespace_id = read_volatile(self.bounce.pointer as *const u32);
         if namespace_id == 0 {
             Err(NvmeError::InvalidNamespace)
@@ -346,7 +359,7 @@ impl NvmeController {
         command.prp1 = self.bounce.physical();
         command.cdw10 = 0;
         self.admin
-            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
+            .submit(self.mmio, self.doorbell_stride, command)?;
         let block_count = read_volatile(self.bounce.pointer as *const u64);
         let flbas = read_volatile(self.bounce.pointer.add(26));
         let format = (flbas & 0x0f) as usize;
@@ -373,7 +386,6 @@ impl NvmeController {
         self.admin.submit(
             self.mmio,
             self.doorbell_stride,
-            self.timeout_loops,
             completion,
         )?;
         let mut submission = NvmeCommand::new(ADMIN_CREATE_IO_SQ);
@@ -383,7 +395,6 @@ impl NvmeController {
         self.admin.submit(
             self.mmio,
             self.doorbell_stride,
-            self.timeout_loops,
             submission,
         )?;
         Ok(())
@@ -442,7 +453,7 @@ impl NvmeController {
         command.cdw11 = (lba >> 32) as u32;
         command.cdw12 = blocks as u32 - 1;
         self.io
-            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
+            .submit(self.mmio, self.doorbell_stride, command)?;
         if !write {
             fence(Ordering::Acquire);
             core::ptr::copy_nonoverlapping(self.bounce.pointer, buffer, length);
@@ -454,7 +465,7 @@ impl NvmeController {
         let mut command = NvmeCommand::new(NVM_FLUSH);
         command.nsid = namespace_id;
         self.io
-            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
+            .submit(self.mmio, self.doorbell_stride, command)?;
         Ok(())
     }
 }
@@ -463,7 +474,7 @@ impl Drop for NvmeController {
     fn drop(&mut self) {
         unsafe {
             mmio_write32(self.mmio, REG_CC, mmio_read32(self.mmio, REG_CC) & !1);
-            let _ = wait_ready(self.mmio, false, self.timeout_loops / 4);
+            let _ = wait_ready(self.mmio, false, self.ready_us / 4);
         }
     }
 }
@@ -523,6 +534,7 @@ unsafe fn provider_destroy(context: *mut ()) {
 }
 
 fn map_block_error(error: NvmeError) -> BlockError {
+    crate::serial_log!("nvme: transfer failed: {:?}", error);
     match error {
         NvmeError::TransferTooLarge => BlockError::TransferTooLarge,
         NvmeError::OutOfMemory => BlockError::OutOfMemory,
@@ -572,8 +584,9 @@ pub unsafe fn discover_first_namespace() -> Result<BlockDeviceObject, NvmeError>
     })
 }
 
-unsafe fn wait_ready(mmio: *mut u8, ready: bool, timeout_loops: u64) -> Result<(), NvmeError> {
-    for _ in 0..timeout_loops {
+unsafe fn wait_ready(mmio: *mut u8, ready: bool, timeout_us: u64) -> Result<(), NvmeError> {
+    let limit = deadline(timeout_us);
+    while read_tsc() <= limit {
         if (mmio_read32(mmio, REG_CSTS) & 1 != 0) == ready {
             return Ok(());
         }

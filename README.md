@@ -35,7 +35,7 @@ Emuru puts them where the program cannot reach:
 You need QEMU with KVM with VirGL graphics (`virtio-gpu-gl`), which any Linux desktop can give it. The desktop draws everything on the GPU: without VirGL, Emuru comes up in its text console instead.
 
 ```bash
-./x.sh build        # clang, lld, nightly Rust, python3 with numpy and Pillow, mtools
+./x.sh build        # clang, lld, nightly Rust, python3 with numpy, Pillow and fonttools, mtools, ffmpeg
 ./x.sh desktop
 ```
 
