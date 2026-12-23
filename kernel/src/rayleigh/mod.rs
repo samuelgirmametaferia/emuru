@@ -50,6 +50,11 @@ pub const FORMAT_BGRA8: u32 = 1;
 pub const FORMAT_R8: u32 = 2;
 pub const FORMAT_DEPTH: u32 = 3;
 pub const FORMAT_RGBA8: u32 = 4;
+/// Linear light and geometry, for programs that render in several passes.
+/// GPU only: there is no CPU mapping and the software backend has no shaders
+/// that could use them.
+pub const FORMAT_RGBA16F: u32 = 5;
+pub const FORMAT_RGBA32F: u32 = 6;
 
 pub const USAGE_SAMPLED: u32 = 1;
 pub const USAGE_RENDER: u32 = 2;
@@ -282,6 +287,7 @@ const VFMT_R32G32B32_FLOAT: u32 = 30;
 const VFMT_R32G32B32A32_FLOAT: u32 = 31;
 const VFMT_R8_UNORM: u32 = 64;
 const VFMT_R8G8B8A8_UNORM: u32 = 67;
+const VFMT_R16G16B16A16_FLOAT: u32 = 94;
 const VFMT_R16_UINT: u32 = 185;
 const VFMT_R32_UINT: u32 = 193;
 
@@ -304,6 +310,8 @@ const SCANOUT_FLIP: bool = false;
 const STREAM_BYTES: u32 = 8 * 1024 * 1024;
 const MAX_COMMAND_BYTES: usize = 4 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION: u32 = 8192;
+/// vec4s per shader stage.
+const MAX_CONSTANTS: usize = 128;
 const MAX_OBJECTS_PER_PROCESS: usize = 4096;
 // One inline draw becomes a single VirGL RESOURCE_INLINE_WRITE, whose length
 // (11 header dwords + data) must fit the 16-bit command length field. 256 KiB
@@ -691,6 +699,8 @@ fn image_virgl_format(format: u32) -> u32 {
         FORMAT_RGBA8 => VFMT_R8G8B8A8_UNORM,
         FORMAT_R8 => VFMT_R8_UNORM,
         FORMAT_DEPTH => VFMT_DEPTH24_STENCIL8,
+        FORMAT_RGBA16F => VFMT_R16G16B16A16_FLOAT,
+        FORMAT_RGBA32F => VFMT_R32G32B32A32_FLOAT,
         _ => VFMT_B8G8R8A8_UNORM,
     }
 }
@@ -716,6 +726,12 @@ fn create_image(state: &mut State, caller: Caller, request: &mut ImageRequest) -
                 return Err(ERR_INVALID);
             }
             (4, BIND_DEPTH_STENCIL)
+        }
+        FORMAT_RGBA16F | FORMAT_RGBA32F => {
+            if state.backend != BACKEND_VIRGL || request.usage & USAGE_CPU != 0 {
+                return Err(ERR_INVALID);
+            }
+            (if request.format == FORMAT_RGBA16F { 8 } else { 16 }, 0)
         }
         _ => return Err(ERR_INVALID),
     };
@@ -1596,7 +1612,7 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
             CMD_CONSTANTS => {
                 let stage = read_word(args, 0);
                 let count = read_word(args, 1) as usize;
-                if stage > STAGE_FRAGMENT || count == 0 || count > 64 || args.len() < 2 + count * 4 {
+                if stage > STAGE_FRAGMENT || count == 0 || count > MAX_CONSTANTS || args.len() < 2 + count * 4 {
                     return Err(ERR_INVALID);
                 }
                 let mut words = Vec::with_capacity(3 + count * 4);

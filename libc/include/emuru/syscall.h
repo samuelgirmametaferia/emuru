@@ -93,7 +93,7 @@ typedef struct {
 } emuru_system_info;
 typedef struct {
     uint64_t pid, parent, started_us;
-    uint32_t state, reserved;
+    uint32_t state, held;           /* held: SPAWN_* bits of the authority it has right now */
     char name[48];
     uint64_t cpu_us;                /* CPU time used so far, all threads */
 } emuru_process_info;

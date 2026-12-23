@@ -918,6 +918,23 @@ impl<'records> CapabilitySpace<'records> {
         descriptors
     }
 
+    /// Visits every live capability without allocating, for monitors that ask
+    /// what a process can really do rather than what it was meant to do.
+    pub fn for_each_active(&self, mut visit: impl FnMut(&CapabilityDescriptor)) {
+        let _control = self.control.lock();
+        for (index, slot) in self.slots.iter().enumerate() {
+            if slot.authority.load(Ordering::Acquire).is_null() {
+                continue;
+            }
+            let generation = slot.generation.load(Ordering::Acquire);
+            if let Ok(descriptor) = self.inspect(CapabilityToken::new(index as u32, generation)) {
+                if descriptor.status == CapabilityStatus::Active {
+                    visit(&descriptor);
+                }
+            }
+        }
+    }
+
     /// Like `active_descriptors`, but keeps each slot's token so a teardown
     /// path can close specific capabilities (for example IPC endpoints at
     /// process death, so readers observe end-of-stream immediately).

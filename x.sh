@@ -380,7 +380,7 @@ build_project() {
         "$LLVM_STRIP" --strip-all build/bin/*.elf build/apps/*.elf build/rices/*/desktop.elf
       fi
     fi
-    python3 tools/gen_manifest.py . build/manifest.json "${EMURU_RICE:-future}"
+    python3 tools/gen_manifest.py . build/manifest.json "${EMURU_RICE:-ledger}"
 
     echo "--- 0.4 Compiling Filesystem WASM Drivers ---"
     mkdir -p build/drivers

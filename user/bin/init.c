@@ -224,11 +224,12 @@ static void desktop_exited(desktop_t *d) {
 int main(void) {
     const emuru_environment *env = emuru_env();
     self_pid = env->pid;
-    /* Emuru boots into the text session; `desktop RICE` (or Settings) asks
-     * for a desktop through the request file, `desktop stop` or
-     * Ctrl+Shift+F12 asks for the tty again. A crashing desktop falls back
-     * to the tty, which always works. */
-    char current[48] = "tty", fallback[48] = "tty";
+    /* The desktop this image was built for starts first. `desktop stop` or
+     * Ctrl+Shift+F12 asks for the text session through the request file, and
+     * a desktop that keeps crashing falls back to it. */
+    char current[48] = "tty", fallback[48] = "tty", path[96];
+    if (!read_name("/system/rice/default", current, sizeof(current)) || !rice_path(current, path, sizeof(path)))
+        emuru_strlcpy(current, "tty", sizeof(current));
     write_name(REQUEST_PATH, current);
     emuru_log("init: pid %llu, rice '%s', ark=%s", (unsigned long long)self_pid, current, env->ark ? "yes" : "no");
 
@@ -276,7 +277,7 @@ int main(void) {
         /* Someone asked for another rice. */
         if (!desktop.stopping && now - last_request_check > 200000) {
             last_request_check = now;
-            char requested[48], path[96];
+            char requested[48];
             if (read_name(REQUEST_PATH, requested, sizeof(requested)) && strcmp(requested, current)) {
                 if (rice_path(requested, path, sizeof(path))) {
                     emuru_log("init: switching rice '%s' -> '%s'", current, requested);

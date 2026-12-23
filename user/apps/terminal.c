@@ -44,9 +44,15 @@ static ui_font *mono, *mono_bold, *ui_small;
 static int cell_w = 9, cell_h = 18;
 static int cols = 80, rows = 24;
 
-#define DEFAULT_FG 0xffcccccc
-#define DEFAULT_BG 0xff0c0c0c
-static const uint32_t palette16[16] = {
+/* The sixteen ANSI colours, once for dark themes and once as inks that stay
+ * readable (4.5:1 or better) on paper. */
+static uint32_t DEFAULT_FG = 0xffcccccc, DEFAULT_BG = 0xff0c0c0c, SELECTED = 0xff35506f;
+static const uint32_t *palette16;
+static const uint32_t paper16[16] = {
+    0xff16191a, 0xffb3261e, 0xff2c6140, 0xff7f5400, 0xff22527e, 0xff6d3f74, 0xff23636b, 0xff4e5553,
+    0xff646b68, 0xffb3261e, 0xff2c6140, 0xff7f5400, 0xff22527e, 0xff6d3f74, 0xff23636b, 0xff16191a,
+};
+static const uint32_t dark16[16] = {
     0xff0c0c0c, 0xffc50f1f, 0xff13a10e, 0xffc19c00, 0xff0037da, 0xff881798, 0xff3a96dd, 0xffcccccc,
     0xff767676, 0xffe74856, 0xff16c60c, 0xfff9f1a5, 0xff3b78ff, 0xffb4009e, 0xff61d6d6, 0xfff2f2f2,
 };
@@ -476,7 +482,7 @@ static void draw(ui_app *a, ui_gfx *g) {
             int from = n == l0 ? c0 : 0, to = n == l1 ? c1 : term.line_len[line_index(n)];
             if (to <= from) continue;
             ui_fill(g, (float)(PAD_X + from * cell_w), (float)(PAD_Y + r * cell_h), (float)((to - from) * cell_w),
-                    (float)cell_h, 0xff35506f);
+                    (float)cell_h, SELECTED);
         }
     }
     /* Cursor */
@@ -491,13 +497,13 @@ static void draw(ui_app *a, ui_gfx *g) {
         if (visible_row >= 0 && visible_row < rows && on) {
             float x = (float)(PAD_X + ccol * cell_w), y = (float)(PAD_Y + visible_row * cell_h);
             if (a->focused) {
-                ui_fill(g, x, y + 1, (float)cell_w, (float)cell_h - 2, 0xffcccccc);
+                ui_fill(g, x, y + 1, (float)cell_w, (float)cell_h - 2, DEFAULT_FG);
                 int li = line_index(term.count - 1 - up);
                 cell *line = term.lines[li];
                 if (ccol < term.line_len[li] && line[ccol].ch != ' ')
                     ui_glyph_draw(g, mono, line[ccol].ch, x, y + 1, DEFAULT_BG);
             } else {
-                ui_border(g, x, y + 1, (float)cell_w, (float)cell_h - 2, 1, 0xffcccccc);
+                ui_border(g, x, y + 1, (float)cell_w, (float)cell_h - 2, 1, DEFAULT_FG);
             }
         }
     }
@@ -506,8 +512,8 @@ static void draw(ui_app *a, ui_gfx *g) {
         char label[48];
         snprintf(label, sizeof(label), "  scrollback %d/%d  ", term.scroll, max_scroll);
         float w = ui_text_width(ui_small, label);
-        ui_fill(g, a->width - w - 16, 6, w + 8, 20, 0xcc3a96dd);
-        ui_text(g, ui_small, a->width - w - 12, 8, 0xffffffff, label);
+        ui_fill(g, a->width - w - 16, 6, w + 8, 20, DEFAULT_FG);
+        ui_text(g, ui_small, a->width - w - 12, 8, DEFAULT_BG, label);
     }
     /* Output arrives through term_poll; nothing to redraw on a timer. */
     a->animating = 0;
@@ -537,6 +543,10 @@ int main(int argc, char **argv) {
     }
     term.lines = calloc(SCROLLBACK, sizeof(*term.lines));
     if (!term.lines) return 1;
+    const ui_theme *theme = ui_theme_get();
+    palette16 = dark16;
+    if (!theme->dark) { palette16 = paper16; DEFAULT_FG = theme->text; DEFAULT_BG = theme->bg; SELECTED = 0xffc3c8c2; }
+    ui_theme_remap(0);
     term.fg = DEFAULT_FG;
     term.bg = DEFAULT_BG;
     clear_screen();

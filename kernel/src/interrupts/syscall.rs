@@ -1667,6 +1667,11 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             };
         }
         SYSCALL_RAYLEIGH => {
+            // Only query and stats never touch the device.
+            let touches = ctx.rdi != crate::rayleigh::OP_QUERY && ctx.rdi != crate::rayleigh::OP_STATS;
+            if touches && crate::driver::virtio_gpu::rl_wait(ctx_ptr) {
+                return;
+            }
             ctx.rax = crate::rayleigh::syscall(ctx.rdi, ctx.r10, ctx.r8);
         }
         SYSCALL_TOPIC => crate::topic::syscall(ctx_ptr),

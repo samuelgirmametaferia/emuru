@@ -51,7 +51,8 @@ pub struct ProcessInfo {
     pub parent: u64,
     pub started_us: u64,
     pub state: u32,
-    pub reserved: u32,
+    /// Authority held now, from the live capability table (SPAWN_* bits).
+    pub held: u32,
     pub name: [u8; 48],
     /// CPU time used so far, all threads (scheduler accounting).
     pub cpu_us: u64,
@@ -163,7 +164,7 @@ pub fn syscall(operation: u64, _argument: u64, address: u64, length: u64) -> u64
                     parent: entry.parent,
                     started_us: entry.started_us,
                     state: 0,
-                    reserved: 0,
+                    held: 0,
                     name: entry.name,
                     cpu_us: 0,
                 })
@@ -173,6 +174,7 @@ pub fn syscall(operation: u64, _argument: u64, address: u64, length: u64) -> u64
             let mut list = list;
             for info in list.iter_mut() {
                 info.cpu_us = crate::process::cpu_time_us(info.pid);
+                info.held = crate::process::held_authority(info.pid);
             }
             let bytes = unsafe {
                 core::slice::from_raw_parts(

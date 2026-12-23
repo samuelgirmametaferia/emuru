@@ -23,7 +23,8 @@ struct Sleeper {
 }
 
 static SLEEPERS: IrqSafeSpinlock<Vec<Sleeper>> = IrqSafeSpinlock::new(Vec::new());
-static ACTIVE: IrqSafeSpinlock<BTreeMap<u64, u64>> = IrqSafeSpinlock::new(BTreeMap::new());
+/// task -> (its current wait, what the woken syscall returns).
+static ACTIVE: IrqSafeSpinlock<BTreeMap<u64, (u64, u64)>> = IrqSafeSpinlock::new(BTreeMap::new());
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 static NEAREST_DEADLINE: AtomicU64 = AtomicU64::new(u64::MAX);
 
@@ -47,12 +48,12 @@ impl EventQueue {
     /// Wakes every task currently parked on this queue.
     pub fn wake_all(&self) {
         let waiters = core::mem::take(&mut *self.waiters.lock());
-        // The syscall result of a wake is always 0 ("nothing delivered yet"):
+        // The syscall result of a wake is 0 ("nothing delivered yet"):
         // the blocked call never copied anything out, so the caller must
         // re-poll. Returning a positive value here made apps re-handle the
         // previous event (duplicated keystrokes).
         for (task, token) in waiters {
-            wake_if_current(task, token, 0);
+            wake_if_current(task, token);
         }
     }
 
@@ -61,18 +62,18 @@ impl EventQueue {
     }
 }
 
-fn wake_if_current(task: EmuruHandle, token: u64, result: u64) {
-    let current = {
+fn wake_if_current(task: EmuruHandle, token: u64) {
+    let result = {
         let mut active = ACTIVE.lock();
         match active.get(&task.as_u64()) {
-            Some(&value) if value == token => {
+            Some(&(value, result)) if value == token => {
                 active.remove(&task.as_u64());
-                true
+                Some(result)
             }
-            _ => false,
+            _ => None,
         }
     };
-    if current {
+    if let Some(result) = result {
         unsafe { crate::scheduler::wake_task_with_result(task, result) };
     }
 }
@@ -83,7 +84,7 @@ fn wake_if_current(task: EmuruHandle, token: u64, result: u64) {
 /// # Safety
 /// Must be called from a syscall with `ctx_ptr` being the live syscall frame.
 pub unsafe fn block(ctx_ptr: *mut CpuContext, queue: Option<&EventQueue>, timeout_us: u64) {
-    park(ctx_ptr, queue, timeout_us, || false);
+    park(ctx_ptr, queue, timeout_us, 0, || false);
 }
 
 /// Like [`block`], but `ready` is evaluated after the task is on the queue.
@@ -93,31 +94,44 @@ pub unsafe fn block(ctx_ptr: *mut CpuContext, queue: Option<&EventQueue>, timeou
 /// # Safety
 /// As for [`block`].
 pub unsafe fn block_unless(ctx_ptr: *mut CpuContext, queue: &EventQueue, timeout_us: u64, ready: impl FnOnce() -> bool) {
-    park(ctx_ptr, Some(queue), timeout_us, ready);
+    park(ctx_ptr, Some(queue), timeout_us, 0, ready);
+}
+
+/// Parks like [`block_unless`], then makes the same syscall again from the
+/// start: for a service that is busy before it has looked at the request.
+///
+/// # Safety
+/// As for [`block`], and `ctx_ptr` must not have been written to yet.
+pub unsafe fn block_and_restart(ctx_ptr: *mut CpuContext, queue: &EventQueue, timeout_us: u64, ready: impl FnOnce() -> bool) {
+    const SYSCALL_INSTRUCTION: u64 = 2;
+    let number = (*ctx_ptr).rax;
+    (*ctx_ptr).rip -= SYSCALL_INSTRUCTION;
+    park(ctx_ptr, Some(queue), timeout_us, number, ready);
 }
 
 /// Whether `token` is still the wait `task` is in. Asked under the task-table
 /// lock just before parking: a waker removes the token first and only then
 /// takes that lock, so one side always sees the other.
 pub fn still_waiting(task: EmuruHandle, token: u64) -> bool {
-    ACTIVE.lock().get(&task.as_u64()) == Some(&token)
+    ACTIVE.lock().get(&task.as_u64()).is_some_and(|wait| wait.0 == token)
 }
 
 unsafe fn park(
     ctx_ptr: *mut CpuContext,
     queue: Option<&EventQueue>,
     timeout_us: u64,
+    result: u64,
     ready: impl FnOnce() -> bool,
 ) {
     let cpu = crate::scheduler::percpu::cpu_id();
     let Some(task) = crate::scheduler::percpu::current_task(cpu) else {
-        (*ctx_ptr).rax = 0;
+        (*ctx_ptr).rax = result;
         return;
     };
     let timeout = timeout_us.clamp(1, MAX_BLOCK_US);
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
     let deadline = now_us().saturating_add(timeout);
-    ACTIVE.lock().insert(task.as_u64(), token);
+    ACTIVE.lock().insert(task.as_u64(), (token, result));
     if let Some(queue) = queue {
         let mut waiters = queue.waiters.lock();
         // Waits that ended by timeout leave their entry behind; on a queue
@@ -134,7 +148,7 @@ unsafe fn park(
     });
     NEAREST_DEADLINE.fetch_min(deadline, Ordering::AcqRel);
     crate::interrupts::apic::arm_by(tsc_of(deadline));
-    (*ctx_ptr).rax = 0;
+    (*ctx_ptr).rax = result;
     if ready() || crate::scheduler::block_waiting_from_context(cpu, ctx_ptr, token).is_err() {
         ACTIVE.lock().remove(&task.as_u64());
     }
@@ -172,6 +186,6 @@ pub fn on_tick() {
     NEAREST_DEADLINE.store(nearest, Ordering::Release);
     drop(sleepers);
     for (task, token) in due {
-        wake_if_current(task, token, 0);
+        wake_if_current(task, token);
     }
 }

@@ -59,9 +59,11 @@ def main():
             vm.shot(os.path.join(options.shots, name + ".png"))
 
     try:
-        check("the shell starts", vm.wait_serial("/system/bin/sh", 90))
-        time.sleep(4)
-        vm.key("ret")
+        check("the desktop starts", vm.wait_serial("rice=ledger", 90))
+        time.sleep(2)
+        vm.key("meta_l-ret")
+        check("a shell starts", vm.wait_serial("/system/bin/sh", 20))
+        time.sleep(2)
         check("the network has a DHCP lease", vm.wait_serial("(DHCP)", 15), options.nic)
         typed(f"export AGENT_TOKEN={TOKEN}")
         typed("armd &", 1.5)

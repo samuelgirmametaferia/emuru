@@ -33,7 +33,7 @@ static int request(const char *name) {
 }
 
 int main(int argc, char **argv) {
-    if (cu_help(argc, argv, "usage: desktop [RICE | switch RICE | stop]\n")) return 0;
+    if (cu_help(argc, argv, "usage: desktop [start [NAME] | stop]\n")) return 0;
     emuru_entry rices[MAX_RICES];
     int count = list_rices(rices, MAX_RICES);
     if (argc < 2) {
@@ -48,8 +48,12 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "stop")) return request("tty");
     const char *name = argv[1];
     if (!strcmp(argv[1], "switch") || !strcmp(argv[1], "start")) {
-        if (argc < 3) { cu_error("desktop", "%s needs a desktop name", argv[1]); return 2; }
-        name = argv[2];
+        static char first[48];
+        if (argc < 3) {
+            FILE *f = fopen("/system/rice/default", "r");
+            if (f) { if (fgets(first, sizeof(first), f)) first[strcspn(first, "\r\n")] = 0; fclose(f); }
+        }
+        name = argc < 3 ? first : argv[2];
     }
     if (!strcmp(name, "tty")) return request("tty");
     for (int i = 0; i < count; ++i)

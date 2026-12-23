@@ -1903,29 +1903,9 @@ static void build_prompt(void) {
         prompt_text[n] = 0;
         return;
     }
-    const char *mark = last_status ? "\x1b[31m" : "\x1b[32m";
-    snprintf(prompt_text, sizeof(prompt_text), "\x1b[1;35memuru\x1b[0m \x1b[1;34m%s\x1b[0m %s$\x1b[0m ", cwd, mark);
-    prompt_visible = 6 + (int)strlen(cwd) + 3;
-}
-
-/* Typing `emuru` makes the word glow: a band of light runs through it in
- * violet while it is the command on the line. Returns its length or 0. */
-static int glow_length(void) {
-    if (edit_len < 5 || strncmp(edit, "emuru", 5) || (edit_len > 5 && edit[5] != ' ')) return 0;
-    return cu_tty() || getenv("COLORTERM") ? 5 : 0;
-}
-
-static int glow_write(char *out, size_t room, int count) {
-    float phase = (float)(emuru_time_us() % 100000000ull) / 1000000.0f * 3.2f;
-    int n = 0;
-    for (int i = 0; i < count && n + 40 < (int)room; ++i) {
-        float t = 0.5f + 0.5f * sinf(phase - i * 0.9f);
-        t = t * t * t;
-        int r = (int)(157 + (246 - 157) * t), g = (int)(123 + (240 - 123) * t), b = (int)(255 + (255 - 255) * t);
-        n += snprintf(out + n, room - (size_t)n, "\x1b[1;38;2;%d;%d;%dm%c", r, g, b, "emuru"[i]);
-    }
-    n += snprintf(out + n, room - (size_t)n, "\x1b[0m");
-    return n;
+    if (last_status) snprintf(prompt_text, sizeof(prompt_text), "\x1b[1m%s\x1b[0m \x1b[31m$\x1b[0m ", cwd);
+    else snprintf(prompt_text, sizeof(prompt_text), "\x1b[1m%s\x1b[0m $ ", cwd);
+    prompt_visible = (int)strlen(cwd) + 3;
 }
 
 static void redraw_line(void) {
@@ -1938,11 +1918,8 @@ static void redraw_line(void) {
     int shown = edit_len - start;
     if (shown > room) shown = room;
     int n = snprintf(out, sizeof(out), "\r%s", prompt_text);
-    int glow = start == 0 ? glow_length() : 0;
-    if (glow > shown) glow = shown;
-    if (glow) n += glow_write(out + n, sizeof(out) - (size_t)n, glow);
-    memcpy(out + n, edit + start + glow, (size_t)(shown - glow));
-    n += shown - glow;
+    memcpy(out + n, edit + start, (size_t)shown);
+    n += shown;
     n += snprintf(out + n, sizeof(out) - (size_t)n, "\x1b[K");
     int back = start + shown - edit_pos;
     if (back > 0) n += snprintf(out + n, sizeof(out) - (size_t)n, "\x1b[%dD", back);
@@ -2112,14 +2089,6 @@ static int read_line_interactive(const char *prompt_override) {
         if (r < 0) return 0;
         if (r == 0) {
             if (service_jobs()) redraw_line();
-            if (glow_length()) {
-                /* Keep the light moving: short waits while the word glows. */
-                const emuru_environment *env = emuru_env();
-                if (env->stdin_pipe) emuru_pipe_wait((emuru_pipe){ env->stdin_pipe }, 45000);
-                else emuru_sleep_us(45000);
-                redraw_line();
-                continue;
-            }
             prompt_wait();
             continue;
         }

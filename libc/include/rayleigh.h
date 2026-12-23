@@ -17,7 +17,9 @@ typedef uint32_t rl_shader;
 typedef uint32_t rl_pipeline;
 
 enum rl_backend { RL_BACKEND_NONE = 0, RL_BACKEND_GPU = 1, RL_BACKEND_SOFTWARE = 2 };
-enum rl_format { RL_FORMAT_BGRA8 = 1, RL_FORMAT_R8 = 2, RL_FORMAT_DEPTH = 3, RL_FORMAT_RGBA8 = 4 };
+enum rl_format { RL_FORMAT_BGRA8 = 1, RL_FORMAT_R8 = 2, RL_FORMAT_DEPTH = 3, RL_FORMAT_RGBA8 = 4,
+                 /* GPU only: no RL_USAGE_CPU, no software backend. */
+                 RL_FORMAT_RGBA16F = 5, RL_FORMAT_RGBA32F = 6 };
 enum rl_usage { RL_USAGE_SAMPLED = 1, RL_USAGE_RENDER = 2, RL_USAGE_CPU = 4 };
 enum rl_buffer_usage { RL_BUFFER_VERTEX = 1, RL_BUFFER_INDEX = 2 };
 enum rl_attribute { RL_FLOAT1 = 1, RL_FLOAT2 = 2, RL_FLOAT3 = 3, RL_FLOAT4 = 4, RL_UNORM8X4 = 5 };

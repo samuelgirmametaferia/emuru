@@ -402,6 +402,36 @@ fn cpu_time_of(handle: TypedHandle<ProcessObject>) -> u64 {
     cycles / crate::scheduler::cycles_per_us().max(1)
 }
 
+/// What `pid` holds right now, read from its live capability table (never from
+/// what it was granted at spawn: a revoked or dropped capability disappears).
+/// Bits match the SPAWN_* flags userspace uses to ask for the same authority.
+pub fn held_authority(pid: u64) -> u32 {
+    const FILES_READ: u32 = 1 << 3;
+    const FILES_WRITE: u32 = 1 << 6;
+    let Some(handle) = handle_of_pid(pid) else { return 0 };
+    let processes = PROCESSES.lock();
+    let Some(process) = processes.as_ref().and_then(|arena| arena.get(handle)) else { return 0 };
+    let mut held = 0;
+    process.capabilities.for_each_active(|capability| {
+        let rights = capability.rights.bits();
+        held |= match capability.object.type_id() {
+            crate::objects::TYPE_ID_GPU_ADAPTER => 1 << 2,
+            crate::objects::TYPE_ID_ROOT_NAMESPACE if rights & crate::fs_service::ROOT_CREATE_RIGHT != 0 => {
+                FILES_READ | FILES_WRITE
+            }
+            crate::objects::TYPE_ID_ROOT_NAMESPACE => FILES_READ,
+            TYPE_ID_KEYBOARD_INPUT => 1 << 4,
+            TYPE_ID_PROCESS_LAUNCHER => 1 << 5,
+            TYPE_ID_ARK_BROKER if rights & crate::ark::TRACE_READ_RIGHT != 0 => 1 << 7 | 1 << 8,
+            TYPE_ID_ARK_BROKER => 1 << 7,
+            crate::objects::TYPE_ID_NETWORK_STACK => 1 << 10,
+            crate::objects::TYPE_ID_TOPIC_SPACE => 1 << 11,
+            _ => 0,
+        };
+    });
+    held
+}
+
 pub fn current(cpu: usize) -> Option<TypedHandle<ProcessObject>> {
     let raw = CURRENT_PROCESS.get(cpu)?.load(Ordering::Acquire);
     (raw != NO_PROCESS).then(|| TypedHandle::from_u64(raw))

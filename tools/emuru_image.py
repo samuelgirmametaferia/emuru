@@ -17,6 +17,8 @@ import struct
 import uuid
 import zlib
 
+import numpy as np
+
 PACKAGE_MAGIC = b"EMUPKG01"
 PACKAGE_VERSION = 1
 PACKAGE_HEADER_SIZE = 64
@@ -70,13 +72,53 @@ def media_sidecar(source: pathlib.Path) -> tuple[str, bytes] | None:
     return None
 
 
-def crc32c(data: bytes) -> int:
-    crc = 0xFFFFFFFF
-    for byte in data:
-        crc ^= byte
+def _crc32c_table() -> list[int]:
+    table = []
+    for value in range(256):
         for _ in range(8):
-            crc = (crc >> 1) ^ (0x82F63B78 if crc & 1 else 0)
-    return crc ^ 0xFFFFFFFF
+            value = (value >> 1) ^ (0x82F63B78 if value & 1 else 0)
+        table.append(value)
+    return table
+
+
+CRC32C_TABLE = _crc32c_table()
+
+
+def _crc32c_bytes(crc: int, data: bytes) -> int:
+    for byte in data:
+        crc = CRC32C_TABLE[(crc ^ byte) & 0xFF] ^ (crc >> 8)
+    return crc
+
+
+def crc32c(data: bytes) -> int:
+    """CRC-32C. Large inputs run as many lanes at once, then are joined: the
+    CRC is linear, so advancing a lane past the bytes after it is a table
+    lookup per byte of state."""
+    lanes = 2048
+    length = len(data) // lanes
+    crc = 0xFFFFFFFF
+    if length >= 64:
+        table = np.array(CRC32C_TABLE, dtype=np.uint32)
+        rows = np.frombuffer(data, dtype=np.uint8, count=lanes * length).reshape(lanes, length).T
+        state = np.zeros(lanes, dtype=np.uint32)
+        # basis[k]: the state with bit k set, advanced over one lane of zeros.
+        basis = np.left_shift(np.uint32(1), np.arange(32, dtype=np.uint32))
+        for row in rows:
+            state = table[(state ^ row) & 0xFF] ^ (state >> np.uint32(8))
+            basis = table[basis & 0xFF] ^ (basis >> np.uint32(8))
+        advance = []
+        for byte in range(4):
+            column = [0] * 256
+            for value in range(256):
+                for bit in range(8):
+                    if value >> bit & 1:
+                        column[value] ^= int(basis[byte * 8 + bit])
+            advance.append(column)
+        for lane in state.tolist():
+            crc = (advance[0][crc & 0xFF] ^ advance[1][crc >> 8 & 0xFF] ^ advance[2][crc >> 16 & 0xFF]
+                   ^ advance[3][crc >> 24] ^ lane)
+        data = data[lanes * length:]
+    return _crc32c_bytes(crc, data) ^ 0xFFFFFFFF
 
 
 def checked_path(raw: str) -> str:

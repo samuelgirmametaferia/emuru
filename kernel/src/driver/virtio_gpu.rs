@@ -252,6 +252,9 @@ struct VirtQueue {
     /// next command instead of being waited for: QEMU holds a flush until the
     /// host display has drawn it (~one refresh), and the guest need not spin.
     deferred_plain: bool,
+    /// The deferred command is a VirGL stream whose sender has moved on: a
+    /// failure is logged rather than blamed on whoever sends the next one.
+    deferred_submit: bool,
 }
 
 unsafe impl Send for VirtQueue {}
@@ -324,6 +327,7 @@ impl VirtQueue {
             deferred_fence: 0,
             deferred_response_bytes: 0,
             deferred_plain: false,
+            deferred_submit: false,
         })
     }
 
@@ -376,12 +380,25 @@ impl VirtQueue {
         Ok(())
     }
 
+    /// Whether the device still owns the shared control buffer.
+    unsafe fn busy(&self) -> bool {
+        (self.deferred_plain || self.deferred_fence != 0)
+            && read_volatile(self.ring.pointer.add(self.used_offset + 2) as *const u16)
+                != self.used_index.wrapping_add(1)
+    }
+
     /// Consumes the outstanding deferred command, if any.
     unsafe fn reap(&mut self) -> Result<(), VirtioGpuError> {
         if self.deferred_plain {
             self.deferred_plain = false;
+            let submit = core::mem::take(&mut self.deferred_submit);
             let response = self.wait_response(24)?;
-            if read_volatile(response as *const u32) != GPU_RESP_OK_NODATA {
+            let status = read_volatile(response as *const u32);
+            if status != GPU_RESP_OK_NODATA {
+                if submit {
+                    crate::serial_log!("gpu: the host rejected a command stream ({:#x})", status);
+                    return Ok(());
+                }
                 return Err(VirtioGpuError::InvalidResponse);
             }
             return Ok(());
@@ -1020,6 +1037,7 @@ fn gpu_interrupt(vector: u8) {
     match vector {
         GPU_QUEUE_INTERRUPT_VECTOR => {
             QUEUE_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
+            IDLE.wake_all();
         }
         GPU_CONFIG_INTERRUPT_VECTOR => {
             CONFIG_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
@@ -1869,6 +1887,26 @@ pub fn rl_available() -> bool {
         .is_some_and(|device| device.virgl && !device.presentation_faulted)
 }
 
+static IDLE: crate::sleep::EventQueue = crate::sleep::EventQueue::new();
+
+fn busy() -> bool {
+    DEVICE.lock().as_ref().is_some_and(|device| unsafe { device.queue.busy() })
+}
+
+/// If the host is still executing the last command, parks the caller until it
+/// is not and has it make its syscall again. Returns whether it parked.
+///
+/// # Safety
+/// `ctx_ptr` must be the live frame of a syscall that has done nothing yet.
+pub unsafe fn rl_wait(ctx_ptr: *mut crate::objects::CpuContext) -> bool {
+    if !busy() {
+        return false;
+    }
+    // The queue interrupt ends the wait; the timeout only covers its loss.
+    crate::sleep::block_and_restart(ctx_ptr, &IDLE, 2_000, || !busy());
+    true
+}
+
 fn rl_device<R>(
     operation: impl FnOnce(&mut VirtioGpuDevice) -> Result<R, VirtioGpuError>,
 ) -> Result<R, VirtioGpuError> {
@@ -2051,6 +2089,13 @@ pub fn rl_submit(context_id: u32, dwords: &[u32], fenced: bool) -> Result<(), Vi
             // The frame-pacing no-op: do not spin on the host fence timer; the
             // next control command reaps the completion.
             queue.submit_deferred(request)
+        } else if !fenced {
+            // The host renders while the sender carries on. Whoever needs the
+            // device next sleeps in `rl_wait` until it is free.
+            queue.post(request, 24)?;
+            queue.deferred_plain = true;
+            queue.deferred_submit = true;
+            Ok(())
         } else {
             queue.submit_nodata(request)
         }
