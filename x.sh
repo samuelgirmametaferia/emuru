@@ -2,6 +2,10 @@
 set -e
 
 # Environment paths setup
+# QEMU before 9.1 has no such option and always uses the host's page, 4 KiB here.
+GRANULE=""
+if qemu-system-x86_64 -device virtio-iommu-pci,help 2>/dev/null | grep -q granule; then GRANULE=",granule=4k"; fi
+
 if command -v brew >/dev/null 2>&1; then
     LLVM_PREFIX="$(brew --prefix llvm)"
     export LDFLAGS="-L${LLVM_PREFIX}/lib"
@@ -69,7 +73,7 @@ run_project() {
           -drive if=pflash,format=raw,file=edk2-vars.fd
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso")
           -drive if=none,format=raw,id=emuru-nvme,file=build/emuru-system.img
-          -device virtio-iommu-pci,boot-bypass=on,granule=4k
+          -device virtio-iommu-pci,boot-bypass=on$GRANULE
           -device nvme,drive=emuru-nvme,serial=EMURU0001
           -device virtio-gpu-pci,edid=on,xres=1920,yres=1080,iommu_platform=on
           -m "$VM_MEMORY"
@@ -155,7 +159,7 @@ run_project() {
           -drive if=pflash,format=raw,file=edk2-vars.fd \
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso") \
           -drive if=none,format=raw,id=emuru-nvme,file=build/emuru-system.img \
-          -device virtio-iommu-pci,boot-bypass=on,granule=4k \
+          -device virtio-iommu-pci,boot-bypass=on$GRANULE \
           -device nvme,drive=emuru-nvme,serial=EMURU0001 \
           -device virtio-gpu-pci,edid=on,xres=1920,yres=1080,iommu_platform=on \
           -m 512M \
@@ -204,7 +208,7 @@ run_project() {
           -drive if=pflash,format=raw,file=edk2-vars.fd \
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso") \
           -drive if=none,format=raw,id=emuru-nvme,file=build/emuru-system.img \
-          -device virtio-iommu-pci,boot-bypass=on,granule=4k \
+          -device virtio-iommu-pci,boot-bypass=on$GRANULE \
           -device nvme,drive=emuru-nvme,serial=EMURU0001 \
           -device virtio-gpu-pci,edid=on,xres=1920,yres=1080,iommu_platform=on \
           -m 512M \
@@ -236,7 +240,7 @@ run_project() {
           -drive if=pflash,format=raw,file=edk2-vars.fd
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso")
           -drive if=none,format=raw,id=emuru-nvme,file=build/emuru-system.img
-          -device virtio-iommu-pci,boot-bypass=on,granule=4k
+          -device virtio-iommu-pci,boot-bypass=on$GRANULE
           -device nvme,drive=emuru-nvme,serial=EMURU0001
           -device virtio-gpu-pci,edid=on,xres=1920,yres=1080,iommu_platform=on
           -m 4G
