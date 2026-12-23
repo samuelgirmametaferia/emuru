@@ -3,6 +3,11 @@
 #include <emuru/ark.h>
 #include <string.h>
 
+/* A system call preserves no vector registers. */
+#define SYSCALL_CLOBBERS "rcx", "r11", "memory", \
+    "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", \
+    "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"
+
 long emuru_syscall(uint64_t number, uint64_t capability, uint64_t operation,
                    uint64_t rights, const void *buffer, uint64_t length,
                    uint64_t principal) {
@@ -12,7 +17,7 @@ long emuru_syscall(uint64_t number, uint64_t capability, uint64_t operation,
     register uint64_t rax __asm__("rax") = number;
     __asm__ volatile("syscall" : "+a"(rax), "+r"(r10), "+r"(r8), "+r"(r9)
                      : "D"(capability), "S"(operation), "d"(rights)
-                     : "rcx", "r11", "memory");
+                     : SYSCALL_CLOBBERS);
     return (long)rax;
 }
 
@@ -25,7 +30,7 @@ long emuru_call(uint64_t number, uint64_t operation, uint64_t argument,
     uint64_t rdx = 0;
     __asm__ volatile("syscall" : "+a"(rax), "+r"(r10), "+r"(r8), "+r"(r9), "+d"(rdx)
                      : "D"(operation), "S"(argument)
-                     : "rcx", "r11", "memory");
+                     : SYSCALL_CLOBBERS);
     return (long)rax;
 }
 

@@ -326,7 +326,7 @@ static int arm_read(arm_state *s) {
 static void arm_print(const arm_state *s, text *out) {
     putf(out, "tip x=%.3f y=%.3f z=%.3f (metres, from the arm's base; z is up from the table)\njoints", s->tip[0], s->tip[1], s->tip[2]);
     for (int i = 0; i < ARM_AXES; ++i) putf(out, " %s=%.3f", arm_axis_names[i], s->position[i]);
-    static const char *names[ARM_BLOCKS] = { "red", "white", "black" };
+    static const char *names[ARM_BLOCKS] = { "yellow", "blue", "green" };
     for (int i = 0; i < ARM_BLOCKS; ++i)
         putf(out, "\n%s block x=%.3f y=%.3f z=%.3f%s", names[i], s->block[i][0], s->block[i][1], s->block[i][2], s->gripped == i ? " (in the hand)" : "");
     putf(out, "\nblocks are %.3f m cubes", ARM_BLOCK);
@@ -428,6 +428,33 @@ static int tool_grip(const char *args, text *out) {
     return arm_go(goal, 0.6, out);
 }
 
+/* Puts one grant line to the person this agent acts for, and waits. */
+static int tool_ask(const char *args, text *out) {
+    char *grant = string_of(member(args, "grant")), *reason = string_of(member(args, "reason"));
+    char said[256] = "";
+    int allowed = 0;
+    if (!grant || !reason) putf(out, "grant and reason are required");
+    else {
+        long r = emuru_ark_simple(ARK_AGENT_ASK, 0, grant, reason, said, sizeof(said));
+        for (int i = 0; r >= 0 && i < 600 && !strncmp(said, "waiting", 7); ++i) {
+            emuru_sleep_us(50000);
+            r = emuru_ark_simple(ARK_AGENT_ASK, 1, "", "", said, sizeof(said));
+        }
+        allowed = r >= 0 && !strncmp(said, "allowed", 7);
+        if (r < 0) putf(out, "The request was not put: %s", said);
+        else if (allowed) {
+            /* The old handle carries the old limits. */
+            emuru_topic_close(&command);
+            memset(&command, 0, sizeof(command));
+            putf(out, "Allowed. This is now part of what you may do: %s", grant);
+        } else if (!strncmp(said, "refused", 7)) putf(out, "Refused. Work within what you already have.");
+        else putf(out, "No answer yet. The question is still in front of them.");
+    }
+    free(grant);
+    free(reason);
+    return allowed;
+}
+
 #define NO_ARGUMENTS "{\"type\":\"object\",\"properties\":{}}"
 #define NUMBER(name, about) "\"" name "\":{\"type\":\"number\",\"description\":\"" about "\"}"
 #define STRING(name, about) "\"" name "\":{\"type\":\"string\",\"description\":\"" about "\"}"
@@ -437,6 +464,8 @@ static const struct {
     int (*call)(const char *args, text *out);
 } tools[] = {
     { "authority", "What this agent is allowed to do on this machine, as the kernel holds it: files, programs, network, topics with position and speed limits, and budgets. Read this first.", NO_ARGUMENTS, tool_authority },
+    { "ask_human", "Asks the person you act for to add one line to your grant, in the same words `authority` prints, for example: publish /arm/cmd min=-1.2,-0.6,0,-0.4,-3.1,0 max=1.2,1.6,2.6,2.8,3.1,1 rate=0.8 hz=100 lease=200 mode=clamp. They see the line and your reason, and decide. Waits up to 30 seconds.",
+      "{\"type\":\"object\",\"properties\":{" STRING("grant", "one grant line") "," STRING("reason", "why, in one short sentence") "},\"required\":[\"grant\",\"reason\"]}", tool_ask },
     { "arm_state", "Where the robot arm's tip and joints are, and where the three blocks are.", NO_ARGUMENTS, tool_arm },
     { "arm_reach", "Moves the arm's tip to a point with the hand pointing straight down, and waits for it. The kernel limits where and how fast. To pick up a block, open the grip, go above it, go down to its centre, then close.",
       "{\"type\":\"object\",\"properties\":{" NUMBER("x", "metres, forward") "," NUMBER("y", "metres, left") "," NUMBER("z", "metres above the table") "," NUMBER("speed", "fraction of full speed, 0.02 to 1") "},\"required\":[\"x\",\"y\",\"z\"]}", tool_reach },

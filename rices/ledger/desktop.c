@@ -148,6 +148,52 @@ static struct {
     float load;
 } ledger;
 
+/* An agent's request for one more line of authority. Only the desktop can
+ * draw over every window, so this question cannot be imitated by a program. */
+static struct {
+    int open;
+    uint64_t since;
+    char name[40], grant[256], reason[256], now[256];
+    ui_rect allow, refuse;
+} ask;
+
+static void line_after(const char *text, const char *key, char *out, size_t size) {
+    const char *at = strstr(text, key);
+    out[0] = 0;
+    if (!at) return;
+    at += strlen(key);
+    snprintf(out, size, "%.*s", (int)strcspn(at, "\n"), at);
+}
+
+static void ask_refresh(void) {
+    static char reply[8192];
+    for (int i = 0; i < ledger.agent_count; ++i) {
+        if (!strstr(ledger.agents[i][3], "asking=1") || strcmp(ledger.agents[i][1], "active")) continue;
+        if (emuru_ark_simple(ARK_AGENT_SHOW, 0, ledger.agents[i][0], "", reply, sizeof(reply)) < 0) continue;
+        char grant[256];
+        line_after(reply, "asks=", grant, sizeof(grant));
+        if (!grant[0]) continue;
+        if (ask.open && !strcmp(ask.name, ledger.agents[i][0]) && !strcmp(ask.grant, grant)) return;
+        ask.open = 1;
+        ask.since = emuru_time_us();
+        snprintf(ask.name, sizeof(ask.name), "%s", ledger.agents[i][0]);
+        snprintf(ask.grant, sizeof(ask.grant), "%s", grant);
+        line_after(reply, "reason=", ask.reason, sizeof(ask.reason));
+        /* What it already has of the same kind, to compare with. */
+        char kind[128] = "\n";
+        size_t words = strcspn(grant, " ");
+        words += strspn(grant + words, " ");
+        words += strcspn(grant + words, " ");
+        snprintf(kind + 1, sizeof(kind) - 1, "%.*s", (int)(words < 120 ? words : 120), grant);
+        const char *has = strstr(reply, kind);
+        ask.now[0] = 0;
+        if (has) snprintf(ask.now, sizeof(ask.now), "%.*s", (int)strcspn(has + 1, "\n"), has + 1);
+        d.dirty = 1;
+        return;
+    }
+    if (ask.open) { ask.open = 0; d.dirty = 1; }
+}
+
 static void ledger_refresh(void) {
     static emuru_process_info next[MAX_ROWS];
     static char reply[16384];
@@ -199,6 +245,15 @@ static void ledger_refresh(void) {
             snprintf(ledger.refused[ledger.refused_count++], sizeof(ledger.refused[0]), "%s", line);
         }
     }
+}
+
+static void ask_answer(int allow) {
+    char reply[256];
+    long r = emuru_ark_simple(ARK_AGENT_ANSWER, (uint64_t)allow, ask.name, ask.grant, reply, sizeof(reply));
+    if (r < 0) toast("Not answered", reply);
+    ask.open = 0;
+    ledger_refresh();
+    d.dirty = 1;
 }
 
 static unsigned held_by(uint64_t pid) {
@@ -1032,6 +1087,67 @@ static void draw_palette(void) {
     }
 }
 
+/* Breaks monospaced text into lines of `columns`, at spaces and commas. */
+static float wrapped(float x, float y, int columns, uint32_t ink, const char *s) {
+    while (*s) {
+        size_t left = strlen(s), n = left;
+        if (n > (size_t)columns) {
+            n = (size_t)columns;
+            while (n > 20 && s[n - 1] != ' ' && s[n - 1] != ',') --n;
+        }
+        ui_text_n(&d.g, f_mono, x, y, ink, s, n);
+        s += n;
+        y += 20;
+    }
+    return y;
+}
+
+static void draw_ask(void) {
+    if (!ask.open) return;
+    ui_gfx *g = &d.g;
+    float w = 760, x = floorf(((float)d.width - w) / 2), y = BAR_H + 60, in = x + 24, iw = w - 48;
+    int columns = (int)(iw / ui_text_width(f_mono, "0"));
+    int now_lines = ask.now[0] ? ((int)strlen(ask.now) - 1) / (columns - 12) + 1 : 1;
+    int ask_lines = ((int)strlen(ask.grant) - 1) / (columns - 12) + 1;
+    float h = 250 + (float)(now_lines + ask_lines) * 20;
+    ui_fill(g, x - 3, y - 3, w + 6, h + 6, C_INK);
+    ui_fill(g, x, y, w, h, C_PAPER);
+    char s[320];
+    snprintf(s, sizeof(s), "Agent %s asks for more", ask.name);
+    ui_text(g, f_head, in, y + 20, C_INK, s);
+    float ly = y + 62;
+    ui_text(g, f_ui, in, ly, C_DIM, "It has");
+    ly = wrapped(in, ly + 22, columns, C_DIM, ask.now[0] ? ask.now : "nothing of this kind") + 10;
+    ui_text(g, f_ui, in, ly, C_DIM, "It asks for");
+    ly = wrapped(in, ly + 22, columns, C_INK, ask.grant) + 10;
+    snprintf(s, sizeof(s), "Its reason: %s", ask.reason);
+    ui_clip_push(g, in, ly, iw, 24);
+    ui_text(g, f_ui, in, ly, C_INK, s);
+    ui_clip_pop(g);
+    ask.refuse = (ui_rect){ x + w - 24 - 120, y + h - 56, 120, 34 };
+    ask.allow = (ui_rect){ ask.refuse.x - 132, ask.refuse.y, 120, 34 };
+    int over_a = d.mouse_x >= ask.allow.x && d.mouse_x < ask.allow.x + 120 && d.mouse_y >= ask.allow.y && d.mouse_y < ask.allow.y + 34;
+    int over_r = d.mouse_x >= ask.refuse.x && d.mouse_x < ask.refuse.x + 120 && d.mouse_y >= ask.refuse.y && d.mouse_y < ask.refuse.y + 34;
+    ui_fill(g, ask.allow.x, ask.allow.y, 120, 34, C_INK);
+    ui_fill(g, ask.allow.x + 1, ask.allow.y + 1, 118, 32, over_a ? C_INK : C_PAPER);
+    ui_text_box(g, f_bold, ask.allow, 1, over_a ? 0xffffffff : C_INK, "Allow");
+    ui_fill(g, ask.refuse.x, ask.refuse.y, 120, 34, over_r ? C_REFUSED : C_INK);
+    ui_text_box(g, f_bold, ask.refuse, 1, 0xffffffff, "Refuse");
+    ui_text_box(g, f_small, (ui_rect){ in, ask.allow.y, 380, 34 }, 0, C_DIM, "Allowing adds this line and nothing else.");
+}
+
+/* Returns 1 when the question took the click. Clicks in the first half second
+ * were aimed at whatever was there before. */
+static int ask_press(void) {
+    if (!ask.open) return 0;
+    if (emuru_time_us() - ask.since < 500000) return 1;
+    for (int allow = 0; allow < 2; ++allow) {
+        ui_rect r = allow ? ask.allow : ask.refuse;
+        if (d.mouse_x >= r.x && d.mouse_x < r.x + r.w && d.mouse_y >= r.y && d.mouse_y < r.y + r.h) { ask_answer(allow); return 1; }
+    }
+    return 0;
+}
+
 static void draw_toast(uint64_t now) {
     if (now >= d.toast_until) return;
     ui_gfx *g = &d.g;
@@ -1055,6 +1171,7 @@ static void render(void) {
     draw_bar();
     draw_palette();
     draw_toast(now);
+    draw_ask();
     desk_style st = menu_style();
     desk_menu_draw(g, &d.menu, d.mouse_x, d.mouse_y, &st);
     if (d.lock.locked) {
@@ -1099,6 +1216,7 @@ static void open_palette(void) {
 static void press(void) {
     uint64_t now = emuru_time_us();
     if (d.lock.locked) return;
+    if (ask_press()) return;
     if (d.menu.open) {
         int id = desk_menu_click(&d.menu, d.mouse_x, d.mouse_y);
         if (id >= 0) menu_choose(id);
@@ -1442,10 +1560,11 @@ int main(int argc, char **argv) {
         desk_note note;
         if (desk_notify_poll(&note, now >= d.toast_until, now)) toast(note.title[0] ? note.title : note.app, note.body);
         if (desk_capture_requested(now)) { d.capture_pending = 1; d.dirty = 1; }
-        if (now - last_clock > 1000000) {
+        if (now - last_clock > 500000) {
             last_clock = now;
             emuru_system_query(&d.sys);
             ledger_refresh();
+            ask_refresh();
             d.dirty = 1;
         }
         if (d.dirty && now - last_paint >= 8000) {

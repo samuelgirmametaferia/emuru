@@ -17,7 +17,7 @@
 
 static tracer rays;
 static int gpu;
-static scene_camera camera = { -0.55, 0.50, 2.15, { 0.20, 0.0, 0.27 } };
+static scene_camera camera = { -0.55, 0.50, 2.15, { 0.24, 0.0, 0.24 } };
 static emuru_topic state_topic, command;
 static arm_state arm;
 static int have_arm, commanding;
@@ -256,6 +256,7 @@ static void panel(ui_app *app, ui_gfx *g, float x, float w, float h) {
         const char *p = strstr(agent.text, "state=");
         p = p ? strchr(p, '\n') : 0;
         for (int row = 0; p && *++p && row < 9; ++row) {
+            if (!strncmp(p, "asks=", 5) || !strncmp(p, "reason=", 7)) { p = strchr(p, '\n'); --row; continue; }
             size_t n = strcspn(p, "\n");
             snprintf(s, sizeof(s), "%.*s", (int)(n < sizeof(s) - 1 ? n : sizeof(s) - 1), p);
             char *cut = strstr(s, " min=");
@@ -362,7 +363,7 @@ static void view(ui_app *app, ui_gfx *g, float w, float h) {
         scene_put(envelope, agent.min[ARM_YAW], agent.max[ARM_YAW], red ? 2 : 1, ARM_UPPER + ARM_FORE + 0.05);
     else scene_put(envelope, 0, 0, 0, 0);
     int moved = scene_pose(&rays.world, &shown);
-    moved |= scene_look(&rays.world, &camera, 0.62, (double)w / h);
+    moved |= scene_look(&rays.world, &camera, 0.56 * fmax(1, 1.3 * (double)h / w), (double)w / h);
     /* After ~600 still frames the average no longer changes visibly. */
     if (moved || rays.still < 600 || memcmp(old, envelope, sizeof(old))) {
         if (tracer_frame(&rays, moved)) { gpu = 0; return; }

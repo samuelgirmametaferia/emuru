@@ -35,6 +35,38 @@ pub fn write_console(message: &str) {
 
 global_asm!(
     r#"
+// Vector registers belong to the interrupted code just as RAX does, and the
+// compiler is free to use them anywhere in the kernel. Handlers that always
+// return to where they came from keep the six the call may destroy.
+.macro CALL_KEEPING_VECTORS handler
+    mov rbp, rsp
+    and rsp, -16
+    sub rsp, 128
+    movaps [rsp + 32], xmm0;  movaps [rsp + 48], xmm1;  movaps [rsp + 64], xmm2
+    movaps [rsp + 80], xmm3;  movaps [rsp + 96], xmm4;  movaps [rsp + 112], xmm5
+    call \handler
+    movaps xmm0, [rsp + 32];  movaps xmm1, [rsp + 48];  movaps xmm2, [rsp + 64]
+    movaps xmm3, [rsp + 80];  movaps xmm4, [rsp + 96];  movaps xmm5, [rsp + 112]
+    mov rsp, rbp
+.endm
+
+// Handlers that may return into another thread keep all sixteen in a
+// `VectorFrame` directly below the CpuContext, where the scheduler exchanges
+// them. Loading them after the call is what makes it safe for the handler's
+// own frames to have used XMM6-15.
+.macro CALL_SWITCHING_VECTORS handler
+    and rsp, -16
+    sub rsp, 304
+    .irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    movaps [rsp + 32 + 16 * \n], xmm\n
+    .endr
+    mov qword ptr [rsp + 288], 1
+    call \handler
+    .irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    movaps xmm\n, [rsp + 32 + 16 * \n]
+    .endr
+.endm
+
 .macro ISR_NO_ERR_CODE vector
 .global isr\vector
 isr\vector:
@@ -51,10 +83,8 @@ isr\vector:
     // report into a #GP inside the reporter itself.
     mov rcx, rsp
     mov rbx, rsp
-    and rsp, -16
     mov rdx, \vector
-    sub rsp, 32
-    call common_exception_handler
+    CALL_SWITCHING_VECTORS common_exception_handler
     mov rsp, rbx
     pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8;
     pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax;
@@ -81,10 +111,8 @@ isr\vector:
     // report into a #GP inside the reporter itself.
     mov rcx, rsp
     mov rbx, rsp
-    and rsp, -16
     mov rdx, \vector
-    sub rsp, 32
-    call common_exception_handler
+    CALL_SWITCHING_VECTORS common_exception_handler
     mov rsp, rbx
     pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8;
     pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax;
@@ -139,10 +167,8 @@ ISR_NO_ERR_CODE 20 // #VE Virtualization Exception
     mov rax, [r11 + 32]; mov [rsp + 160], rax
 2:
     mov r12, rsp
-    and rsp, -16
     mov rcx, r12
-    sub rsp, 32
-    call \handler
+    CALL_SWITCHING_VECTORS \handler
     mov rsp, r12
 
     // Construct a fresh IRET frame for the selected target. Long-mode iretq
@@ -192,11 +218,7 @@ isr33_keyboard:
     push rax; push rbx; push rcx; push rdx; push rsi; push rdi; push rbp;
     push r8; push r9; push r10; push r11; push r12; push r13; push r14; push r15;
     
-    mov rbp, rsp
-    and rsp, -16
-    sub rsp, 32
-    call keyboard_handler_rust
-    mov rsp, rbp
+    CALL_KEEPING_VECTORS keyboard_handler_rust
 
     pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8;
     pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax;
@@ -218,11 +240,7 @@ isr129_async_wake:
 8:
     push rax; push rbx; push rcx; push rdx; push rsi; push rdi; push rbp;
     push r8; push r9; push r10; push r11; push r12; push r13; push r14; push r15;
-    mov rbp, rsp
-    and rsp, -16
-    sub rsp, 32
-    call async_wake_handler_rust
-    mov rsp, rbp
+    CALL_KEEPING_VECTORS async_wake_handler_rust
     pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8;
     pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax;
     test byte ptr [rsp + 8], 3
@@ -241,11 +259,7 @@ isr130_tlb_shootdown:
 8:
     push rax; push rbx; push rcx; push rdx; push rsi; push rdi; push rbp;
     push r8; push r9; push r10; push r11; push r12; push r13; push r14; push r15;
-    mov rbp, rsp
-    and rsp, -16
-    sub rsp, 32
-    call tlb_shootdown_handler_rust
-    mov rsp, rbp
+    CALL_KEEPING_VECTORS tlb_shootdown_handler_rust
     pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8;
     pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax;
     test byte ptr [rsp + 8], 3
@@ -266,12 +280,8 @@ driver_irq_\vector:
 8:
     push rax; push rbx; push rcx; push rdx; push rsi; push rdi; push rbp;
     push r8; push r9; push r10; push r11; push r12; push r13; push r14; push r15;
-    mov rbp, rsp
-    and rsp, -16
     mov ecx, \vector
-    sub rsp, 32
-    call driver_irq_handler_rust
-    mov rsp, rbp
+    CALL_KEEPING_VECTORS driver_irq_handler_rust
     pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8;
     pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax;
     test byte ptr [rsp + 8], 3

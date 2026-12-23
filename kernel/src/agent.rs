@@ -25,6 +25,9 @@
 //! expires 600
 //! ```
 //!
+//! An agent that needs more may *ask*: it names one grant and says why, and
+//! its sponsor answers. Allowing adds exactly the line the sponsor was shown.
+//!
 //! Numbers on `publish` are decimal and are held as signed millionths: the
 //! kernel compares integers, so there is no NaN to slip through a limit.
 
@@ -35,7 +38,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 pub const MAX_AXES: usize = 8;
 const MAX_AGENTS: usize = 256;
@@ -105,6 +108,35 @@ struct FileGrant {
     ops: u32,
 }
 
+/// What a grant text names. Never changed once published: more authority is
+/// another `Grants` in front, so checks take no lock.
+#[derive(Default)]
+struct Grants {
+    files: Vec<FileGrant>,
+    programs: Vec<String>,
+    connect: Vec<([u8; 4], u16)>,
+    listen: Vec<u16>,
+    topics: Vec<TopicGrant>,
+    older: Option<&'static Grants>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Waiting,
+    Allowed,
+    Refused,
+}
+
+struct Request {
+    grant: String,
+    reason: String,
+    answer: Answer,
+}
+
+const MAX_REQUEST: usize = 240;
+/// Amendments are never freed, so an agent may be given only so many.
+const MAX_AMENDMENTS: u64 = 32;
+
 pub struct Agent {
     pub id: u64,
     pub name: String,
@@ -112,11 +144,10 @@ pub struct Agent {
     pub created_us: u64,
     /// 0: until revoked.
     pub expires_us: u64,
-    files: Vec<FileGrant>,
-    programs: Vec<String>,
-    connect: Vec<([u8; 4], u16)>,
-    listen: Vec<u16>,
-    topics: Vec<TopicGrant>,
+    /// Newest first.
+    grants: AtomicPtr<Grants>,
+    request: IrqSafeSpinlock<Option<Request>>,
+    amendments: AtomicU64,
     cpu_limit_us: u64,
     memory_limit: u64,
     spawn_limit: u64,
@@ -148,6 +179,63 @@ impl Agent {
         self.state() == ACTIVE
     }
 
+    fn grants(&self) -> impl Iterator<Item = &'static Grants> {
+        // Published grants are leaked, so the reference outlives any reader.
+        let newest = unsafe { self.grants.load(Ordering::Acquire).as_ref() };
+        core::iter::successors(newest, |grants| grants.older)
+    }
+
+    /// Puts one grant, and the agent's reason for wanting it, to the sponsor.
+    pub fn ask(&self, grant: &str, reason: &str) -> Result<(), &'static str> {
+        let grant = grant.trim();
+        if grant.is_empty() || grant.len() > MAX_REQUEST || reason.len() > MAX_REQUEST {
+            return Err("agent: ask for one grant, and give a short reason");
+        }
+        // One printable line, so what the sponsor reads is all there is.
+        if !grant.bytes().chain(reason.bytes()).all(|b| (b' '..=b'~').contains(&b)) || grant.contains([';', '#']) {
+            return Err("agent: a request is one line of plain text");
+        }
+        parse_amendment(grant)?;
+        let mut request = self.request.lock();
+        if request.as_ref().is_some_and(|r| r.answer == Answer::Waiting) {
+            return Err("agent: a request is already waiting for an answer");
+        }
+        *request = Some(Request { grant: String::from(grant), reason: String::from(reason), answer: Answer::Waiting });
+        Ok(())
+    }
+
+    pub fn answer_text(&self) -> &'static str {
+        match self.request.lock().as_ref().map(|r| r.answer) {
+            None => "none",
+            Some(Answer::Waiting) => "waiting",
+            Some(Answer::Allowed) => "allowed",
+            Some(Answer::Refused) => "refused",
+        }
+    }
+
+    /// The sponsor's answer. `grant` must be the line that was shown, so an
+    /// agent cannot swap the request while a person is reading it.
+    pub fn answer(&self, grant: &str, allow: bool) -> Result<(), &'static str> {
+        let mut request = self.request.lock();
+        let Some(pending) = request.as_mut().filter(|r| r.answer == Answer::Waiting && r.grant == grant) else {
+            return Err("agent: that request is no longer waiting");
+        };
+        if allow {
+            if !self.active() {
+                return Err("agent: already ended");
+            }
+            if self.amendments.fetch_add(1, Ordering::AcqRel) >= MAX_AMENDMENTS {
+                return Err("agent: too many additions; start it again with a wider grant");
+            }
+            let mut added = parse_amendment(&pending.grant)?;
+            // The request lock serialises writers; readers see old or new.
+            added.older = unsafe { self.grants.load(Ordering::Acquire).as_ref() };
+            self.grants.store(Box::into_raw(Box::new(added)), Ordering::Release);
+        }
+        pending.answer = if allow { Answer::Allowed } else { Answer::Refused };
+        Ok(())
+    }
+
     fn deny(&self, what: &str) {
         self.denied.fetch_add(1, Ordering::Relaxed);
         id::audit(self.id, crate::process::current_pid(), false, what);
@@ -165,7 +253,7 @@ impl Agent {
             self.deny(&format!("file {} {}", ops_text(ops), path));
             return false;
         };
-        let allowed = self.files.iter().any(|g| {
+        let allowed = self.grants().flat_map(|g| &g.files).any(|g| {
             ops & !g.ops == 0
                 && (key == g.path
                     || g.path == "/"
@@ -188,7 +276,7 @@ impl Agent {
     }
 
     pub fn permits_program(&self, path: &str) -> bool {
-        if !self.active() || !self.programs.iter().any(|p| p == path) {
+        if !self.active() || !self.grants().flat_map(|g| &g.programs).any(|p| p == path) {
             self.deny(&format!("run {}", path));
             return false;
         }
@@ -200,7 +288,7 @@ impl Agent {
     }
 
     pub fn permits_connect(&self, address: [u8; 4], port: u16) -> bool {
-        let ok = self.active() && self.connect.iter().any(|(a, p)| *a == address && *p == port);
+        let ok = self.active() && self.grants().flat_map(|g| &g.connect).any(|(a, p)| *a == address && *p == port);
         if !ok {
             let [a, b, c, d] = address;
             self.deny(&format!("connect {}.{}.{}.{}:{}", a, b, c, d, port));
@@ -209,7 +297,7 @@ impl Agent {
     }
 
     pub fn permits_listen(&self, port: u16) -> bool {
-        let ok = self.active() && self.listen.contains(&port);
+        let ok = self.active() && self.grants().any(|g| g.listen.contains(&port));
         if !ok {
             self.deny(&format!("listen {}", port));
         }
@@ -236,7 +324,7 @@ impl Agent {
     pub fn topic_grant(&'static self, topic: &str, publish: bool) -> Option<&'static TopicGrant> {
         let found = self
             .active()
-            .then(|| self.topics.iter().find(|g| (g.publish || !publish) && matches(&g.pattern, topic)))
+            .then(|| self.grants().flat_map(|g| &g.topics).find(|g| (g.publish || !publish) && matches(&g.pattern, topic)))
             .flatten();
         if found.is_none() {
             self.deny(&format!("{} {}", if publish { "publish" } else { "subscribe" }, topic));
@@ -289,8 +377,19 @@ pub fn parse_micro(text: &str) -> Option<i64> {
 }
 
 pub fn write_micro(out: &mut String, value: i64) {
-    let magnitude = value.unsigned_abs();
-    let _ = write!(out, "{}{}.{:03}", if value < 0 { "-" } else { "" }, magnitude / 1_000_000, magnitude % 1_000_000 / 1000);
+    let size = value.unsigned_abs();
+    if value < 0 {
+        out.push('-');
+    }
+    let _ = write!(out, "{}", size / 1_000_000);
+    let (mut rest, mut width) = (size % 1_000_000, 6);
+    if rest != 0 {
+        while rest % 10 == 0 {
+            rest /= 10;
+            width -= 1;
+        }
+        let _ = write!(out, ".{:0width$}", rest);
+    }
 }
 
 /// One value for every axis, or a comma-separated value per axis.
@@ -324,7 +423,17 @@ fn parse_host(text: &str) -> Option<([u8; 4], u16)> {
     Some((address, port.parse().ok().filter(|p| *p != 0)?))
 }
 
-fn parse(name: &str, sponsor: u64, text: &str) -> Result<Agent, &'static str> {
+/// A request may name what may be used, never how much or for how long.
+fn parse_amendment(line: &str) -> Result<Grants, &'static str> {
+    let verb = line.split_ascii_whitespace().next().unwrap_or("");
+    if !matches!(verb, "files" | "run" | "connect" | "listen" | "subscribe" | "publish") {
+        return Err("agent: ask for files, run, connect, listen, subscribe or publish");
+    }
+    parse("request", 0, line).map(|(_, grants)| grants)
+}
+
+fn parse(name: &str, sponsor: u64, text: &str) -> Result<(Agent, Grants), &'static str> {
+    let mut grants = Grants::default();
     let now = crate::sleep::now_us();
     let mut agent = Agent {
         id: KIND_AGENT << 56 | NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
@@ -332,11 +441,9 @@ fn parse(name: &str, sponsor: u64, text: &str) -> Result<Agent, &'static str> {
         sponsor,
         created_us: now,
         expires_us: 0,
-        files: Vec::new(),
-        programs: Vec::new(),
-        connect: Vec::new(),
-        listen: Vec::new(),
-        topics: Vec::new(),
+        grants: AtomicPtr::new(core::ptr::null_mut()),
+        request: IrqSafeSpinlock::new(None),
+        amendments: AtomicU64::new(0),
         cpu_limit_us: 60_000_000,
         memory_limit: 64 << 20,
         spawn_limit: 0,
@@ -362,13 +469,13 @@ fn parse(name: &str, sponsor: u64, text: &str) -> Result<Agent, &'static str> {
         }
         let subject = words.next().ok_or("agent: a grant names what it grants")?;
         match verb {
-            "files" => agent.files.push(FileGrant {
+            "files" => grants.files.push(FileGrant {
                 path: id::normalize(subject).ok_or("agent: file grants are absolute paths")?,
                 ops: id::parse_ops(words.next().unwrap_or("read")).ok_or("agent: file operations are read,write,create,delete")?,
             }),
-            "run" => agent.programs.push(String::from(subject)),
-            "connect" => agent.connect.push(parse_host(subject).ok_or("agent: connect takes ADDRESS:PORT")?),
-            "listen" => agent.listen.push(subject.parse().map_err(|_| "agent: listen takes a port")?),
+            "run" => grants.programs.push(String::from(subject)),
+            "connect" => grants.connect.push(parse_host(subject).ok_or("agent: connect takes ADDRESS:PORT")?),
+            "listen" => grants.listen.push(subject.parse().map_err(|_| "agent: listen takes a port")?),
             "expires" => {
                 let seconds: u64 = subject.parse().map_err(|_| "agent: expires takes seconds")?;
                 agent.expires_us = now.saturating_add(seconds.saturating_mul(1_000_000));
@@ -416,7 +523,7 @@ fn parse(name: &str, sponsor: u64, text: &str) -> Result<Agent, &'static str> {
                 if (0..MAX_AXES).any(|a| grant.envelope.min[a] > grant.envelope.max[a] || grant.envelope.rate[a] < 0) {
                     return Err("agent: an envelope's min is above its max");
                 }
-                agent.topics.push(grant);
+                grants.topics.push(grant);
             }
             _ => return Err("agent: grants are files, run, connect, listen, subscribe, publish, budget and expires"),
         }
@@ -424,7 +531,7 @@ fn parse(name: &str, sponsor: u64, text: &str) -> Result<Agent, &'static str> {
             return Err("agent: unexpected text after a grant");
         }
     }
-    Ok(agent)
+    Ok((agent, grants))
 }
 
 pub fn create(name: &str, sponsor: u64, text: &str) -> Result<&'static Agent, &'static str> {
@@ -434,7 +541,7 @@ pub fn create(name: &str, sponsor: u64, text: &str) -> Result<&'static Agent, &'
     if name == "system" || id::find(name).is_some() {
         return Err("agent: that name belongs to a person");
     }
-    let agent = parse(name, sponsor, text)?;
+    let (agent, grants) = parse(name, sponsor, text)?;
     let mut agents = AGENTS.lock();
     if agents.iter().any(|a| a.name == name && a.active()) {
         return Err("agent: an agent with that name is running; revoke it first");
@@ -445,6 +552,7 @@ pub fn create(name: &str, sponsor: u64, text: &str) -> Result<&'static Agent, &'
     // Records are never freed: processes and publishers keep plain pointers
     // to them, and the audit trail must be able to name an agent for as long
     // as the machine is up. MAX_AGENTS bounds the cost.
+    agent.grants.store(Box::into_raw(Box::new(grants)), Ordering::Release);
     let agent: &'static Agent = Box::leak(Box::new(agent));
     agents.push(agent);
     LIVE.fetch_add(1, Ordering::AcqRel);
@@ -526,7 +634,7 @@ pub fn list() -> String {
     for a in agents {
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\tcommands={} clamped={} refused={} denied={} cpu_ms={}/{} memory_kb={}/{}",
+            "{}\t{}\t{}\tasking={} commands={} clamped={} refused={} denied={} cpu_ms={}/{} memory_kb={}/{}",
             a.name,
             match a.state() {
                 ACTIVE => "active",
@@ -534,6 +642,7 @@ pub fn list() -> String {
                 _ => "revoked",
             },
             id::name_of(a.sponsor).unwrap_or_else(|| String::from("?")),
+            a.request.lock().as_ref().is_some_and(|r| r.answer == Answer::Waiting) as u8,
             a.commands.load(Ordering::Relaxed),
             a.clamped.load(Ordering::Relaxed),
             a.refused.load(Ordering::Relaxed),
@@ -558,43 +667,48 @@ pub fn describe(a: &Agent) -> String {
             _ => "revoked",
         }
     );
-    for f in &a.files {
-        let _ = writeln!(out, "files {} {}", f.path, ops_text(f.ops));
+    if let Some(r) = a.request.lock().as_ref().filter(|r| r.answer == Answer::Waiting) {
+        let _ = write!(out, "asks={}\nreason={}\n", r.grant, r.reason);
     }
-    for p in &a.programs {
-        let _ = writeln!(out, "run {}", p);
-    }
-    for (h, p) in &a.connect {
-        let _ = writeln!(out, "connect {}.{}.{}.{}:{}", h[0], h[1], h[2], h[3], p);
-    }
-    for p in &a.listen {
-        let _ = writeln!(out, "listen {}", p);
-    }
-    for t in &a.topics {
-        let _ = write!(out, "{} {}", if t.publish { "publish" } else { "subscribe" }, t.pattern);
-        if t.publish {
-            for (key, values, open) in [("min", &t.envelope.min, -UNLIMITED), ("max", &t.envelope.max, UNLIMITED), ("rate", &t.envelope.rate, UNLIMITED)] {
-                if values.iter().any(|v| *v != open) {
-                    let _ = write!(out, " {}=", key);
-                    let n = values.iter().rposition(|v| *v != open).map_or(0, |i| i + 1);
-                    let n = if values[..n].iter().all(|v| *v == values[0]) { 1 } else { n };
-                    for (i, v) in values[..n].iter().enumerate() {
-                        if i > 0 {
-                            out.push(',');
+    for g in a.grants() {
+        for f in &g.files {
+            let _ = writeln!(out, "files {} {}", f.path, ops_text(f.ops));
+        }
+        for p in &g.programs {
+            let _ = writeln!(out, "run {}", p);
+        }
+        for (h, p) in &g.connect {
+            let _ = writeln!(out, "connect {}.{}.{}.{}:{}", h[0], h[1], h[2], h[3], p);
+        }
+        for p in &g.listen {
+            let _ = writeln!(out, "listen {}", p);
+        }
+        for t in &g.topics {
+            let _ = write!(out, "{} {}", if t.publish { "publish" } else { "subscribe" }, t.pattern);
+            if t.publish {
+                for (key, values, open) in [("min", &t.envelope.min, -UNLIMITED), ("max", &t.envelope.max, UNLIMITED), ("rate", &t.envelope.rate, UNLIMITED)] {
+                    if values.iter().any(|v| *v != open) {
+                        let _ = write!(out, " {}=", key);
+                        let n = values.iter().rposition(|v| *v != open).map_or(0, |i| i + 1);
+                        let n = if values[..n].iter().all(|v| *v == values[0]) { 1 } else { n };
+                        for (i, v) in values[..n].iter().enumerate() {
+                            if i > 0 {
+                                out.push(',');
+                            }
+                            write_micro(&mut out, *v);
                         }
-                        write_micro(&mut out, *v);
                     }
                 }
+                if t.envelope.min_interval_us != 0 {
+                    let _ = write!(out, " hz={}", 1_000_000 / t.envelope.min_interval_us);
+                }
+                if t.envelope.lease_us != 0 {
+                    let _ = write!(out, " lease={}", t.envelope.lease_us / 1000);
+                }
+                let _ = write!(out, " mode={}", match t.mode { Mode::Clamp => "clamp", Mode::Refuse => "refuse", Mode::Shadow => "shadow" });
             }
-            if t.envelope.min_interval_us != 0 {
-                let _ = write!(out, " hz={}", 1_000_000 / t.envelope.min_interval_us);
-            }
-            if t.envelope.lease_us != 0 {
-                let _ = write!(out, " lease={}", t.envelope.lease_us / 1000);
-            }
-            let _ = write!(out, " mode={}", match t.mode { Mode::Clamp => "clamp", Mode::Refuse => "refuse", Mode::Shadow => "shadow" });
+            out.push('\n');
         }
-        out.push('\n');
     }
     let _ = writeln!(
         out,

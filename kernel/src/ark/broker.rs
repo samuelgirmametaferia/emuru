@@ -39,6 +39,8 @@ pub const OP_AGENT_BIND: u16 = 26;
 pub const OP_AGENT_REVOKE: u16 = 27;
 pub const OP_AGENT_LIST: u16 = 28;
 pub const OP_AGENT_SHOW: u16 = 29;
+pub const OP_AGENT_ASK: u16 = 30;
+pub const OP_AGENT_ANSWER: u16 = 31;
 
 pub const ERR_PERM: i32 = -13;
 pub const ERR_INVALID: i32 = -22;
@@ -150,13 +152,23 @@ pub fn execute(
     // An agent asks about itself and acts on its own processes. Everything
     // else in this broker changes the machine or reads about other people.
     if let Some(agent) = crate::agent::get(caller.session) {
-        if !matches!(request.op, OP_WHOAMI | OP_GUARD_CHECK | OP_TERMINATE | OP_INSPECT_PROCESS | OP_AGENT_SHOW) {
+        if !matches!(request.op, OP_WHOAMI | OP_GUARD_CHECK | OP_TERMINATE | OP_INSPECT_PROCESS | OP_AGENT_SHOW | OP_AGENT_ASK) {
             agent.denied.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             audit(false, &format!("ark operation {}", request.op));
             return fail(ERR_PERM, "ark: agents do not administer the machine");
         }
         if request.op == OP_AGENT_SHOW {
             return ok(crate::agent::describe(agent));
+        }
+        if request.op == OP_AGENT_ASK {
+            // arg 0 puts the question; arg 1 looks for the answer.
+            if request.arg == 0 {
+                if let Err(e) = agent.ask(a, text_arg(b)) {
+                    return fail(ERR_INVALID, e);
+                }
+                audit(true, &format!("asks for: {}", a));
+            }
+            return ok(String::from(agent.answer_text()));
         }
     }
     match request.op {
@@ -201,6 +213,23 @@ pub fn execute(
                 Err(e) => fail(ERR_INVALID, e),
             }
         }
+        // Only the person an agent acts for, or the machine's owner, widens it.
+        OP_AGENT_ANSWER => {
+            let Some(agent) = crate::agent::find(a) else { return fail(ERR_NOENT, "ark: no such agent") };
+            if agent.sponsor != caller.session && !is_owner_session(&caller) {
+                audit(false, &format!("answer {}", a));
+                return fail(ERR_PERM, "ark: an agent is answered by its sponsor or the owner");
+            }
+            let allow = request.arg == 1;
+            match agent.answer(text_arg(b), allow) {
+                Ok(()) => {
+                    audit(true, &format!("{} {}: {}", if allow { "allowed" } else { "refused" }, a, text_arg(b)));
+                    ok(String::new())
+                }
+                Err(e) => fail(ERR_INVALID, e),
+            }
+        }
+        OP_AGENT_ASK => fail(ERR_INVALID, "ark: only an agent asks"),
         OP_AGENT_LIST => ok(crate::agent::list()),
         OP_AGENT_SHOW => match crate::agent::find(a) {
             Some(agent) => ok(crate::agent::describe(agent)),

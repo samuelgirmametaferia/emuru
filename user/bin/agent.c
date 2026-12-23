@@ -14,6 +14,8 @@ static const char usage[] =
     "usage: agent start FILE [ARG...]   create it from FILE and run its program\n"
     "       agent list                  every agent since boot, with its counters\n"
     "       agent show NAME             what it was granted\n"
+    "       agent allow NAME            give it the one line it is asking for\n"
+    "       agent refuse NAME           or do not\n"
     "       agent revoke NAME           stop its actuators, then its processes\n";
 
 static char reply[8192];
@@ -136,6 +138,17 @@ int main(int argc, char **argv) {
         r = emuru_ark_simple(ARK_AGENT_SHOW, 0, argv[2], "", reply, sizeof(reply));
         if (r < 0) return fail(argv[2], r);
         fputs(reply, stdout);
+        return 0;
+    }
+    if (argc > 2 && (!strcmp(command, "allow") || !strcmp(command, "refuse"))) {
+        char grant[256], reason[256];
+        r = emuru_ark_simple(ARK_AGENT_SHOW, 0, argv[2], "", reply, sizeof(reply));
+        if (r < 0) return fail(argv[2], r);
+        if (!field(reply, "asks=", grant, sizeof(grant))) { cu_error("agent", "%s is not asking for anything", argv[2]); return 1; }
+        field(reply, "reason=", reason, sizeof(reason));
+        r = emuru_ark_simple(ARK_AGENT_ANSWER, *command == 'a', argv[2], grant, reply, sizeof(reply));
+        if (r < 0) return fail(argv[2], r);
+        printf("%s: %s\n  %s\n  its reason: %s\n", argv[2], *command == 'a' ? "allowed" : "refused", grant, reason);
         return 0;
     }
     if (argc > 2 && !strcmp(command, "revoke")) {

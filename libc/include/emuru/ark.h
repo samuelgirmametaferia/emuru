@@ -40,6 +40,9 @@ enum {
     ARK_AGENT_REVOKE = 27, /* a=name; its actuators hold and its processes end       */
     ARK_AGENT_LIST = 28,
     ARK_AGENT_SHOW = 29,   /* a=name (an agent asks about itself)                    */
+    ARK_AGENT_ASK = 30,    /* agents only. arg 0: a=one grant line b=reason; arg 1: look.
+                            * Replies "waiting", "allowed", "refused" or "none"      */
+    ARK_AGENT_ANSWER = 31, /* sponsor: a=name b=the line shown, arg 1 allow, 0 refuse */
 };
 
 /* Returns 0 or a negative error (-13 denied, -22 invalid, -2 unknown, -17

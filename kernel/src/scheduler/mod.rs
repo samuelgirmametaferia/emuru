@@ -1037,6 +1037,86 @@ pub unsafe extern "C" fn resched_handler_rust(ctx_ptr: *mut CpuContext) {
     reschedule_from_interrupt(percpu::cpu_id(), ctx_ptr);
 }
 
+/// The interrupted thread's XMM registers, kept by the entry stub directly
+/// below the `CpuContext` it passes. By the time Rust reaches the scheduler
+/// the live registers are already the kernel's.
+#[repr(C, align(16))]
+pub struct VectorFrame {
+    xmm: [u8; 256],
+    /// Nonzero when `xmm` holds a thread's registers for the stub to load.
+    /// Zero on entry from a system call, which preserves none.
+    live: u64,
+}
+
+impl VectorFrame {
+    pub fn set_live(&mut self, xmm: [u8; 256]) {
+        self.xmm = xmm;
+        self.live = 1;
+    }
+
+    pub fn xmm(&self) -> &[u8; 256] {
+        &self.xmm
+    }
+}
+
+/// An entry frame as a stub lays it out, for callers that are not a stub.
+#[repr(C, align(16))]
+pub struct EntryFrame {
+    pub vectors: VectorFrame,
+    pub context: CpuContext,
+}
+
+impl EntryFrame {
+    pub fn new(context: CpuContext) -> Self {
+        Self { vectors: VectorFrame { xmm: [0; 256], live: 0 }, context }
+    }
+
+    /// Derived from the whole frame, so the scheduler may reach the registers.
+    pub fn context_ptr(&mut self) -> *mut CpuContext {
+        let base = self as *mut Self as *mut u8;
+        unsafe { base.add(core::mem::offset_of!(EntryFrame, context)) as *mut CpuContext }
+    }
+}
+
+const LEGACY_XMM: usize = 160;
+const XSTATE_BV: usize = 512;
+const XSTATE_SSE: u64 = 2;
+
+unsafe fn vector_frame(ctx_ptr: *mut CpuContext) -> *mut VectorFrame {
+    ((ctx_ptr as usize & !15) - core::mem::size_of::<VectorFrame>()) as *mut VectorFrame
+}
+
+/// Saves the outgoing thread's extended state, taking XMM from the entry frame.
+unsafe fn save_from_frame(state: &mut crate::objects::task::FpuState, ctx_ptr: *mut CpuContext) {
+    save_extended_state(state);
+    let frame = vector_frame(ctx_ptr);
+    let xmm = state.as_mut_ptr().add(LEGACY_XMM);
+    if (*frame).live != 0 {
+        core::ptr::copy_nonoverlapping((*frame).xmm.as_ptr(), xmm, 256);
+    } else {
+        core::ptr::write_bytes(xmm, 0, 256);
+    }
+    if state.xsave_mask() != 0 {
+        *(state.as_mut_ptr().add(XSTATE_BV) as *mut u64) |= XSTATE_SSE;
+    }
+}
+
+/// Loads the incoming thread's extended state, leaving XMM for the stub.
+unsafe fn restore_to_frame(state: &crate::objects::task::FpuState, ctx_ptr: *mut CpuContext) {
+    restore_extended_state(state);
+    let frame = vector_frame(ctx_ptr);
+    let present = state.xsave_mask() == 0
+        || *(state.as_ptr().add(XSTATE_BV) as *const u64) & XSTATE_SSE != 0;
+    if present {
+        core::ptr::copy_nonoverlapping(state.as_ptr().add(LEGACY_XMM), (*frame).xmm.as_mut_ptr(), 256);
+    } else {
+        (*frame).xmm = [0; 256];
+    }
+    (*frame).live = 1;
+}
+
+/// `ctx_ptr` must be the context of an entry stub (or an `EntryFrame`): the
+/// vector registers are exchanged in the memory below it.
 pub(crate) unsafe fn reschedule_from_interrupt(cpu_id: usize, ctx_ptr: *mut CpuContext) {
     let _switch_trace = crate::trace::PairGuard::new(
         crate::trace::Event::ContextSwitchBegin,
@@ -1061,18 +1141,18 @@ pub(crate) unsafe fn reschedule_from_interrupt(cpu_id: usize, ctx_ptr: *mut CpuC
             if old_task.state == TaskState::Running {
                 old_task.state = TaskState::Ready;
                 old_task.context = *ctx_ptr;
-                save_extended_state(&mut old_task.fpu_state);
+                save_from_frame(&mut old_task.fpu_state, ctx_ptr);
                 preempted = Some(old_h);
             } else if old_task.state == TaskState::Blocked {
                 // A blocking syscall has already linked this task into its
                 // wait object. Preserve the syscall-return frame without
                 // making the task runnable until that object signals it.
                 old_task.context = *ctx_ptr;
-                save_extended_state(&mut old_task.fpu_state);
+                save_from_frame(&mut old_task.fpu_state, ctx_ptr);
             } else if old_task.state == TaskState::Ready {
                 // Woken between blocking and here. `block_if` has saved the
                 // frame and the waker has put the result in it.
-                save_extended_state(&mut old_task.fpu_state);
+                save_from_frame(&mut old_task.fpu_state, ctx_ptr);
             }
         }
     }
@@ -1139,7 +1219,7 @@ pub(crate) unsafe fn reschedule_from_interrupt(cpu_id: usize, ctx_ptr: *mut CpuC
             crate::interrupts::gdt::set_rsp0(cpu_id, new_task.kernel_stack_top);
 
             *ctx_ptr = new_task.context;
-            restore_extended_state(&new_task.fpu_state);
+            restore_to_frame(&new_task.fpu_state, ctx_ptr);
 
             pcid::switch_to(new_task.page_table_root);
         }

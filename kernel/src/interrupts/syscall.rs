@@ -24,10 +24,24 @@ syscall_entry:
     push rax; push rbx; push rcx; push rdx; push rsi; push rdi; push rbp;
     push r8; push r9; push r10; push r11; push r12; push r13; push r14; push r15;
     mov r12, rsp
-    and rsp, -16
     mov rcx, r12
-    sub rsp, 32
+    // Room for the `VectorFrame` the scheduler fills if this call returns into
+    // another thread. A system call destroys its own caller's vector registers
+    // by contract, so nothing is saved here and the kernel's values are wiped.
+    and rsp, -16
+    sub rsp, 304
+    mov qword ptr [rsp + 288], 0
     call syscall_dispatcher_rust
+    cmp qword ptr [rsp + 288], 0
+    jne 2f
+    pxor xmm0, xmm0; pxor xmm1, xmm1; pxor xmm2, xmm2
+    pxor xmm3, xmm3; pxor xmm4, xmm4; pxor xmm5, xmm5
+    jmp 3f
+2:
+    .irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+    movaps xmm\n, [rsp + 32 + 16 * \n]
+    .endr
+3:
     mov rsp, r12
     // Restore general purpose registers. A scheduled exit may replace this
     // context with another ring-3 task; the initial production runtime always

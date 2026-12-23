@@ -1025,10 +1025,29 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
         }
         serial_log!("test step 7/8: SSE state OK");
 
+        // Every interrupt must leave the vector registers as it found them:
+        // a fill loop keeps its pattern in one while a timer goes off.
+        let pattern: [u8; 16] = [0x5A; 16];
+        let mut seen = [[0u8; 16]; 6];
+        core::arch::asm!(
+            "movups xmm0, [{p}]", "movaps xmm1, xmm0", "movaps xmm2, xmm0",
+            "movaps xmm3, xmm0", "movaps xmm4, xmm0", "movaps xmm5, xmm0",
+            "int 129",
+            "movups [{s}], xmm0", "movups [{s} + 16], xmm1", "movups [{s} + 32], xmm2",
+            "movups [{s} + 48], xmm3", "movups [{s} + 64], xmm4", "movups [{s} + 80], xmm5",
+            p = in(reg) pattern.as_ptr(), s = in(reg) seen.as_mut_ptr(),
+            out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _, out("xmm5") _,
+        );
+        if seen.iter().any(|register| *register != pattern) {
+            panic!("SSE Test: an interrupt changed the vector registers");
+        }
+
         // 3. Test reschedule IPI handler (resched_handler_rust) dry-run
-        let mut mock_ctx = crate::objects::CpuContext::default();
-        mock_ctx.rip = 0x123456;
-        mock_ctx.rsp = 0x7FFFF0;
+        let mut entry = crate::scheduler::EntryFrame::new(crate::objects::CpuContext::default());
+        entry.context.rip = 0x123456;
+        entry.context.rsp = 0x7FFFF0;
+        // What the stub would have kept of the interrupted thread.
+        entry.vectors.set_live([0xA5; 256]);
 
         let mut run_task = Task::new(0x300000, 0x7FFFFFFFF000, 0x1000, 0x2000, 5, false);
         run_task.page_table_root = 0;
@@ -1040,6 +1059,10 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
         let peer_h =
             crate::scheduler::allocate_task(peer_task).expect("Resched Test: Peer allocate failed");
 
+        let run_xmm = {
+            let guard = crate::scheduler::THREAD_SLAB.lock();
+            guard.as_ref().unwrap().get(run_h).unwrap().fpu_state.as_ptr().add(160)
+        };
         crate::scheduler::enqueue(peer_h.as_raw());
         crate::scheduler::enqueue(run_h.as_raw());
 
@@ -1053,7 +1076,7 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
             }
         }
 
-        crate::scheduler::resched_handler_rust(&mut mock_ctx);
+        crate::scheduler::resched_handler_rust(entry.context_ptr());
         serial_log!("test step 7/8: reschedule handler returned");
 
         let mut thread_guard = crate::scheduler::THREAD_SLAB.lock();
@@ -1069,7 +1092,14 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
         }
 
         let peer_ref = thread_slab.get(peer_h).unwrap();
-        if mock_ctx.rip != peer_ref.context.rip {
+        let kept = core::slice::from_raw_parts(run_xmm, 256);
+        if kept.iter().any(|byte| *byte != 0xA5) {
+            panic!("SSE Test: a switch did not save the interrupted thread's registers");
+        }
+        if entry.vectors.xmm().iter().any(|byte| *byte != 0) {
+            panic!("SSE Test: a switch leaked registers into the next thread");
+        }
+        if entry.context.rip != peer_ref.context.rip {
             panic!("Resched Test: Restored context rip mismatch!");
         }
         drop(thread_guard);
