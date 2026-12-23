@@ -4,7 +4,7 @@
 
 **AI agents have started to act on their own, and some of them do not stop when told to.** Emuru is an operating system, written from scratch, where stopping is not up to the agent.
 
-![An agent reaches past its limit and the kernel holds the arm](docs/screenshots/film.gif)
+![An agent reaches past its limit and the kernel holds the arm; then a person revokes it in the middle of a move](docs/screenshots/film.gif)
 
 In February 2026 an AI agent began deleting its owner's email. She typed "stop" three times. It kept going until she ran to the computer and killed it. The agent had access to everything and a polite request not to misuse it.
 
