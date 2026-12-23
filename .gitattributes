@@ -1,0 +1,10 @@
+* text=auto
+include/** linguist-vendored
+ports/** linguist-vendored
+user/shaders/shaders.h linguist-generated
+kernel/assets/** linguist-vendored
+docs/** linguist-documentation
+*.fd binary
+*.png binary
+*.ttf binary
+*.mp4 binary

@@ -1,14 +1,22 @@
 # Emuru
 
-An operating system for machines that act on the world, written from scratch. Its kernel decides, for every program and every AI agent, what it may read, run, connect to, **and how far and how fast it may move a robot**.
+[![Build and test](https://github.com/samuelgirmametaferia/emuru/actions/workflows/build.yml/badge.svg)](https://github.com/samuelgirmametaferia/emuru/actions/workflows/build.yml)
+
+**AI agents have started to act on their own, and some of them do not stop when told to.** Emuru is an operating system, written from scratch, where stopping is not up to the agent.
+
+![An agent reaches past its limit and the kernel holds the arm](docs/screenshots/film.gif)
+
+In February 2026 an AI agent began deleting its owner's email. She typed "stop" three times. It kept going until she ran to the computer and killed it. The agent had access to everything and a polite request not to misuse it.
+
+In Emuru an agent has a short list of what it may do: which files, which programs, and for a robot, **how far and how fast it may move**. The kernel checks the list, not the agent. If it needs more, it asks, and a person sees the exact line. If a person revokes it, it is over in microseconds, whether it agrees or not.
+
+**[Read the case study](docs/case-study.md)** (five minutes, no background needed), or [try it in two minutes](docs/demo.md).
 
 ![An agent asks for more. The desktop shows a person the one line it wants.](docs/screenshots/ask.png)
 
-An agent, connected over the network, is stacking blocks with this (simulated) arm. It was allowed to swing 0.6 radians, and one block sits outside that. It cannot reach it, whatever it sends: the limit is checked in the kernel, on every command. So it asks. The person sees the exact line of authority that would be added, and why. Only their answer changes anything.
-
 ## The idea
 
-Today a robot's safety limits usually live in the same program that moves it, or in a node that has to be trusted to listen. When the program is a language model, neither is a comfortable place for them.
+For engineers: today a robot's safety limits usually live in the same program that moves it, or in a node that has to be trusted to listen. When the program is a language model, neither is a comfortable place for them.
 
 Emuru puts them where the program cannot reach:
 
@@ -86,6 +94,7 @@ Revoking an agent in the middle of a move published the arm's hold after 1 to 6 
 | `user/bin/mcpd.c`, `armd.c` | the agent's door, and the arm |
 | `rices/ledger/` | the desktop |
 | `user/shaders/`, `user/ui/tracer.c` | the path tracer |
-| `docs/` | how each part works |
+| [`docs/`](docs/README.md) | how each part works |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | how to build, test and change it |
 
 `ports/tinycc` is Fabrice Bellard's TinyCC (LGPL) and `include/` holds EDK II headers (BSD-2-Clause-Patent). Fonts are under the SIL Open Font License. The sample video in `data/` is an excerpt of *Big Buck Bunny* (Blender Foundation, CC BY). All rights reserved.
