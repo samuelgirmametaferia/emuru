@@ -127,6 +127,11 @@ for name, text in (("welcome.txt", "Welcome to Emuru!\n\nThis note lives in Obje
     with open(path, "w") as handle:
         handle.write(text)
     add_file(f"/home/system/Documents/{name}", f"build/home/{name}", owner="user")
+add_dir("/home/system/agents")
+add_dir("/home/system/agents/work")
+for name in sorted(os.listdir(os.path.join(root, "data/agents"))):
+    add_file(f"/home/system/agents/{name}", f"data/agents/{name}", owner="user")
+add_file("/home/system/Documents/allocator.c", "data/allocator.c", owner="user")
 with open(out, "w") as handle:
     json.dump(manifest, handle, indent=2)
 print(f"manifest: {len(entries)} entries")

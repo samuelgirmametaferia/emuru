@@ -74,6 +74,10 @@ pub const TYPE_ID_SYSTEM_CLOCK: u16 = 0x0404;
 pub const TYPE_ID_NETWORK_STACK: u16 = 0x0800;
 /// One TCP connection; its capability is the connection.
 pub const TYPE_ID_TCP_CONNECTION: u16 = 0x0801;
+pub const TYPE_ID_TCP_LISTENER: u16 = 0x0802;
+/// The right to look for topics and open them (see `topic.rs`).
+pub const TYPE_ID_TOPIC_SPACE: u16 = 0x0900;
+pub const TYPE_ID_TOPIC: u16 = 0x0901;
 pub const TYPE_ID_PROCESS_LAUNCHER: u16 = 0x0403;
 pub const TYPE_ID_ROOT_NAMESPACE: u16 = 0x0603;
 pub use slab::{ChunkedObjectArena, ObjectArena};
@@ -107,6 +111,9 @@ const _: () = {
         TYPE_ID_PROCESS_LAUNCHER,
         TYPE_ID_CHANNEL,
         TYPE_ID_PIPE,
+        TYPE_ID_TOPIC_SPACE,
+        TYPE_ID_TOPIC,
+        TYPE_ID_TCP_LISTENER,
         TYPE_ID_EVENT,
         TYPE_ID_WAIT_SET,
         TYPE_ID_DRIVER,

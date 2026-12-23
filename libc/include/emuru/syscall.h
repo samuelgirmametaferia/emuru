@@ -9,7 +9,7 @@ enum {
     SYS_EXIT = 0, SYS_CONSOLE_WRITE = 1, SYS_DISPLAY_SUBMIT = 2, SYS_INPUT_READ = 3,
     SYS_ARK = 4, SYS_PROCESS = 5, SYS_PIPE = 6, SYS_FILE = 7, SYS_CAP_CLOSE = 8,
     SYS_SURFACE = 9, SYS_WAITSET = 10, SYS_TRACE = 11,
-    SYS_RAYLEIGH = 12, SYS_WINDOW = 13, SYS_MEMORY = 14, SYS_TIME = 15, SYS_SYSTEM = 16, SYS_NET = 17,
+    SYS_RAYLEIGH = 12, SYS_WINDOW = 13, SYS_MEMORY = 14, SYS_TIME = 15, SYS_SYSTEM = 16, SYS_NET = 17, SYS_TOPIC = 18,
 };
 
 /* Capability-style call: rdi=cap rsi=op rdx=rights r10=buf r8=len r9=principal. */
@@ -27,7 +27,7 @@ enum {
     SPAWN_CONSOLE = 1 << 0, SPAWN_STDIN_PIPE = 1 << 1, SPAWN_GPU = 1 << 2,
     SPAWN_FS_READ = 1 << 3, SPAWN_INPUT = 1 << 4, SPAWN_LAUNCHER = 1 << 5,
     SPAWN_FS_WRITE = 1 << 6, SPAWN_ARK = 1 << 7, SPAWN_TRACE = 1 << 8,
-    SPAWN_LEASE = 1 << 9, SPAWN_NET = 1 << 10,
+    SPAWN_LEASE = 1 << 9, SPAWN_NET = 1 << 10, SPAWN_TOPICS = 1 << 11,
 };
 /* Rights on the process-control capability spawn returns to the parent. */
 enum { PROCESS_CONTROL_TERMINATE_RIGHT = 1, PROCESS_CONTROL_INSPECT_RIGHT = 2 };
@@ -41,6 +41,7 @@ typedef struct __attribute__((packed)) {
     uint64_t ark_capability;       /* in: parent's ark capability (SPAWN_ARK) */
     uint64_t control_capability;   /* out: process-control capability */
     uint64_t network_capability;   /* in: parent's network capability (SPAWN_NET) */
+    uint64_t topic_capability;     /* in: parent's topic space (SPAWN_TOPICS) */
     /* Arguments, NUL, NAME=VALUE entries, empty entry. */
     char ext[1536];
 } emuru_spawn_request;
@@ -79,7 +80,7 @@ typedef struct __attribute__((packed)) {
 enum { MEMORY_MAP = 1, MEMORY_UNMAP = 2 };
 enum { TIME_NOW_US = 0, TIME_SLEEP_US = 1, TIME_YIELD = 2, TIME_UNIX = 3, TIME_CYCLES_PER_US = 4 };
 enum { SYSTEM_INFO = 0, SYSTEM_PROCESSES = 1, SYSTEM_LOG = 2, SYSTEM_PCI = 3, SYSTEM_CPU = 4, SYSTEM_TRACE = 5,
-       SYSTEM_STORAGE = 6 };
+       SYSTEM_STORAGE = 6, SYSTEM_RANDOM = 7 };
 typedef struct {
     uint64_t block_size, total_blocks, free_blocks, objects, transactions;
     uint64_t journal_used, journal_total, checkpoints;

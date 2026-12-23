@@ -107,6 +107,8 @@ struct PipeState {
 pub struct PipeObject {
     state: IrqSafeSpinlock<PipeState>,
     pins: AtomicU32,
+    /// Who is asleep on this pipe.
+    pub wake: crate::sleep::EventQueue,
     readers: AtomicU32,
     writers: AtomicU32,
 }
@@ -123,6 +125,7 @@ impl PipeObject {
                 tail: 0,
             }),
             pins: AtomicU32::new(0),
+            wake: crate::sleep::EventQueue::new(),
             readers: AtomicU32::new(1),
             writers: AtomicU32::new(1),
         })
@@ -140,10 +143,10 @@ impl PipeObject {
         }
         let count = core::cmp::min(available, input.len());
         let capacity = state.bytes.len();
-        for (index, byte) in input[..count].iter().enumerate() {
-            let slot = (state.tail as usize + index) & (capacity - 1);
-            state.bytes[slot] = *byte;
-        }
+        let start = state.tail as usize & (capacity - 1);
+        let first = core::cmp::min(count, capacity - start);
+        state.bytes[start..start + first].copy_from_slice(&input[..first]);
+        state.bytes[..count - first].copy_from_slice(&input[first..count]);
         state.tail = state.tail.wrapping_add(count as u64);
         Ok(count)
     }
@@ -166,10 +169,10 @@ impl PipeObject {
         }
         let count = core::cmp::min(available, output.len());
         let capacity = state.bytes.len();
-        for (index, destination) in output[..count].iter_mut().enumerate() {
-            let slot = (state.head as usize + index) & (capacity - 1);
-            *destination = state.bytes[slot];
-        }
+        let start = state.head as usize & (capacity - 1);
+        let first = core::cmp::min(count, capacity - start);
+        output[..first].copy_from_slice(&state.bytes[start..start + first]);
+        output[first..count].copy_from_slice(&state.bytes[..count - first]);
         state.head = state.head.wrapping_add(count as u64);
         Ok(count)
     }

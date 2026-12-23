@@ -1,0 +1,22 @@
+# An assistant for the workcell, reachable over the network (MCP).
+#
+#   armd &
+#   agent start /home/system/agents/cell.agent
+#
+# Everything it may do is in this file. The kernel reads the same text.
+name      cell
+program   /system/bin/mcpd
+args      7700
+
+# It sees the arm, and may move it: only in the front of the table, at a third
+# of the speed the hardware allows, and only while it keeps talking.
+subscribe /arm/*
+publish   /arm/cmd min=-0.6,-0.6,0,-0.4,-3.1,0 max=0.6,1.6,2.6,2.8,3.1,1 rate=0.8,0.8,0.9,1.2,1.5,3 hz=100 lease=200 mode=clamp
+
+files     /home/system/Documents read
+files     /home/system/agents/work read,write,create,delete
+run       /system/bin/ls
+run       /system/bin/uname
+listen    7700
+budget    cpu=120000 memory=64 spawns=50 write=1048576
+expires   3600

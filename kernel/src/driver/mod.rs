@@ -15,6 +15,8 @@ pub mod virtio_gpu;
 pub mod virtio_input;
 pub mod virtio_iommu;
 pub mod virtio_net;
+pub mod e1000;
+pub mod nic;
 pub mod wasm;
 
 pub use tests::run as run_self_tests;

@@ -238,6 +238,7 @@ pub unsafe fn issue_system_shell_capabilities(
             crate::gpu::adapter_authority(),
         )
         .map_err(|_| "process: GPU capability issuance failed")?;
+    process.graphics.store(true, Ordering::Release);
     let display_authority = crate::display::acquire_lease(created.pid)?;
     let display = match process.capabilities.issue_bootstrap(
         created.principal,
@@ -379,13 +380,26 @@ fn charge_cpu(key: u64, cycles: u64) {
 
 /// Microseconds of CPU the process has used so far (all its threads).
 pub fn cpu_time_us(pid: u64) -> u64 {
-    let Some(handle) = handle_of_pid(pid) else { return 0 };
+    handle_of_pid(pid).map_or(0, cpu_time_of)
+}
+
+fn cpu_time_of(handle: TypedHandle<ProcessObject>) -> u64 {
     let key = handle.as_u64();
     let index = cpu_slot(key);
-    if CPU_KEY[index].load(Ordering::Acquire) != key {
-        return 0;
+    let mut cycles = if CPU_KEY[index].load(Ordering::Acquire) == key {
+        CPU_CYCLES[index].load(Ordering::Acquire)
+    } else {
+        0
+    };
+    // Switches charge the past; a process running right now is owed the time
+    // since it was switched in, or a spinning one would look idle.
+    let now = crate::scheduler::executor::read_tsc();
+    for (slot, since) in CURRENT_PROCESS.iter().zip(&LAST_SWITCH_TSC) {
+        if slot.load(Ordering::Acquire) == key {
+            cycles += now.saturating_sub(since.load(Ordering::Acquire));
+        }
     }
-    CPU_CYCLES[index].load(Ordering::Acquire) / crate::scheduler::cycles_per_us().max(1)
+    cycles / crate::scheduler::cycles_per_us().max(1)
 }
 
 pub fn current(cpu: usize) -> Option<TypedHandle<ProcessObject>> {
@@ -395,6 +409,38 @@ pub fn current(cpu: usize) -> Option<TypedHandle<ProcessObject>> {
 
 pub fn current_handle() -> Option<TypedHandle<ProcessObject>> {
     current(crate::scheduler::percpu::cpu_id())
+}
+
+/// Where the current process's objects live, per CPU. Written and read only by
+/// its own CPU with interrupts masked.
+#[repr(align(64))]
+struct PinCache {
+    key: AtomicU64,
+    process: AtomicPtr<ProcessObject>,
+    space: AtomicPtr<AddressSpaceObject>,
+}
+static PIN_CACHE: [PinCache; crate::scheduler::percpu::MAX_CPUS] = [const {
+    PinCache {
+        key: AtomicU64::new(0),
+        process: AtomicPtr::new(core::ptr::null_mut()),
+        space: AtomicPtr::new(core::ptr::null_mut()),
+    }
+}; crate::scheduler::percpu::MAX_CPUS];
+
+/// The agent the current process acts as; `None` for everybody else.
+#[inline]
+pub fn current_agent() -> Option<&'static crate::agent::Agent> {
+    with_current_access(|process, _| unsafe { process.agent.load(Ordering::Acquire).as_ref() }).flatten()
+}
+
+pub fn current_pid() -> u64 {
+    with_current_access(|process, _| process.pid).unwrap_or(0)
+}
+
+/// Whether the current process was given the GPU.
+#[inline]
+pub fn current_has_graphics() -> bool {
+    with_current_access(|process, _| process.graphics.load(Ordering::Acquire)).unwrap_or(false)
 }
 
 /// Stable references acquired under the lifecycle locks and then used without
@@ -427,7 +473,25 @@ impl Drop for CurrentProcessPin {
 }
 
 pub fn pin_current() -> Option<CurrentProcessPin> {
-    let handle = current(crate::scheduler::percpu::cpu_id())?;
+    let cpu = crate::scheduler::percpu::cpu_id();
+    let handle = current(cpu)?;
+    // Same process as last time on this CPU: its objects are where they were.
+    // The handle carries a generation, so a match means the same process, and
+    // a process that is current cannot be reaped (`is_departing`).
+    let cache = &PIN_CACHE[cpu];
+    if cache.key.load(Ordering::Acquire) == handle.as_u64() {
+        let process = cache.process.load(Ordering::Relaxed);
+        let address_space = cache.space.load(Ordering::Relaxed);
+        unsafe {
+            if (*process).pin_locked() {
+                if (*address_space).pin_locked() {
+                    return Some(CurrentProcessPin { process, address_space });
+                }
+                (*process).unpin();
+            }
+        }
+        return None;
+    }
     let (process_pointer, address_handle) = {
         let processes = PROCESSES.lock();
         let process = processes.as_ref()?.get(handle)?;
@@ -454,6 +518,10 @@ pub fn pin_current() -> Option<CurrentProcessPin> {
         }
         space as *const AddressSpaceObject
     };
+    cache.key.store(0, Ordering::Release);
+    cache.process.store(process_pointer as *mut _, Ordering::Relaxed);
+    cache.space.store(address_pointer as *mut _, Ordering::Relaxed);
+    cache.key.store(handle.as_u64(), Ordering::Release);
     Some(CurrentProcessPin {
         process: process_pointer,
         address_space: address_pointer,
@@ -551,6 +619,9 @@ pub unsafe fn issue_object_capability(
         .as_mut()
         .and_then(|arena| arena.get_mut(process_handle))
         .ok_or("process: invalid capability recipient")?;
+    if authority.object().type_id() == crate::objects::TYPE_ID_GPU_ADAPTER {
+        process.graphics.store(true, Ordering::Release);
+    }
     process
         .capabilities
         .issue_bootstrap(process.principal, rights, process.pid, authority)
@@ -631,14 +702,20 @@ fn finish_current(state: ProcessState, result: u64) {
     if let Some(task) = crate::scheduler::percpu::current_task(cpu) {
         crate::scheduler::percpu::set_departing(cpu, task);
     }
+    let used = cpu_time_of(handle);
     let (pid, waiters) = {
         let mut processes = PROCESSES.lock();
         let Some(process) = processes.as_mut().and_then(|arena| arena.get_mut(handle)) else {
             return;
         };
         process.state = state;
+        if let Some(agent) = unsafe { process.agent.load(Ordering::Acquire).as_ref() } {
+            agent.cpu_finished_us.fetch_add(used, Ordering::AcqRel);
+        }
         (process.pid, process.take_waiters())
     };
+    // Anything this process was moving stops now, not when it is collected.
+    crate::topic::release_holder(pid);
     // Process death is an unconditional resource boundary.  In particular,
     // remove compositor layers before waking a waiter that may launch the next
     // foreground application.  This also contains surfaces left behind by a
@@ -714,6 +791,9 @@ pub fn close_capability(
             .capabilities
             .close(token)
             .map_err(|_| "process: stale capability")?;
+        if descriptor.object.type_id() == crate::objects::TYPE_ID_GPU_ADAPTER {
+            process.graphics.store(false, Ordering::Release);
+        }
         descriptor
     };
     release_descriptor(descriptor);
@@ -729,6 +809,11 @@ fn release_descriptor(descriptor: crate::objects::CapabilityDescriptor) {
         crate::objects::TYPE_ID_DISPLAY_LEASE => crate::display::release_lease(descriptor.context),
         crate::objects::TYPE_ID_SURFACE => {
             crate::gpu::close_surface(descriptor.object, descriptor.context)
+        }
+        crate::objects::TYPE_ID_TCP_LISTENER => crate::net::tcp_unlisten(descriptor.object.index()),
+        crate::objects::TYPE_ID_TCP_CONNECTION => crate::net::tcp_close(descriptor.object.index()),
+        crate::objects::TYPE_ID_TOPIC => {
+            crate::topic::close(descriptor.object, descriptor.context, descriptor.rights)
         }
         _ => {}
     }
@@ -913,6 +998,12 @@ impl Identity {
     /// the session's authenticated form while an elevation lease is live.
     pub fn approvals(&self) -> alloc::vec::Vec<u64> {
         let mut out = alloc::vec![self.session];
+        // An agent reaches what its sponsor reaches, never what the sponsor
+        // could reach by typing a password.
+        if let Some(agent) = crate::agent::get(self.session) {
+            out.push(agent.sponsor);
+            return out;
+        }
         if self.elevated() {
             out.push(self.session | crate::ark::identity::AUTH_BIT);
         }
@@ -953,7 +1044,12 @@ pub fn set_session(handle: TypedHandle<ProcessObject>, session: u64, origin: u64
         process.session.store(session, Ordering::Release);
         process.session_origin.store(origin, Ordering::Release);
         process.lease_until.store(0, Ordering::Release);
+        process.agent.store(agent_pointer(session), Ordering::Release);
     }
+}
+
+fn agent_pointer(session: u64) -> *mut crate::agent::Agent {
+    crate::agent::get(session).map_or(core::ptr::null_mut(), |agent| agent as *const _ as *mut _)
 }
 
 pub fn set_lease(handle: TypedHandle<ProcessObject>, until: u64) {
@@ -981,6 +1077,7 @@ pub fn inherit_identity(parent: TypedHandle<ProcessObject>, child: TypedHandle<P
     if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(child)) {
         process.session.store(session, Ordering::Release);
         process.session_origin.store(origin, Ordering::Release);
+        process.agent.store(agent_pointer(session), Ordering::Release);
         let lease = if pass_lease && p.spawn_session == 0 && p.elevated() { p.lease_until } else { 0 };
         process.lease_until.store(lease, Ordering::Release);
     }
@@ -1117,6 +1214,7 @@ fn teardown_resources(pid: u64) {
     release_at_death(pid);
     crate::wm::release_pid(pid);
     crate::rayleigh::release_pid(pid);
+    crate::topic::release_pid(pid);
     crate::usr::release_pid(pid);
     crate::sysinfo::note_exit(pid);
 }

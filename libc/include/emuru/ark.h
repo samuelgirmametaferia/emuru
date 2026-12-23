@@ -35,6 +35,11 @@ enum {
     ARK_FS_STATS = 22,    /* volume statistics (key=value)                           */
     ARK_FS_CHECK = 23,    /* fsck: verify every block (owner)                        */
     ARK_FS_DEFRAG = 24,   /* arg 1 = dry run (owner); else rewrite (owner, elevated) */
+    ARK_AGENT_CREATE = 25, /* a=name b=grant text                                    */
+    ARK_AGENT_BIND = 26,   /* a=name: our next children act as it; "" ends that      */
+    ARK_AGENT_REVOKE = 27, /* a=name; its actuators hold and its processes end       */
+    ARK_AGENT_LIST = 28,
+    ARK_AGENT_SHOW = 29,   /* a=name (an agent asks about itself)                    */
 };
 
 /* Returns 0 or a negative error (-13 denied, -22 invalid, -2 unknown, -17

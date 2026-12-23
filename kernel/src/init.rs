@@ -34,7 +34,9 @@ pub const SPAWN_FLAG_TRACE: u16 = 1 << 8;
 pub const SPAWN_FLAG_LEASE: u16 = 1 << 9;
 /// Hands on the network-stack capability (connect, UDP). The parent must hold it.
 pub const SPAWN_FLAG_NETWORK: u16 = 1 << 10;
-pub const SPAWN_REQUEST_VERSION: u16 = 2;
+/// Hands on the topic space (find, open, publish). The parent must hold it.
+pub const SPAWN_FLAG_TOPICS: u16 = 1 << 11;
+pub const SPAWN_REQUEST_VERSION: u16 = 3;
 
 /// Rights on the ark capability a spawn delegates.
 fn ark_rights(flags: u16) -> u64 {
@@ -84,6 +86,8 @@ pub struct SpawnRequest {
     pub control_capability: u64,
     /// In: the parent's network capability when SPAWN_FLAG_NETWORK is set.
     pub network_capability: u64,
+    /// In: the parent's topic-space capability when SPAWN_FLAG_TOPICS is set.
+    pub topic_capability: u64,
     pub ext: [u8; SPAWN_EXT_BYTES],
 }
 
@@ -103,6 +107,7 @@ pub struct AppBootstrap {
     pub launcher_capability: u64,
     pub ark_capability: u64,
     pub network_capability: u64,
+    pub topic_capability: u64,
     pub cycles_per_us: u64,
     pub display_width: u32,
     pub display_height: u32,
@@ -129,6 +134,7 @@ impl AppBootstrap {
             launcher_capability: 0,
             ark_capability: 0,
             network_capability: 0,
+            topic_capability: 0,
             cycles_per_us: crate::scheduler::cycles_per_us(),
             display_width: width,
             display_height: height,
@@ -198,7 +204,8 @@ pub unsafe fn spawn(
                 | SPAWN_FLAG_ARK
                 | SPAWN_FLAG_TRACE
                 | SPAWN_FLAG_LEASE
-                | SPAWN_FLAG_NETWORK)
+                | SPAWN_FLAG_NETWORK
+                | SPAWN_FLAG_TOPICS)
             != 0
         || request.flags & SPAWN_FLAG_FILESYSTEM_WRITE != 0
             && request.flags & SPAWN_FLAG_FILESYSTEM_READ == 0
@@ -234,6 +241,11 @@ pub unsafe fn spawn(
     let user_program = path.starts_with("/home/") && !path.contains("..");
     if !package_program && !rice_desktop && !user_program {
         return Err("init: executable outside authorized package namespace");
+    }
+    if let Some(agent) = crate::process::current_agent() {
+        if !agent.permits_program(path) {
+            return Err("init: denied by the agent's grants");
+        }
     }
     let image = crate::storage::runtime::read(path)?;
     if request.flags & SPAWN_FLAG_GPU_SURFACE != 0 {
@@ -290,6 +302,19 @@ pub unsafe fn spawn(
             token,
             crate::objects::Rights::from_bits(crate::net::NETWORK_RIGHTS),
             crate::objects::TYPE_ID_NETWORK_STACK,
+        )?;
+    }
+    if (request.flags & SPAWN_FLAG_TOPICS != 0) != (request.topic_capability != 0) {
+        return Err("init: invalid spawn request");
+    }
+    if request.flags & SPAWN_FLAG_TOPICS != 0 {
+        let token = crate::objects::CapabilityToken::from_raw(request.topic_capability)
+            .ok_or("init: invalid topic capability")?;
+        crate::process::authorize_owned_capability(
+            parent,
+            token,
+            crate::objects::Rights::from_bits(crate::topic::SPACE_RIGHTS),
+            crate::objects::TYPE_ID_TOPIC_SPACE,
         )?;
     }
     if request.flags & SPAWN_FLAG_INPUT != 0 {
@@ -399,6 +424,16 @@ pub unsafe fn spawn(
             created.process,
             crate::objects::Rights::from_bits(crate::net::NETWORK_RIGHTS),
             crate::net::authority(),
+        )?
+        .raw()
+    } else {
+        0
+    };
+    bootstrap.topic_capability = if request.flags & SPAWN_FLAG_TOPICS != 0 {
+        crate::process::issue_object_capability(
+            created.process,
+            crate::objects::Rights::from_bits(crate::topic::SPACE_RIGHTS),
+            crate::topic::space_authority(),
         )?
         .raw()
     } else {

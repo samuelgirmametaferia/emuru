@@ -416,6 +416,11 @@ pub struct ProcessObject {
     pub lease_until: AtomicU64,
     /// Session that this process's next spawns run as (auto-login), 0 = own.
     pub spawn_session: AtomicU64,
+    /// The agent this process acts as, or null. Follows `session`; kept as a
+    /// pointer so the common case (not an agent) is one load.
+    pub agent: core::sync::atomic::AtomicPtr<crate::agent::Agent>,
+    /// Holds the GPU adapter capability: checked by the GPU and window calls.
+    pub graphics: core::sync::atomic::AtomicBool,
     waiters: Vec<EmuruHandle>,
     next_tid: AtomicU64,
     pins: AtomicU32,
@@ -458,6 +463,8 @@ impl ProcessObject {
             session_origin: AtomicU64::new(crate::ark::identity::SYSTEM),
             lease_until: AtomicU64::new(0),
             spawn_session: AtomicU64::new(0),
+            agent: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
+            graphics: core::sync::atomic::AtomicBool::new(false),
             waiters: Vec::with_capacity(4),
             next_tid: AtomicU64::new(1),
             pins: AtomicU32::new(0),

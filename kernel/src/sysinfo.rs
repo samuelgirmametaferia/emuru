@@ -12,6 +12,8 @@ pub const INFO_PCI: u64 = 3;
 pub const INFO_CPU: u64 = 4;
 pub const INFO_TRACE: u64 = 5;
 pub const INFO_STORAGE: u64 = 6;
+/// Random bytes, at most 256 a call.
+pub const INFO_RANDOM: u64 = 7;
 
 /// ObjectFS volume statistics (`df`).
 #[repr(C)]
@@ -114,7 +116,24 @@ pub fn note_exit(pid: u64) {
 }
 
 pub fn syscall(operation: u64, _argument: u64, address: u64, length: u64) -> u64 {
+    // The log and the device list describe other people's activity and the
+    // machine; an agent was not granted either.
+    if !matches!(operation, INFO_SYSTEM | INFO_CPU | INFO_RANDOM) && crate::process::current_agent().is_some() {
+        return usr::ERR_PERM;
+    }
     match operation {
+        INFO_RANDOM => {
+            let mut bytes = [0u8; 256];
+            let count = (length as usize).min(bytes.len());
+            for chunk in bytes[..count].chunks_mut(8) {
+                let value = crate::random::u64().to_le_bytes();
+                chunk.copy_from_slice(&value[..chunk.len()]);
+            }
+            match usr::copy_out(address, &bytes[..count]) {
+                Ok(()) => count as u64,
+                Err(error) => error,
+            }
+        }
         INFO_SYSTEM => {
             let pmm = crate::memory::pmm::stats();
             let info = SystemInfo {

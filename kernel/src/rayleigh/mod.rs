@@ -1897,6 +1897,9 @@ fn syscall_inner(operation: u64, address: u64, length: u64, start: u64) -> u64 {
     let Some(caller) = usr::caller() else {
         return ERR_PERM;
     };
+    if !crate::process::current_has_graphics() {
+        return ERR_PERM;
+    }
     let mut state = STATE.lock();
     LOCK_CYCLES.fetch_add(crate::scheduler::executor::read_tsc() - start, core::sync::atomic::Ordering::Relaxed);
     if state.backend == BACKEND_NONE && operation != OP_QUERY {

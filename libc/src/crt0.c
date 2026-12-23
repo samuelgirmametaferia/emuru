@@ -66,6 +66,7 @@ void _start(const void *input) {
         environment.gpu = bootstrap->gpu_capability;
         environment.ark = bootstrap->ark_capability;
         environment.network = bootstrap->network_capability;
+        environment.topics = bootstrap->topic_capability;
         environment.pid = bootstrap->pid;
         environment.display_width = bootstrap->display_width;
         environment.display_height = bootstrap->display_height;
@@ -87,6 +88,7 @@ void _start(const void *input) {
         environment.gpu = shell->gpu_capability;
         environment.ark = shell->ark_capability;
         environment.network = shell->network_capability;
+        environment.topics = shell->topic_capability;
         environment.display = shell->display_capability;
         environment.waitset = shell->waitset_capability;
         environment.boot_flags = shell->flags;

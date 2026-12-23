@@ -24,6 +24,7 @@ typedef struct __attribute__((packed)) emuru_bootstrap {
     uint64_t launcher_capability;
     uint64_t ark_capability;
     uint64_t network_capability;
+    uint64_t topic_capability;
     uint64_t cycles_per_us;
     uint32_t display_width;
     uint32_t display_height;
@@ -49,6 +50,7 @@ typedef struct __attribute__((packed)) emuru_shell_bootstrap {
     uint32_t flags;
     uint32_t reserved;
     uint64_t network_capability;
+    uint64_t topic_capability;
 } emuru_shell_bootstrap;
 
 /* Normalised view of whichever bootstrap this process received. */
@@ -64,6 +66,7 @@ typedef struct {
     uint64_t gpu;
     uint64_t ark;             /* ark broker (request right), or 0 */
     uint64_t network;         /* network stack (connect), or 0 */
+    uint64_t topics;          /* topic space (find, open), or 0 */
     uint64_t display;         /* first process only: display lease */
     uint64_t waitset;         /* first process only */
     uint32_t boot_flags;      /* first process only: 1 = boot smoke test */

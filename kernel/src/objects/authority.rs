@@ -428,6 +428,11 @@ impl AuthorityRecord {
         self.state_epoch.fetch_or(RETIRED_BIT, Ordering::AcqRel);
     }
 
+    /// Whether capabilities naming this object still work.
+    pub fn is_live(&self) -> bool {
+        self.stamp() & RETIRED_BIT == 0
+    }
+
     #[inline]
     fn stamp(&self) -> u64 {
         self.state_epoch.load(Ordering::Acquire)

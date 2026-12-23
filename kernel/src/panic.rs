@@ -559,6 +559,7 @@ unsafe fn serial_fallback(msg: &str) -> ! {
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     use core::fmt::Write;
+    crate::serial::finish();
     unsafe {
         static mut PANIC_IN_PROGRESS: bool = false;
         if PANIC_IN_PROGRESS {

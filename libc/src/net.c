@@ -4,9 +4,11 @@
 #include <emuru/object.h>
 #include <emuru/syscall.h>
 
-enum { NET_INFO = 1, NET_CONNECT = 2, NET_SEND = 3, NET_RECV = 4, NET_CLOSE = 5, NET_STATUS = 6 };
+enum { NET_INFO = 1, NET_CONNECT = 2, NET_SEND = 3, NET_RECV = 4, NET_CLOSE = 5, NET_STATUS = 6,
+       NET_WAIT = 7, NET_LISTEN = 8, NET_ACCEPT = 9, NET_WAIT_ACCEPT = 10 };
 #define NETWORK_RECV_RIGHT (1ull << 2)
 #define NETWORK_CONNECT_RIGHT (1ull << 4)
+#define NETWORK_LISTEN_RIGHT (1ull << 5)
 #define TCP_SEND_RIGHT 1ull
 #define TCP_RECV_RIGHT 2ull
 #define TCP_CLOSE_RIGHT 4ull
@@ -39,9 +41,42 @@ long emuru_tcp_connect(const uint8_t address[4], uint16_t port, unsigned timeout
             emuru_tcp_close(*out);
             return state < 0 ? state : EMURU_EPIPE;
         }
-        emuru_sleep_us(2000);
+        emuru_tcp_wait(*out, 50000);
     }
 }
+
+long emuru_tcp_wait(emuru_tcp c, uint64_t timeout_us) {
+    uint8_t unused = 0;
+    return emuru_syscall(SYS_NET, c.token, NET_WAIT, TCP_RECV_RIGHT, &unused, timeout_us, principal());
+}
+
+long emuru_tcp_listen(uint16_t port, emuru_tcp_listener *out) {
+    const emuru_environment *env = emuru_env();
+    if (!env->network) return EMURU_EPERM;
+    uint8_t wire[2] = { (uint8_t)(port >> 8), (uint8_t)port };
+    long token = emuru_syscall(SYS_NET, env->network, NET_LISTEN, NETWORK_LISTEN_RIGHT, wire, sizeof(wire), principal());
+    if (token < 0) return token;
+    out->token = (uint64_t)token;
+    return 0;
+}
+
+long emuru_tcp_accept(emuru_tcp_listener l, uint64_t timeout_us, emuru_tcp *out) {
+    uint8_t unused = 0;
+    uint64_t deadline = emuru_time_us() + timeout_us;
+    for (;;) {
+        long token = emuru_syscall(SYS_NET, l.token, NET_ACCEPT, TCP_RECV_RIGHT, &unused, 0, principal());
+        if (token != EMURU_EAGAIN) {
+            if (token < 0) return token;
+            out->token = (uint64_t)token;
+            return 0;
+        }
+        uint64_t now = emuru_time_us();
+        if (now >= deadline) return EMURU_EAGAIN;
+        emuru_syscall(SYS_NET, l.token, NET_WAIT_ACCEPT, TCP_RECV_RIGHT, &unused, deadline - now, principal());
+    }
+}
+
+void emuru_tcp_unlisten(emuru_tcp_listener l) { emuru_object_close(l.token); }
 
 long emuru_tcp_send_all(emuru_tcp c, const void *data, size_t length) {
     const uint8_t *p = data;

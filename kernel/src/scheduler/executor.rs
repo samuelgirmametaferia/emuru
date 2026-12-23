@@ -176,6 +176,9 @@ pub unsafe fn run_worker(cpu_id: u8) -> ! {
         if crate::display::run_present_worker_once(cpu_id as usize) {
             continue;
         }
+        if crate::serial::drain(64) {
+            continue;
+        }
         // Close enqueue-versus-HLT for the two bounded deferred sources. Task
         // dispatch uses vector 128 and therefore wakes/replaces this frame.
         core::arch::asm!("cli", options(nomem, nostack));

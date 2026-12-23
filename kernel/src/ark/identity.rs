@@ -410,6 +410,9 @@ pub fn name_of(id: u64) -> Option<String> {
     if base == SYSTEM {
         return Some(format!("system{}", suffix));
     }
+    if let Some(agent) = crate::agent::get(base) {
+        return Some(agent.name.clone());
+    }
     get(base).map(|p| format!("{}{}", p.name, suffix))
 }
 

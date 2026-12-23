@@ -230,6 +230,7 @@ static int shell_start(void) {
     if (env->input) grants |= EMURU_GRANT_INPUT;
     if (env->ark) grants |= EMURU_GRANT_ARK | EMURU_GRANT_TRACE;
     if (env->network) grants |= EMURU_GRANT_NETWORK;
+    if (env->topics) grants |= EMURU_GRANT_TOPICS;
     long spawned = emuru_process_spawn("/system/bin/sh", "", grants, rd, &shell.proc);
     emuru_object_close(rd.token);            /* the shell holds its own reader now */
     if (spawned < 0) {

@@ -150,6 +150,20 @@ impl SharedBuffer {
         Ok(buffer)
     }
 
+    /// Maps this memory into another process as well. The kernel's own access
+    /// is through the direct map and does not change.
+    pub fn map_into(&self, caller: Caller, writable: bool) -> Result<u64, u64> {
+        let address = allocate_va(caller.pid, self.size()).ok_or(ERR_NOMEM)?;
+        let shared: &'static SharedMemoryObject =
+            unsafe { &*(self.object.as_ref() as *const SharedMemoryObject) };
+        match crate::process::with_address_space_mut(caller.address_space, |space| unsafe {
+            space.map_shared_memory(shared, address, writable)
+        }) {
+            Some(Ok(())) => Ok(address),
+            _ => Err(ERR_NOMEM),
+        }
+    }
+
     pub fn size(&self) -> u64 {
         self.object.size()
     }
@@ -204,6 +218,12 @@ impl SharedBuffer {
     }
 }
 
+pub fn unmap_from(space: TypedHandle<AddressSpaceObject>, address: u64) {
+    let _ = crate::process::with_address_space_mut(space, |space| unsafe {
+        space.unmap_shared_memory(address)
+    });
+}
+
 impl Drop for SharedBuffer {
     fn drop(&mut self) {
         if let Some(space) = self.owner_space.take() {
@@ -232,9 +252,19 @@ pub fn memory_syscall(operation: u64, argument: u64) -> u64 {
     };
     match operation {
         MEMORY_MAP => {
+            let agent = crate::process::current_agent();
+            let charged = argument.saturating_add(4095) & !4095;
+            if agent.is_some_and(|a| !a.charge_memory(charged)) {
+                return ERR_NOMEM;
+            }
             let buffer = match SharedBuffer::allocate(Some(caller), argument, true) {
                 Ok(buffer) => buffer,
-                Err(error) => return error,
+                Err(error) => {
+                    if let Some(agent) = agent {
+                        agent.release_memory(charged);
+                    }
+                    return error;
+                }
             };
             let address = buffer.user_address;
             ANONYMOUS.lock().entry(caller.pid).or_default().push(buffer);
@@ -251,6 +281,9 @@ pub fn memory_syscall(operation: u64, argument: u64) -> u64 {
                 };
                 list.swap_remove(index)
             };
+            if let Some(agent) = crate::process::current_agent() {
+                agent.release_memory(removed.size());
+            }
             drop(removed);
             0
         }

@@ -83,6 +83,32 @@ fn wake_if_current(task: EmuruHandle, token: u64, result: u64) {
 /// # Safety
 /// Must be called from a syscall with `ctx_ptr` being the live syscall frame.
 pub unsafe fn block(ctx_ptr: *mut CpuContext, queue: Option<&EventQueue>, timeout_us: u64) {
+    park(ctx_ptr, queue, timeout_us, || false);
+}
+
+/// Like [`block`], but `ready` is evaluated after the task is on the queue.
+/// An event that lands between the caller's own check and the park is seen
+/// either by `ready` or as a wake, never missed.
+///
+/// # Safety
+/// As for [`block`].
+pub unsafe fn block_unless(ctx_ptr: *mut CpuContext, queue: &EventQueue, timeout_us: u64, ready: impl FnOnce() -> bool) {
+    park(ctx_ptr, Some(queue), timeout_us, ready);
+}
+
+/// Whether `token` is still the wait `task` is in. Asked under the task-table
+/// lock just before parking: a waker removes the token first and only then
+/// takes that lock, so one side always sees the other.
+pub fn still_waiting(task: EmuruHandle, token: u64) -> bool {
+    ACTIVE.lock().get(&task.as_u64()) == Some(&token)
+}
+
+unsafe fn park(
+    ctx_ptr: *mut CpuContext,
+    queue: Option<&EventQueue>,
+    timeout_us: u64,
+    ready: impl FnOnce() -> bool,
+) {
     let cpu = crate::scheduler::percpu::cpu_id();
     let Some(task) = crate::scheduler::percpu::current_task(cpu) else {
         (*ctx_ptr).rax = 0;
@@ -93,7 +119,13 @@ pub unsafe fn block(ctx_ptr: *mut CpuContext, queue: Option<&EventQueue>, timeou
     let deadline = now_us().saturating_add(timeout);
     ACTIVE.lock().insert(task.as_u64(), token);
     if let Some(queue) = queue {
-        queue.waiters.lock().push((task, token));
+        let mut waiters = queue.waiters.lock();
+        // Waits that ended by timeout leave their entry behind; on a queue
+        // that is never signalled nothing else would collect them.
+        if waiters.len() >= 32 {
+            waiters.retain(|(task, token)| still_waiting(*task, *token));
+        }
+        waiters.push((task, token));
     }
     SLEEPERS.lock().push(Sleeper {
         deadline,
@@ -101,10 +133,20 @@ pub unsafe fn block(ctx_ptr: *mut CpuContext, queue: Option<&EventQueue>, timeou
         token,
     });
     NEAREST_DEADLINE.fetch_min(deadline, Ordering::AcqRel);
+    crate::interrupts::apic::arm_by(tsc_of(deadline));
     (*ctx_ptr).rax = 0;
-    if crate::scheduler::block_current_from_context(cpu, ctx_ptr).is_err() {
+    if ready() || crate::scheduler::block_waiting_from_context(cpu, ctx_ptr, token).is_err() {
         ACTIVE.lock().remove(&task.as_u64());
     }
+}
+
+/// The first cycle at which `now_us()` has reached `deadline`.
+fn tsc_of(deadline: u64) -> u64 {
+    deadline.saturating_mul(crate::scheduler::cycles_per_us().max(1))
+}
+
+pub fn nearest_deadline_tsc() -> u64 {
+    tsc_of(NEAREST_DEADLINE.load(Ordering::Acquire))
 }
 
 /// Called from every CPU's timer interrupt. Cheap when nothing is due.

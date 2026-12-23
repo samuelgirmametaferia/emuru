@@ -13,15 +13,17 @@ pub const PIPE_WRITE_OPERATION: u8 = 2;
 /// Blocks until the pipe is readable (data, or its writer gone) or a timeout.
 pub const PIPE_WAIT_OPERATION: u8 = 3;
 
-/// Every write and close signals this; a waiter re-checks its own pipe.
-/// One queue for all pipes keeps writes cheap: waking costs nothing when no
-/// one waits, and the few waiters (shells at a prompt) just re-poll.
-pub static PIPE_WAKE: crate::sleep::EventQueue = crate::sleep::EventQueue::new();
-
-fn wake_waiters() {
-    if PIPE_WAKE.has_waiters() {
-        PIPE_WAKE.wake_all();
-    }
+/// Parks the caller until this pipe has data or lost its writer.
+///
+/// # Safety
+/// `ctx_ptr` is the live syscall frame.
+pub unsafe fn wait(ctx_ptr: *mut crate::objects::CpuContext, handle: EmuruHandle, timeout_us: u64) {
+    let Ok(pin) = pin(handle) else {
+        (*ctx_ptr).rax = 1;
+        return;
+    };
+    let pipe = pin.object();
+    crate::sleep::block_unless(ctx_ptr, &pipe.wake, timeout_us, || pipe.readable());
 }
 
 pub fn readable(handle: EmuruHandle) -> Result<bool, IpcError> {
@@ -125,6 +127,8 @@ pub fn release_capability(handle: EmuruHandle, rights: Rights) {
     let typed = TypedHandle::from_raw_handle(handle);
     let reclaim = if let Some(pipe) = arena.get(typed) {
         pipe.close_rights(rights);
+        // A reader waiting on a closed writer sees the end of the stream.
+        pipe.wake.wake_all();
         pipe.reclaimable()
     } else {
         false
@@ -132,8 +136,6 @@ pub fn release_capability(handle: EmuruHandle, rights: Rights) {
     if reclaim {
         let _ = arena.free(typed);
     }
-    drop(pipes);
-    wake_waiters();     /* a reader waiting on a closed writer sees EOF */
 }
 
 struct PipePin(*const PipeObject);
@@ -165,9 +167,10 @@ pub fn read(handle: EmuruHandle, output: &mut [u8]) -> Result<usize, IpcError> {
 }
 
 pub fn write(handle: EmuruHandle, input: &[u8]) -> Result<usize, IpcError> {
-    let written = pin(handle)?.object().write(input);
-    if matches!(written, Ok(n) if n > 0) {
-        wake_waiters();
+    let pin = pin(handle)?;
+    let written = pin.object().write(input);
+    if matches!(written, Ok(n) if n > 0) && pin.object().wake.has_waiters() {
+        pin.object().wake.wake_all();
     }
     written
 }

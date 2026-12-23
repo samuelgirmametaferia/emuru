@@ -539,6 +539,7 @@ pub unsafe extern "win64" fn common_exception_handler(context: *mut ExceptionCon
         (*context).rflags
     );
 
+    crate::serial::finish();
     {
         let _ = crate::panic::serial_write_bytes(b"\n!!! UNHANDLED EXCEPTION (serial) !!!\n");
         let _ = crate::panic::serial_write_bytes(msg_writer.as_str().as_bytes());
@@ -621,10 +622,24 @@ pub unsafe extern "C" fn timer_handler_rust(ctx_ptr: *mut crate::objects::CpuCon
         crate::trace::Event::InterruptEnter, crate::trace::Event::InterruptExit, 32,
     );
     crate::scheduler::percpu::note_kernel_entry();
-    let tick = SYSTEM_TICKS.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     apic::lapic_eoi();
     crate::sleep::on_tick();
+    crate::topic::on_tick();
+    let regular = apic::tick_due();
+    apic::rearm();
+    if !regular {
+        return;
+    }
+    SYSTEM_TICKS.fetch_add(1, Ordering::AcqRel);
     if crate::scheduler::percpu::try_cpu_id() == Some(0) {
+        crate::net::on_tick();
+        // SYSTEM_TICKS counts every CPU's ticks; this is per CPU 0 tick.
+        static HOUSEKEEPING: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        if HOUSEKEEPING.fetch_add(1, Ordering::Relaxed) % 50 == 0 {
+            crate::agent::sweep();
+            // With every CPU busy no idle loop runs; the log still gets out.
+            crate::serial::drain(16);
+        }
         crate::driver::virtio_input::poll();
     }
 
@@ -647,10 +662,16 @@ pub unsafe extern "C" fn timer_handler_rust(ctx_ptr: *mut crate::objects::CpuCon
         crate::interrupts::syscall::terminate_current_killed(ctx_ptr);
         return;
     }
-    // A modest fixed quantum until the local APIC timer becomes deadline-mode.
     // Budget exhaustion preempts immediately; ordinary fairness rotates every
-    // fifth timer interrupt.
-    if budget_expired || (tick % 5 == 0 && crate::scheduler::has_runnable_peer(cpu_id)) {
+    // fifth tick of this CPU, after offering a waiting thread to an idle one.
+    static QUANTUM: [core::sync::atomic::AtomicU32; crate::scheduler::percpu::MAX_CPUS] =
+        [const { core::sync::atomic::AtomicU32::new(0) }; crate::scheduler::percpu::MAX_CPUS];
+    let waiting = crate::scheduler::has_runnable_peer(cpu_id);
+    if waiting {
+        crate::scheduler::spread(cpu_id);
+    }
+    let rotate = QUANTUM[cpu_id].fetch_add(1, Ordering::Relaxed) % 5 == 0;
+    if budget_expired || (rotate && waiting) {
         crate::scheduler::reschedule_from_interrupt(cpu_id, ctx_ptr);
     }
 }

@@ -199,6 +199,10 @@ pub unsafe fn syscall(ctx_ptr: *mut crate::objects::CpuContext) {
         ctx.rax = ERR_PERM;
         return;
     };
+    if !crate::process::current_has_graphics() {
+        ctx.rax = ERR_PERM;
+        return;
+    }
     let pid = caller.pid;
     let result: Result<u64, u64> = match operation {
         WIN_CREATE => usr::read_struct::<CreateRequest>(address, length).and_then(|request| {

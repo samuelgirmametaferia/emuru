@@ -220,7 +220,7 @@ long emuru_process_spawn(const char *path, const char *arguments, unsigned grant
     if (!path_length || path_length > sizeof(request.path)) return EMURU_EINVAL;
     size_t ext = pack_ext(request.ext, sizeof(request.ext), arguments);
     if (!ext) return EMURU_EINVAL;
-    request.version = 2;
+    request.version = 3;
     request.ext_length = (uint16_t)ext;
     request.flags = (uint16_t)(grants | SPAWN_CONSOLE);
     request.path_length = (uint16_t)path_length;
@@ -236,6 +236,10 @@ long emuru_process_spawn(const char *path, const char *arguments, unsigned grant
     if (request.flags & SPAWN_NET) {
         if (env->network) request.network_capability = env->network;
         else request.flags &= (uint16_t)~SPAWN_NET;
+    }
+    if (request.flags & SPAWN_TOPICS) {
+        if (env->topics) request.topic_capability = env->topics;
+        else request.flags &= (uint16_t)~SPAWN_TOPICS;
     }
     if (request.flags & SPAWN_ARK) {
         if (!env->ark) request.flags &= (uint16_t)~(SPAWN_ARK | SPAWN_TRACE);
@@ -262,7 +266,7 @@ static long process_call(uint64_t operation, uint64_t pid) {
     const emuru_environment *env = emuru_env();
     static emuru_spawn_request request;
     memset(&request, 0, sizeof(request));
-    request.version = 2;
+    request.version = 3;
     request.pid = pid;
     return emuru_syscall(SYS_PROCESS, env->launcher, operation, PROCESS_WAIT_RIGHT,
                          &request, sizeof(request), env->principal);
@@ -274,7 +278,7 @@ long emuru_process_terminate(const emuru_process *process) {
     if (!process->control) return EMURU_EPERM;
     static emuru_spawn_request request;
     memset(&request, 0, sizeof(request));
-    request.version = 2;
+    request.version = 3;
     return emuru_syscall(SYS_PROCESS, process->control, PROCESS_KILL_OP,
                          PROCESS_CONTROL_TERMINATE_RIGHT, &request, sizeof(request), principal());
 }
@@ -360,3 +364,5 @@ void emuru_log(const char *format, ...) {
     if (n > (int)sizeof(line) - 1) n = sizeof(line) - 1;
     emuru_call(SYS_SYSTEM, SYSTEM_LOG, 0, line, (uint64_t)n);
 }
+
+long emuru_random(void *buffer, size_t length) { return emuru_call(SYS_SYSTEM, SYSTEM_RANDOM, 0, buffer, length); }

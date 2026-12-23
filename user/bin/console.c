@@ -318,7 +318,7 @@ static int start_shell(session_t *s) {
     emuru_pipe rd, wr;
     if (emuru_pipe_create(&rd, &wr) < 0) return -1;
     unsigned grants = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER | EMURU_GRANT_ARK |
-                      EMURU_GRANT_TRACE | EMURU_GRANT_NETWORK;
+                      EMURU_GRANT_TRACE | EMURU_GRANT_NETWORK | EMURU_GRANT_TOPICS;
     long r = emuru_process_spawn("/system/bin/sh", "", grants, rd, &s->proc);
     emuru_object_close(rd.token);            /* the shell holds its own reader now */
     if (r < 0) { emuru_object_close(wr.token); return -1; }

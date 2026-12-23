@@ -248,7 +248,7 @@ pub unsafe fn spawn(loaded: LoadedProcess, priority: u8) -> Result<SpawnedProces
     task.bind_user_process(loaded.created.process.as_raw(), tid, KERNEL_STACK_BYTES)?;
     let thread = crate::scheduler::allocate_task(task).ok_or("loader: task arena exhausted")?;
     crate::process::bind_main_thread(loaded.created.process, thread.as_raw())?;
-    crate::scheduler::enqueue(thread.as_raw());
+    crate::scheduler::start_task(thread.as_raw());
     Ok(SpawnedProcess {
         created: loaded.created,
         thread,

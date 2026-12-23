@@ -23,6 +23,7 @@ struct ShellBootstrap {
     reserved: u32,
     /// The network stack (the first process hands it on by spawn grant).
     network_capability: u64,
+    topic_capability: u64,
 }
 
 /// Runs a packaged libc program synchronously with explicit capabilities and
@@ -126,6 +127,13 @@ unsafe fn load_image(
             created.process,
             crate::objects::Rights::from_bits(crate::net::NETWORK_RIGHTS),
             crate::net::authority(),
+        )
+        .map(|token| token.raw())
+        .unwrap_or(0),
+        topic_capability: crate::process::issue_object_capability(
+            created.process,
+            crate::objects::Rights::from_bits(crate::topic::SPACE_RIGHTS),
+            crate::topic::space_authority(),
         )
         .map(|token| token.raw())
         .unwrap_or(0),

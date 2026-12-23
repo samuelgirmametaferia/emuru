@@ -26,6 +26,15 @@ long emuru_tcp_connect(const uint8_t address[4], uint16_t port, unsigned timeout
 long emuru_tcp_send_all(emuru_tcp c, const void *data, size_t length);
 /* > 0 bytes, 0 end of stream, EMURU_EAGAIN nothing yet, < 0 error. */
 long emuru_tcp_recv(emuru_tcp c, void *buffer, size_t length);
+/* Sleeps until there is something to receive (or the state changed). The
+ * kernel caps one wait at 200 ms. 1 ready, 0 look again. */
+long emuru_tcp_wait(emuru_tcp c, uint64_t timeout_us);
+/* Accepting: the listener is a capability naming one port. */
+typedef struct { uint64_t token; } emuru_tcp_listener;
+long emuru_tcp_listen(uint16_t port, emuru_tcp_listener *out);
+/* 0 with a connection in *out, EMURU_EAGAIN after timeout_us, < 0 error. */
+long emuru_tcp_accept(emuru_tcp_listener l, uint64_t timeout_us, emuru_tcp *out);
+void emuru_tcp_unlisten(emuru_tcp_listener l);
 long emuru_tcp_status(emuru_tcp c);
 void emuru_tcp_close(emuru_tcp c);
 /* "10.0.2.2" -> bytes; 0 on success. */

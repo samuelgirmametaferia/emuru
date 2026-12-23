@@ -362,6 +362,79 @@ pub unsafe fn enqueue(thread_h: EmuruHandle) {
     enqueue_on(target, thread_h);
 }
 
+/// A CPU with nothing to run and nothing on its way to it; `first` if it is one.
+fn idle_cpu(first: usize) -> Option<usize> {
+    (0..percpu::MAX_CPUS).map(|offset| (first + offset) % percpu::MAX_CPUS).find(|&cpu| {
+        percpu::is_cpu_online(cpu) && percpu::current_task(cpu).is_none() && !remote::pending(cpu)
+    })
+}
+
+/// Where a woken thread runs. Its last CPU, whose caches know it, unless that
+/// one is occupied and another is idle: system calls run with interrupts
+/// masked, so a control loop waiting behind a long one would miss its deadline
+/// with the rest of the machine asleep. A thread woken by its own CPU stays:
+/// the waker is usually about to block (a pipe, a wait), and if it is not,
+/// `spread` moves one of them within a tick.
+fn place(home: usize, thread_h: EmuruHandle) -> usize {
+    let Some(source) = percpu::try_cpu_id() else { return home };
+    if source == home || percpu::current_task(home).is_none() {
+        return home;
+    }
+    // In this order: see `set_departing`.
+    if percpu::current_task(home) == Some(thread_h) || percpu::is_departing(thread_h) {
+        return home;
+    }
+    if !THREAD_SLAB.hot().get(thread_h).is_some_and(|task| task.process.is_some()) {
+        return home;
+    }
+    idle_cpu(source).unwrap_or(home)
+}
+
+/// Starts a new user thread, on an idle CPU if there is one.
+pub unsafe fn start_task(thread_h: EmuruHandle) {
+    let here = percpu::cpu_id();
+    if !preemption_enabled() {
+        return enqueue(thread_h);
+    }
+    match idle_cpu((here + 1) % percpu::MAX_CPUS) {
+        Some(cpu) if cpu != here && remote::push(cpu, thread_h) => {
+            trigger_resched_ipi(percpu::get_apic_id(cpu) as u8);
+        }
+        _ => enqueue(thread_h),
+    }
+}
+
+/// From the timer: hands one waiting user thread to an idle CPU.
+pub unsafe fn spread(cpu_id: usize) {
+    let Some(target) = idle_cpu((cpu_id + 1) % percpu::MAX_CPUS) else { return };
+    let moved = {
+        let mut tasks = THREAD_SLAB.hot();
+        let mut rq = run_queue_for_cpu(cpu_id).lock();
+        let Some(prio) = rq.find_highest_priority() else { return };
+        let mut next = rq.queues[prio as usize].head;
+        let mut found = None;
+        while let Some(handle) = next {
+            let Some(task) = tasks.get(handle) else { break };
+            if task.process.is_some() && task.is_runnable() && !percpu::is_departing(handle) {
+                found = Some(handle);
+                break;
+            }
+            next = task.run_next;
+        }
+        if let Some(handle) = found {
+            rq.dequeue(handle, &mut tasks);
+        }
+        found
+    };
+    if let Some(handle) = moved {
+        if remote::push(target, handle) {
+            trigger_resched_ipi(percpu::get_apic_id(target) as u8);
+        } else {
+            enqueue_on(cpu_id, handle);
+        }
+    }
+}
+
 pub fn task_cpu(thread_h: EmuruHandle) -> Option<usize> {
     THREAD_SLAB
         .lock()
@@ -388,7 +461,7 @@ pub unsafe fn wake_input_task(thread_h: EmuruHandle) {
 /// runqueue lock. Offline CPUs and bounded-mailbox overflow retain the existing
 /// direct insertion path so a wakeup is never lost.
 unsafe fn route_wakeup(cpu_id: usize, thread_h: EmuruHandle) {
-    let target = core::cmp::min(cpu_id, percpu::MAX_CPUS - 1);
+    let target = place(core::cmp::min(cpu_id, percpu::MAX_CPUS - 1), thread_h);
     let source = percpu::try_cpu_id();
     let remote_target = source.is_some_and(|cpu| cpu != target) && percpu::is_cpu_online(target);
 
@@ -705,6 +778,23 @@ pub unsafe fn block_current_from_context(
     cpu_id: usize,
     ctx_ptr: *mut CpuContext,
 ) -> Result<(), &'static str> {
+    block_if(cpu_id, ctx_ptr, |_| true)
+}
+
+/// Blocks unless the timed wait `token` has been woken already.
+pub unsafe fn block_waiting_from_context(
+    cpu_id: usize,
+    ctx_ptr: *mut CpuContext,
+    token: u64,
+) -> Result<(), &'static str> {
+    block_if(cpu_id, ctx_ptr, |task| crate::sleep::still_waiting(task, token))
+}
+
+unsafe fn block_if(
+    cpu_id: usize,
+    ctx_ptr: *mut CpuContext,
+    waiting: impl FnOnce(EmuruHandle) -> bool,
+) -> Result<(), &'static str> {
     let handle = percpu::current_task(cpu_id).ok_or("scheduler: no current task")?;
     {
         let mut tasks = THREAD_SLAB.lock();
@@ -712,6 +802,9 @@ pub unsafe fn block_current_from_context(
             .as_mut()
             .and_then(|arena| arena.get_mut(TypedHandle::from_raw_handle(handle)))
             .ok_or("scheduler: current task disappeared")?;
+        if !waiting(handle) {
+            return Err("scheduler: already woken");
+        }
         task.context = *ctx_ptr;
         task.state = TaskState::Blocked;
         task.on_run_queue = false;
@@ -958,31 +1051,45 @@ pub(crate) unsafe fn reschedule_from_interrupt(cpu_id: usize, ctx_ptr: *mut CpuC
 
     // 1. Save state of currently preempted task
     let old_handle = percpu::current_task(cpu_id);
+    let mut preempted = None;
     if let Some(old_h) = old_handle {
+        // This CPU keeps executing on the outgoing thread's kernel stack (and,
+        // until the switch below, its page tables) up to the final iretq.
+        // Nobody may reap it, or run it elsewhere, until the next entry.
+        percpu::set_departing(cpu_id, old_h);
         if let Some(old_task) = tasks.get_mut(old_h) {
             if old_task.state == TaskState::Running {
                 old_task.state = TaskState::Ready;
                 old_task.context = *ctx_ptr;
                 save_extended_state(&mut old_task.fpu_state);
-                rq.enqueue(old_h, &mut tasks);
+                preempted = Some(old_h);
             } else if old_task.state == TaskState::Blocked {
                 // A blocking syscall has already linked this task into its
                 // wait object. Preserve the syscall-return frame without
                 // making the task runnable until that object signals it.
                 old_task.context = *ctx_ptr;
                 save_extended_state(&mut old_task.fpu_state);
-            } else if old_task.state == TaskState::Terminated {
-                // This CPU keeps executing on the dead thread's kernel stack
-                // (and, until the switch below, its page tables) up to the
-                // final iretq. Keep the reaper away until the next entry.
-                percpu::set_departing(cpu_id, old_h);
+            } else if old_task.state == TaskState::Ready {
+                // Woken between blocking and here. `block_if` has saved the
+                // frame and the waker has put the result in it.
+                save_extended_state(&mut old_task.fpu_state);
             }
         }
     }
 
     // Drain after saving a blocking current task. A remote wake racing that
     // block can then make it Ready without suppressing its context save.
-    remote::drain(cpu_id, |task| rq.enqueue(task, &mut tasks));
+    remote::drain(cpu_id, |handle| {
+        if let Some(task) = tasks.get_mut(handle) {
+            task.assigned_cpu = cpu_id as u16;
+        }
+        rq.enqueue(handle, &mut tasks);
+    });
+    // Behind whatever just woke: a thread that slept for its deadline goes
+    // before one that has been running.
+    if let Some(old_h) = preempted {
+        rq.enqueue(old_h, &mut tasks);
+    }
 
     // 2. Select next ready task via O(1) Runqueue priority scan
     let mut next_task_handle: Option<EmuruHandle> = None;

@@ -9,7 +9,7 @@ use crate::memory::{self, PhysAddr};
 use crate::sync::Spinlock;
 use alloc::vec::Vec;
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{fence, Ordering};
+use core::sync::atomic::{fence, AtomicPtr, AtomicU16, Ordering};
 
 const VIRTIO_VENDOR_ID: u16 = 0x1af4;
 const VIRTIO_NET_DEVICE_ID: u16 = 0x1041;
@@ -58,18 +58,18 @@ pub enum VirtioNetError {
 struct Region { pointer: *mut u8, length: usize }
 unsafe impl Send for Region {}
 
-struct DmaRegion {
-    pointer: *mut u8,
+pub(super) struct DmaRegion {
+    pub(super) pointer: *mut u8,
     physical: PhysAddr,
     order: usize,
     bytes: usize,
-    device_address: u64,
+    pub(super) device_address: u64,
     dma_domain: Option<u64>,
 }
 unsafe impl Send for DmaRegion {}
 
 impl DmaRegion {
-    unsafe fn new(bytes: usize, dma_domain: Option<u64>) -> Result<Self, VirtioNetError> {
+    pub(super) unsafe fn new(bytes: usize, dma_domain: Option<u64>) -> Result<Self, VirtioNetError> {
         if bytes == 0 { return Err(VirtioNetError::AllocationFailed); }
         let pages = bytes.checked_add(4095).ok_or(VirtioNetError::AllocationFailed)? / 4096;
         let frames = pages.checked_next_power_of_two().ok_or(VirtioNetError::AllocationFailed)?;
@@ -104,9 +104,9 @@ impl Drop for DmaRegion {
     }
 }
 
-struct NetDmaDomain { id: u64, endpoint: u32 }
+pub(super) struct NetDmaDomain { pub(super) id: u64, endpoint: u32 }
 impl NetDmaDomain {
-    fn attach(function: PciFunction) -> Result<Option<Self>, VirtioNetError> {
+    pub(super) fn attach(function: PciFunction) -> Result<Option<Self>, VirtioNetError> {
         if !super::iommu::available() { return Ok(None); }
         let endpoint = function.requester_id();
         super::iommu::attach_endpoint(NET_DMA_DOMAIN_ID, endpoint).map_err(|_| VirtioNetError::IommuFailure)?;
@@ -211,6 +211,8 @@ struct VirtioNetDevice {
     common: Region,
     rx: SplitQueue,
     tx: SplitQueue,
+    /// Transmit buffers the device is not using.
+    tx_free: Vec<u16>,
     mac: [u8;6],
     _dma_domain: Option<NetDmaDomain>,
 }
@@ -227,25 +229,22 @@ impl VirtioNetDevice {
 
     unsafe fn transmit(&mut self, frame: &[u8]) -> Result<(), VirtioNetError> {
         if frame.len() + NET_HEADER_BYTES > PACKET_BYTES { return Err(VirtioNetError::FrameTooLarge); }
-        // Only one TX descriptor is outstanding. Wait for a prior submission if
-        // the device still owns descriptor zero.
-        while self.tx.available_index != self.tx.used_index {
-            if self.tx.pop_used().is_none() { core::hint::spin_loop(); }
-        }
-        let pointer = self.tx.packet_pointer(0);
+        // Collect finished buffers, and wait only when every one is in flight.
+        let mut polls = 0usize;
+        let id = loop {
+            while let Some((id, _)) = self.tx.pop_used() { self.tx_free.push(id); }
+            if let Some(id) = self.tx_free.pop() { break id; }
+            polls += 1;
+            if polls >= POLL_LIMIT { return Err(VirtioNetError::Timeout); }
+            core::hint::spin_loop();
+        };
+        let pointer = self.tx.packet_pointer(id);
         core::ptr::write_bytes(pointer, 0, NET_HEADER_BYTES);
         core::ptr::copy_nonoverlapping(frame.as_ptr(), pointer.add(NET_HEADER_BYTES), frame.len());
-        self.tx.descriptor(0, self.tx.packet_device_address(0), (NET_HEADER_BYTES + frame.len()) as u32, 0);
-        self.tx.push_available(0);
+        self.tx.descriptor(id, self.tx.packet_device_address(id), (NET_HEADER_BYTES + frame.len()) as u32, 0);
+        self.tx.push_available(id);
         self.tx.notify();
-        let mut polls=0usize;
-        loop {
-            if let Some((id,_))=self.tx.pop_used() {
-                if id==0 { return Ok(()); }
-            }
-            polls+=1; if polls>=POLL_LIMIT { return Err(VirtioNetError::Timeout); }
-            core::hint::spin_loop();
-        }
+        Ok(())
     }
 
     unsafe fn receive_batch(&mut self, output: &mut Vec<Vec<u8>>) {
@@ -259,6 +258,8 @@ impl VirtioNetDevice {
             self.rx.push_available(id);
         }
         if !output.is_empty() { self.rx.notify(); }
+        RX_USED.store(self.rx.ring.pointer.add(self.rx.used_offset + 2) as *mut u16, Ordering::Release);
+        RX_SEEN.store(self.rx.used_index, Ordering::Release);
     }
 }
 
@@ -275,6 +276,15 @@ pub fn transmit(frame:&[u8])->Result<(),VirtioNetError>{
     let mut device=DEVICE.lock();
     let device=device.as_mut().ok_or(VirtioNetError::DeviceUnavailable)?;
     unsafe{device.transmit(frame)}
+}
+
+/// The device's used index and how much of it was consumed, for the timer.
+static RX_USED: AtomicPtr<u16> = AtomicPtr::new(core::ptr::null_mut());
+static RX_SEEN: AtomicU16 = AtomicU16::new(0);
+
+pub fn rx_pending() -> bool {
+    let used = RX_USED.load(Ordering::Acquire);
+    !used.is_null() && unsafe { read_volatile(used) } != RX_SEEN.load(Ordering::Acquire)
 }
 
 pub fn poll_receive(){
@@ -342,7 +352,8 @@ pub unsafe fn probe()->Result<bool,VirtioNetError>{
         [0x02,0x45,0x4d,0x55,0x52,0x55]
     };
     write_u8(common,20,STATUS_ACK|STATUS_DRIVER|STATUS_FEATURES_OK|STATUS_DRIVER_OK)?;
-    let mut device=VirtioNetDevice{common,rx,tx,mac,_dma_domain:dma_domain};
+    let mut device=VirtioNetDevice{common,rx,tx,mac,tx_free:Vec::new(),_dma_domain:dma_domain};
+    device.tx_free.extend(0..device.tx.depth);
     device.prime_rx();
     crate::net::set_link(mac,true);
     crate::serial_log!("virtio-net: ready mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} DMA={}",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5],if dma_id.is_some(){"IOMMU-isolated"}else{"trusted-physical"});

@@ -199,7 +199,9 @@ class Vm:
             "-device", "virtio-keyboard-pci",
             "-display", display,
             # QEMU user networking: guest 10.0.2.15, host reachable at 10.0.2.2.
-            "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
+            "-netdev", "user,id=net0" + "".join(
+                f",hostfwd=tcp:127.0.0.1:{pair.split(':')[0]}-:{pair.split(':')[1]}" for pair in args.forward),
+            "-device", {"virtio": "virtio-net-pci,netdev=net0,disable-legacy=on"}.get(args.nic, f"{args.nic},netdev=net0"),
             "-serial", f"file:{self.serial_path}",
             "-qmp", f"unix:{self.qmp_path},server=on,wait=off",
             "-no-reboot",
@@ -353,6 +355,9 @@ def main():
     parser.add_argument("--tcg", action="store_true", help="force software CPU emulation")
     parser.add_argument("--cpus", type=int, default=4)
     parser.add_argument("--memory", default="2G")
+    parser.add_argument("--nic", default="virtio", choices=["virtio", "e1000", "e1000e"])
+    parser.add_argument("--forward", action="append", default=[], metavar="HOST:GUEST",
+                        help="forward 127.0.0.1:HOST to a TCP port in the guest")
     parser.add_argument("--serial", help="serial log path")
     parser.add_argument("--script", default="", help="action script")
     parser.add_argument("--keep", action="store_true", help="leave the VM running after the script")

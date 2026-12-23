@@ -725,23 +725,29 @@ static unsigned grants_for(const char *abs, const char *name) {
         unsigned u = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE;
         if (env->gpu) u |= EMURU_GRANT_GPU;
         if (env->input) u |= EMURU_GRANT_INPUT;
+        if (env->topics) u |= EMURU_GRANT_TOPICS;
         return u;
     }
     unsigned g = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LEASE;
-    static const char *spawners[] = { "sh", "xargs", "env", "time", "watch", "timeout", "nohup", "nice", 0 };
+    static const char *spawners[] = { "sh", "xargs", "env", "time", "watch", "timeout", "nohup", "nice", "bench", "agent", 0 };
     for (int i = 0; spawners[i]; ++i)
         if (!strcmp(name, spawners[i])) { g |= EMURU_GRANT_LAUNCHER; if (env->ark) g |= EMURU_GRANT_ARK; }
     static const char *brokered[] = { "ark", "ps", "top", "audit", "capabilities", "trace", "whoami", "id",
                                       "users", "power", "shutdown", "reboot", "lock", "unlock", "fsck", "defrag",
-                                      "df", 0 };
+                                      "df", "agent", 0 };
     for (int i = 0; brokered[i]; ++i)
         if (!strcmp(name, brokered[i]) && env->ark) g |= EMURU_GRANT_ARK;
     if (!strcmp(name, "trace") && env->ark) g |= EMURU_GRANT_TRACE;
     /* The network goes to the tools that use it, and to nested shells and
      * scripts (which may run them); libc drops it if we were not given it. */
-    static const char *networked[] = { "get", "net", "sh", 0 };
+    static const char *networked[] = { "get", "net", "sh", "agent", "mcpd", 0 };
     for (int i = 0; networked[i]; ++i)
         if (!strcmp(name, networked[i]) && env->network) g |= EMURU_GRANT_NETWORK;
+    /* Robot programs find each other through topics. A shell passes the right
+     * on to programs the user built as well: opening one is still checked. */
+    static const char *robotic[] = { "topic", "armd", "agent", "mcpd", "sh", "bench", 0 };
+    for (int i = 0; robotic[i]; ++i)
+        if (!strcmp(name, robotic[i]) && env->topics) g |= EMURU_GRANT_TOPICS;
     /* app opens GUI apps (it hands on GPU and input); gpu queries Rayleigh. */
     if (!strcmp(name, "app") || !strcmp(name, "gpu") || !strcmp(name, "fps") || !strcmp(name, "media") ||
         !strcmp(name, "screenshot") ||
@@ -750,6 +756,7 @@ static unsigned grants_for(const char *abs, const char *name) {
         if (env->input) g |= EMURU_GRANT_INPUT;
         g |= EMURU_GRANT_LAUNCHER;
         if (env->ark) g |= EMURU_GRANT_ARK;
+        if (env->topics) g |= EMURU_GRANT_TOPICS;
         /* The launcher passes trace only to apps whose manifest declares it
          * (Scope); libc drops it if this shell was not given it. */
         if (env->ark && !strcmp(name, "app")) g |= EMURU_GRANT_TRACE;

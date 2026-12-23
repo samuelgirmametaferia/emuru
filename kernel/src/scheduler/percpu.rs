@@ -113,24 +113,29 @@ pub unsafe fn init_cpu(cpu_id: usize, apic_id: u32, idle_task: Option<EmuruHandl
     cpu.online.store(true, Ordering::Release);
 }
 
-#[inline]
+/// Logical id of the executing CPU, from its GS-relative block.
+///
+/// This is on every syscall, wake and trace record. It used to ask CPUID for
+/// the APIC id, which costs ~100 cycles on hardware and a full trap to the
+/// hypervisor (over a microsecond) in a virtual machine.
+#[inline(always)]
 pub fn cpu_id() -> usize {
-    let result = core::arch::x86_64::__cpuid(1);
-    let apic_id = ((result.ebx >> 24) & 0xff) as usize;
-    let logical = APIC_TO_LOGICAL_CPU[apic_id].load(Ordering::Acquire);
-    if logical == INVALID_CPU_ID {
-        0
-    } else {
-        logical as usize
+    if !crate::scheduler::smp::GS_READY.load(Ordering::Acquire) {
+        return 0;
     }
+    let id: u64;
+    // SAFETY: GS names this CPU's `CpuLocal` whenever kernel code runs.
+    unsafe {
+        core::arch::asm!("mov {}, qword ptr gs:[40]", out(reg) id, options(nostack, preserves_flags, readonly));
+    }
+    id as usize
 }
 
-/// Non-panicking CPU lookup for early boot tracing before the BSP table exists.
+/// `None` until this CPU has an entry in the per-CPU table (early boot).
+#[inline]
 pub fn try_cpu_id() -> Option<usize> {
-    let result = core::arch::x86_64::__cpuid(1);
-    let apic_id = ((result.ebx >> 24) & 0xff) as usize;
-    let logical = APIC_TO_LOGICAL_CPU[apic_id].load(Ordering::Acquire);
-    (logical != INVALID_CPU_ID).then_some(logical as usize)
+    let id = cpu_id();
+    PER_CPU_TABLE.get(id).is_some_and(|cpu| cpu.online.load(Ordering::Acquire)).then_some(id)
 }
 
 #[inline]
@@ -140,49 +145,41 @@ pub fn current_task(cpu_id: usize) -> Option<EmuruHandle> {
         .and_then(|cpu| decode_task(cpu.current_task.load(Ordering::Acquire)))
 }
 
-/// A terminated thread's kernel stack (and address space) stays in use by the
-/// CPU that dispatched away from it until that CPU's final `iretq`: the exit
-/// syscall and kill paths rewrite the context *on the dying stack* and return
-/// through it. `DEPARTING[cpu]` names that thread until the CPU provably left
-/// it, which is its next kernel entry (interrupts stay masked from the switch
-/// to the `iretq`). Reaping waits on this instead of freeing a live stack.
+/// A thread's kernel stack stays in use by the CPU that dispatched away from it
+/// until that CPU's final `iretq`: the switch rewrites the context *on that
+/// stack* and returns through it. `DEPARTING[cpu]` names the thread until the
+/// CPU provably left it, which is its next kernel entry (interrupts stay masked
+/// from the switch to the `iretq`). Reaping a dead thread, and running a live
+/// one on another CPU, both wait for that.
 static DEPARTING: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(NO_TASK) }; MAX_CPUS];
-static DEPARTING_COUNT: AtomicU32 = AtomicU32::new(0);
 
+/// Set while the thread is still current, so an observer that no longer sees
+/// it as current sees it here.
+#[inline]
 pub fn set_departing(cpu_id: usize, task: EmuruHandle) {
     if let Some(slot) = DEPARTING.get(cpu_id) {
-        if slot.swap(task.as_u64(), Ordering::AcqRel) == NO_TASK {
-            DEPARTING_COUNT.fetch_add(1, Ordering::AcqRel);
-        }
+        slot.store(task.as_u64(), Ordering::Release);
     }
 }
 
-/// Called at kernel entry (syscall, timer, reschedule IPI). One atomic load on
-/// the fast path; the CPU lookup happens only while some departure is pending.
+/// Called at kernel entry (syscall, timer, reschedule IPI). Only this CPU
+/// writes its slot.
 #[inline]
 pub fn note_kernel_entry() {
-    if DEPARTING_COUNT.load(Ordering::Acquire) == 0 {
-        return;
-    }
     let cpu = cpu_id();
     let Some(slot) = DEPARTING.get(cpu) else { return };
-    let departing = slot.load(Ordering::Acquire);
-    // Still executing the dying thread (e.g. a timer tick inside its exit
+    let departing = slot.load(Ordering::Relaxed);
+    // Still executing that thread (e.g. a timer tick inside its exit
     // syscall): the stack is live, keep the mark.
     if departing == NO_TASK || current_task(cpu).map(|task| task.as_u64()) == Some(departing) {
         return;
     }
-    if slot.compare_exchange(departing, NO_TASK, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-        DEPARTING_COUNT.fetch_sub(1, Ordering::AcqRel);
-    }
+    slot.store(NO_TASK, Ordering::Release);
 }
 
 /// True while some CPU may still be executing on `task`'s kernel stack.
 pub fn is_departing(task: EmuruHandle) -> bool {
-    DEPARTING_COUNT.load(Ordering::Acquire) != 0
-        && DEPARTING
-            .iter()
-            .any(|slot| slot.load(Ordering::Acquire) == task.as_u64())
+    DEPARTING.iter().any(|slot| slot.load(Ordering::Acquire) == task.as_u64())
 }
 
 #[inline]

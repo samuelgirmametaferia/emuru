@@ -23,7 +23,25 @@ pub struct CpuLocal {
     pub apic_id: u64,           // Offset 16: core APIC ID
     pub user_recovery_rsp: u64, // Offset 24: synchronous ring-3 recovery stack
     pub user_exit_code: u64,    // Offset 32: syscall exit or contained fault code
+    pub logical_id: u64,        // Offset 40: read by percpu::cpu_id
 }
+
+/// Set once CPU 0's GS base names its `CpuLocal`. Application processors bind
+/// theirs before running any other Rust code, so from then on `gs:[40]` is
+/// valid in every kernel context.
+pub static GS_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// What an application processor's GS names until its own block is allocated.
+static mut EARLY_LOCALS: [CpuLocal; crate::scheduler::percpu::MAX_CPUS] = [const {
+    CpuLocal {
+        scratch_user_rsp: 0,
+        kernel_stack_top: 0,
+        apic_id: 0,
+        user_recovery_rsp: 0,
+        user_exit_code: 0,
+        logical_id: 0,
+    }
+}; crate::scheduler::percpu::MAX_CPUS];
 
 static CPU_LOCAL_PTRS: [AtomicPtr<CpuLocal>; crate::scheduler::percpu::MAX_CPUS] =
     [const { AtomicPtr::new(ptr::null_mut()) }; crate::scheduler::percpu::MAX_CPUS];
@@ -45,9 +63,20 @@ pub unsafe fn init_cpu_local_for(
         apic_id,
         user_recovery_rsp: 0,
         user_exit_code: 0,
+        logical_id: logical_id as u64,
     }));
+    bind_gs(cpu_local);
 
-    let ptr = cpu_local as *mut CpuLocal as u64;
+    if let Some(slot) = CPU_LOCAL_PTRS.get(logical_id) {
+        slot.store(cpu_local as *mut _, Ordering::Release);
+    }
+    GS_READY.store(true, Ordering::Release);
+
+    cpu_local
+}
+
+unsafe fn bind_gs(cpu_local: *const CpuLocal) {
+    let ptr = cpu_local as u64;
     let low = ptr as u32;
     let high = (ptr >> 32) as u32;
 
@@ -69,12 +98,6 @@ pub unsafe fn init_cpu_local_for(
         in("edx") 0u32,
         options(nostack, preserves_flags)
     );
-
-    if let Some(slot) = CPU_LOCAL_PTRS.get(logical_id) {
-        slot.store(cpu_local as *mut _, Ordering::Release);
-    }
-
-    cpu_local
 }
 
 pub unsafe fn init_cpu_local(apic_id: u64, kernel_stack_top: u64) -> &'static mut CpuLocal {
@@ -432,6 +455,13 @@ pub unsafe fn boot_aps(
 #[no_mangle]
 pub unsafe extern "C" fn ap_kernel_main(launch_number: u64, _bootstrap_stack_top: u64) -> ! {
     let logical_id = launch_number as usize;
+    // Identity first: nearly everything below asks which CPU it is on. A
+    // static, because building one on the stack could use XMM registers, which
+    // are not enabled yet. `gdt::init_cpu` reloads GS, so it is bound again
+    // there until the permanent block exists.
+    let early = core::ptr::addr_of_mut!(EARLY_LOCALS[logical_id]);
+    core::ptr::write_volatile(core::ptr::addr_of_mut!((*early).logical_id), launch_number);
+    bind_gs(early);
     let apic_id = crate::interrupts::apic::get_lapic_id() as u64;
     crate::trace::record(crate::trace::Event::ApTrampoline, apic_id);
     AP_ACK_COUNT.fetch_add(1, Ordering::AcqRel);
@@ -449,6 +479,7 @@ pub unsafe extern "C" fn ap_kernel_main(launch_number: u64, _bootstrap_stack_top
 
     // 1. Every AP needs its own GDT/TSS and ring-transition stack.
     let transition_stack = crate::interrupts::gdt::init_cpu(logical_id);
+    bind_gs(early);
     init_cpu_local_for(logical_id, apic_id, transition_stack);
     crate::interrupts::syscall::syscall_init();
 

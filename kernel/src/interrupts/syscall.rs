@@ -38,6 +38,27 @@ syscall_entry:
     test byte ptr [rsp + 8], 3
     jz 1f
     swapgs
+    // SYSRET is several times cheaper than IRETQ and restores exactly RCX to
+    // RIP and R11 to RFLAGS, which is what a returning system call has in
+    // them. A context that was interrupted rather than entered by SYSCALL has
+    // not, and takes the general path; so do trap/resume flags and an RIP
+    // that SYSRET would fault on in ring 0.
+    cmp rcx, qword ptr [rsp]
+    jne 1f
+    cmp r11, qword ptr [rsp + 16]
+    jne 1f
+    cmp qword ptr [rsp + 8], 0x23
+    jne 1f
+    cmp qword ptr [rsp + 32], 0x1B
+    jne 1f
+    test r11d, 0x10100
+    jnz 1f
+    push rcx
+    shr rcx, 47
+    pop rcx
+    jnz 1f
+    mov rsp, qword ptr [rsp + 24]
+    sysretq
 1:
     iretq
 
@@ -170,12 +191,18 @@ pub const MAX_SYSCALL_BUFFER: usize = 4096;
 /// Network: rdi token, rsi operation, rdx required rights, r10 buffer,
 /// r8 length, r9 principal (the pipe/file convention).
 pub const SYSCALL_NETWORK: u64 = 17;
+pub const SYSCALL_TOPIC: u64 = 18;
 pub const NET_INFO_OPERATION: u8 = 1;
 pub const NET_CONNECT_OPERATION: u8 = 2;
 pub const NET_SEND_OPERATION: u8 = 3;
 pub const NET_RECV_OPERATION: u8 = 4;
 pub const NET_CLOSE_OPERATION: u8 = 5;
 pub const NET_STATUS_OPERATION: u8 = 6;
+pub const NET_WAIT_OPERATION: u8 = 7;
+pub const NET_LISTEN_OPERATION: u8 = 8;
+pub const NET_ACCEPT_OPERATION: u8 = 9;
+/// Sleeps on a listener, as `NET_WAIT_OPERATION` does on a connection.
+pub const NET_WAIT_ACCEPT_OPERATION: u8 = 10;
 const ERR_NET_UNREACHABLE: u64 = (-101i64) as u64;
 const ERR_NOT_CONNECTED: u64 = (-107i64) as u64;
 const MAX_FILE_TRANSFER: usize = 128 * 1024;
@@ -187,6 +214,11 @@ const MAX_LIST_BYTES: usize = 512 * 140;
 fn guard_path(path: &str, ops: u32) -> Result<(), u64> {
     if ops == 0 {
         return Ok(());
+    }
+    if let Some(agent) = crate::process::current_agent() {
+        if !agent.permits_path(path, ops) {
+            return Err(ERR_PERMISSION);
+        }
     }
     let identity = crate::process::current_identity().ok_or(ERR_PERMISSION)?;
     let approvals = identity.approvals();
@@ -920,11 +952,11 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                             context: process.pid,
                         })
                         .map_err(|_| ERR_PERMISSION)?;
-                    crate::ipc::readable(grant.object).map_err(|_| ERR_BROKEN_PIPE)
+                    crate::ipc::readable(grant.object).map(|ready| (ready, grant.object)).map_err(|_| ERR_BROKEN_PIPE)
                 });
                 match ready {
-                    Some(Ok(true)) => ctx.rax = 1,
-                    Some(Ok(false)) => crate::sleep::block(ctx_ptr, Some(&crate::ipc::PIPE_WAKE), ctx.r8),
+                    Some(Ok((true, _))) => ctx.rax = 1,
+                    Some(Ok((false, pipe))) => crate::ipc::wait(ctx_ptr, pipe, ctx.r8),
                     Some(Err(error)) => ctx.rax = error,
                     None => ctx.rax = ERR_PERMISSION,
                 }
@@ -1265,6 +1297,14 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 {
                     ctx.rax = ERR_INVALID_ARGUMENT;
                     return;
+                }
+                if write {
+                    if let Some(agent) = crate::process::current_agent() {
+                        if !agent.charge_write(length as u64) {
+                            ctx.rax = ERR_PERMISSION;
+                            return;
+                        }
+                    }
                 }
                 let result = crate::process::with_current_access(|_, space| {
                     let mut data = [0u8; MAX_SYSCALL_BUFFER];
@@ -1629,6 +1669,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
         SYSCALL_RAYLEIGH => {
             ctx.rax = crate::rayleigh::syscall(ctx.rdi, ctx.r10, ctx.r8);
         }
+        SYSCALL_TOPIC => crate::topic::syscall(ctx_ptr),
         SYSCALL_WINDOW => crate::wm::syscall(ctx_ptr),
         SYSCALL_MEMORY => {
             ctx.rax = crate::usr::memory_syscall(ctx.rdi, ctx.rsi);
@@ -1664,7 +1705,9 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 NET_INFO_OPERATION => (crate::objects::TYPE_ID_NETWORK_STACK, crate::net::NETWORK_RECV_RIGHT),
                 NET_CONNECT_OPERATION => (crate::objects::TYPE_ID_NETWORK_STACK, crate::net::NETWORK_CONNECT_RIGHT),
                 NET_SEND_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_SEND_RIGHT),
-                NET_RECV_OPERATION | NET_STATUS_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_RECV_RIGHT),
+                NET_LISTEN_OPERATION => (crate::objects::TYPE_ID_NETWORK_STACK, crate::net::NETWORK_LISTEN_RIGHT),
+                NET_ACCEPT_OPERATION | NET_WAIT_ACCEPT_OPERATION => (crate::objects::TYPE_ID_TCP_LISTENER, crate::net::TCP_RECV_RIGHT),
+                NET_RECV_OPERATION | NET_STATUS_OPERATION | NET_WAIT_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_RECV_RIGHT),
                 NET_CLOSE_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_CLOSE_RIGHT),
                 _ => {
                     ctx.rax = ERR_INVALID_ARGUMENT;
@@ -1714,10 +1757,31 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                         crate::memory::copy_from_user(space, &mut target, ctx.r10).map_err(|_| ERR_BAD_ADDRESS)?;
                         let address = [target[0], target[1], target[2], target[3]];
                         let port = u16::from_be_bytes([target[4], target[5]]);
+                        if unsafe { process.agent.load(core::sync::atomic::Ordering::Acquire).as_ref() }
+                            .is_some_and(|agent| !agent.permits_connect(address, port))
+                        {
+                            return Err(ERR_PERMISSION);
+                        }
                         // The new capability is issued after this closure
                         // (it needs the process arena); return the id.
                         crate::net::tcp_connect(address, port).map(|id| (1u64 << 63) | id as u64).map_err(map_err)
                     }
+                    NET_LISTEN_OPERATION => {
+                        let mut port = [0u8; 2];
+                        if length < 2 {
+                            return Err(ERR_INVALID_ARGUMENT);
+                        }
+                        crate::memory::copy_from_user(space, &mut port, ctx.r10).map_err(|_| ERR_BAD_ADDRESS)?;
+                        let port = u16::from_be_bytes(port);
+                        if unsafe { process.agent.load(core::sync::atomic::Ordering::Acquire).as_ref() }
+                            .is_some_and(|agent| !agent.permits_listen(port))
+                        {
+                            return Err(ERR_PERMISSION);
+                        }
+                        crate::net::tcp_listen(port).map(|id| id as u64).map_err(map_err)
+                    }
+                    NET_ACCEPT_OPERATION => crate::net::tcp_accept(id).map(|id| id as u64).map_err(map_err),
+                    NET_WAIT_OPERATION | NET_WAIT_ACCEPT_OPERATION => Ok(id as u64),
                     NET_SEND_OPERATION => {
                         let mut bytes = alloc::vec![0u8; length];
                         crate::memory::copy_from_user(space, &mut bytes, ctx.r10).map_err(|_| ERR_BAD_ADDRESS)?;
@@ -1741,14 +1805,23 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 }
             });
             ctx.rax = match result {
-                Some(Ok(value)) if operation == NET_CONNECT_OPERATION => {
+                // Parked outside the closure: it holds pins on this process.
+                Some(Ok(id)) if operation == NET_WAIT_OPERATION || operation == NET_WAIT_ACCEPT_OPERATION => {
+                    crate::net::wait(ctx_ptr, id as u32, ctx.r8);
+                    return;
+                }
+                Some(Ok(value)) if matches!(operation, NET_CONNECT_OPERATION | NET_LISTEN_OPERATION | NET_ACCEPT_OPERATION) => {
                     let id = (value & 0xffff_ffff) as u32;
                     let issued = crate::process::current_handle().and_then(|process| {
                         let authority = crate::net::tcp_authority(id)?;
                         unsafe {
                             crate::process::issue_object_capability(
                                 process,
-                                crate::objects::Rights::from_bits(crate::net::TCP_RIGHTS),
+                                crate::objects::Rights::from_bits(if operation == NET_LISTEN_OPERATION {
+                                    crate::net::TCP_RECV_RIGHT
+                                } else {
+                                    crate::net::TCP_RIGHTS
+                                }),
                                 authority,
                             )
                         }
@@ -1758,6 +1831,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                         Some(capability) => capability.raw(),
                         None => {
                             crate::net::tcp_close(id);
+                            crate::net::tcp_unlisten(id);
                             ERR_PERMISSION
                         }
                     }

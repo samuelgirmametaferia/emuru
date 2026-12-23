@@ -34,6 +34,11 @@ pub const OP_USER_FLAGS: u16 = 21;
 pub const OP_FS_STATS: u16 = 22;
 pub const OP_FS_CHECK: u16 = 23;
 pub const OP_FS_DEFRAG: u16 = 24;
+pub const OP_AGENT_CREATE: u16 = 25;
+pub const OP_AGENT_BIND: u16 = 26;
+pub const OP_AGENT_REVOKE: u16 = 27;
+pub const OP_AGENT_LIST: u16 = 28;
+pub const OP_AGENT_SHOW: u16 = 29;
 
 pub const ERR_PERM: i32 = -13;
 pub const ERR_INVALID: i32 = -22;
@@ -121,6 +126,9 @@ fn may_control(caller: &Identity, target: &Identity) -> Result<&'static str, &'s
     if caller.session == target.session {
         return Ok("same session");
     }
+    if id::kind_of(target.session) == id::KIND_AGENT && target.origin == caller.session {
+        return Ok("sponsor of this agent");
+    }
     if caller.session == SYSTEM && target.origin == SYSTEM {
         return Ok("system-started session");
     }
@@ -139,7 +147,65 @@ pub fn execute(
     let b = request.b;
     let c = request.c;
     let audit = |allowed: bool, text: &str| id::audit(caller.session, caller.pid, allowed, text);
+    // An agent asks about itself and acts on its own processes. Everything
+    // else in this broker changes the machine or reads about other people.
+    if let Some(agent) = crate::agent::get(caller.session) {
+        if !matches!(request.op, OP_WHOAMI | OP_GUARD_CHECK | OP_TERMINATE | OP_INSPECT_PROCESS | OP_AGENT_SHOW) {
+            agent.denied.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            audit(false, &format!("ark operation {}", request.op));
+            return fail(ERR_PERM, "ark: agents do not administer the machine");
+        }
+        if request.op == OP_AGENT_SHOW {
+            return ok(crate::agent::describe(agent));
+        }
+    }
     match request.op {
+        OP_AGENT_CREATE => match crate::agent::create(a, caller.session, text_arg(b)) {
+            Ok(agent) => {
+                audit(true, &format!("agent {} created", a));
+                ok(crate::agent::describe(agent))
+            }
+            Err(e) => fail(ERR_INVALID, e),
+        },
+        // The caller's next children run as the agent. Only the sponsor may
+        // lend itself out this way, and `a` empty takes it back.
+        OP_AGENT_BIND => {
+            if a.is_empty() {
+                crate::process::set_spawn_session(caller_handle, 0);
+                return ok(String::new());
+            }
+            match crate::agent::find(a) {
+                Some(agent) if agent.sponsor == caller.session && agent.active() => {
+                    crate::process::set_spawn_session(caller_handle, agent.id);
+                    ok(String::new())
+                }
+                Some(_) => fail(ERR_PERM, "ark: only its sponsor starts an agent, and only while it is active"),
+                None => fail(ERR_NOENT, "ark: no such agent"),
+            }
+        }
+        OP_AGENT_REVOKE => {
+            let Some(agent) = crate::agent::find(a) else { return fail(ERR_NOENT, "ark: no such agent") };
+            // The owner needs no password for this one: taking authority
+            // away from a program must never wait for a prompt.
+            if agent.sponsor != caller.session && !is_owner_session(&caller) {
+                audit(false, &format!("revoke {}", a));
+                return fail(ERR_PERM, "ark: an agent is revoked by its sponsor or the owner");
+            }
+            let started = crate::scheduler::executor::read_tsc();
+            match crate::agent::end(agent, crate::agent::REVOKED) {
+                Ok(stopped) => {
+                    let ns = (crate::scheduler::executor::read_tsc() - started) * 1000 / crate::scheduler::cycles_per_us().max(1);
+                    audit(true, &format!("agent {} revoked", a));
+                    ok(format!("agent={}\nactuators_stopped={}\nnanoseconds={}\n", a, stopped, ns))
+                }
+                Err(e) => fail(ERR_INVALID, e),
+            }
+        }
+        OP_AGENT_LIST => ok(crate::agent::list()),
+        OP_AGENT_SHOW => match crate::agent::find(a) {
+            Some(agent) => ok(crate::agent::describe(agent)),
+            None => fail(ERR_NOENT, "ark: no such agent"),
+        },
         OP_WHOAMI => {
             let p = id::get(caller.session);
             let left = caller.lease_until.saturating_sub(crate::sleep::now_us()) / 1_000_000;
@@ -331,7 +397,11 @@ pub fn execute(
             };
             match may_control(&caller, &target) {
                 Err(reason) => {
-                    audit(false, &format!("terminate {}: {}", pid, reason));
+                    // Looking is not an attempt to end anything, and monitors
+                    // look every second: only refused actions are recorded.
+                    if request.op == OP_TERMINATE {
+                        audit(false, &format!("terminate {}: {}", pid, reason));
+                    }
                     Outcome { status: ERR_PERM, text: format!("denied: {}\n", reason) }
                 }
                 Ok(reason) if request.op == OP_TERMINATE => match crate::process::request_termination(pid) {

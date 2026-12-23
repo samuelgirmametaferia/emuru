@@ -15,6 +15,7 @@ unsafe fn outw(port: u16, value: u16) {
 /// VirtualBox). Real-hardware S5 through the FADT and the DSDT `_S5` package is
 /// Returns only if the platform ignored every request.
 pub fn power(reboot: bool) {
+    crate::serial::finish();
     crate::serial_log!("power: {}", if reboot { "reboot" } else { "power off" });
     unsafe {
         if reboot {

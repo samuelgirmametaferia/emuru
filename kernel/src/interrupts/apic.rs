@@ -64,12 +64,62 @@ unsafe fn calibrate_with_pit(lapic: u64) {
     PIT_TSC_PER_US.store((tsc_end - tsc_start) / (WINDOW_MS * 1000), Ordering::Release);
 }
 
-/// Programs this CPU's LAPIC timer for a periodic 1 kHz tick.
-unsafe fn start_periodic_timer(lapic: u64) {
-    let per_ms = TIMER_COUNT_PER_MS.load(Ordering::Acquire);
+/// This CPU's next 1 kHz tick, and what its timer is set to now (TSC).
+static NEXT_TICK: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
+static ARMED: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
+const MAX_CPUS: usize = crate::scheduler::percpu::MAX_CPUS;
+
+/// Starts this CPU's timer. It is one-shot and re-armed at every expiry for
+/// whichever comes first, the next 1 kHz scheduler tick or a sleep that ends
+/// before it, so a wake-up is late by the interrupt and not by up to a tick.
+unsafe fn start_timer(lapic: u64) {
     write_reg(lapic, 0x3E0, 0x03);
-    write_reg(lapic, 0x320, (1 << 17) | 32);
-    write_reg(lapic, 0x380, if per_ms != 0 { per_ms } else { 1_000_000 });
+    write_reg(lapic, 0x320, 32);
+    let cpu = crate::scheduler::percpu::cpu_id();
+    let now = crate::scheduler::executor::read_tsc();
+    NEXT_TICK[cpu].store(now + tick_cycles(), Ordering::Release);
+    arm(cpu, now, now + tick_cycles());
+}
+
+fn tick_cycles() -> u64 {
+    PIT_TSC_PER_US.load(Ordering::Relaxed).max(1) * 1000
+}
+
+unsafe fn arm(cpu: usize, now: u64, at: u64) {
+    ARMED[cpu].store(at, Ordering::Release);
+    let per_ms = (TIMER_COUNT_PER_MS.load(Ordering::Relaxed) as u64).max(1);
+    let count = (at.saturating_sub(now) * per_ms).div_ceil(tick_cycles());
+    write_reg(LAPIC_BASE.load(Ordering::Relaxed), 0x380, count.clamp(1, u32::MAX as u64) as u32);
+}
+
+/// Called first in the timer interrupt: whether a scheduler tick is due (the
+/// expiry may instead be for a sleep).
+pub fn tick_due() -> bool {
+    let cpu = crate::scheduler::percpu::cpu_id();
+    let now = crate::scheduler::executor::read_tsc();
+    let next = NEXT_TICK[cpu].load(Ordering::Relaxed);
+    if now < next {
+        return false;
+    }
+    // Keep the phase, but do not replay ticks lost to a stall.
+    let following = next + tick_cycles();
+    NEXT_TICK[cpu].store(if following > now { following } else { now + tick_cycles() }, Ordering::Relaxed);
+    true
+}
+
+/// Called last in the timer interrupt.
+pub unsafe fn rearm() {
+    let cpu = crate::scheduler::percpu::cpu_id();
+    let deadline = crate::sleep::nearest_deadline_tsc();
+    arm(cpu, crate::scheduler::executor::read_tsc(), NEXT_TICK[cpu].load(Ordering::Relaxed).min(deadline));
+}
+
+/// Makes sure this CPU's timer fires by `deadline`. Interrupts are masked.
+pub unsafe fn arm_by(deadline: u64) {
+    let cpu = crate::scheduler::percpu::cpu_id();
+    if ARMED[cpu].load(Ordering::Relaxed) > deadline {
+        arm(cpu, crate::scheduler::executor::read_tsc(), deadline);
+    }
 }
 
 unsafe fn get_apic_base() -> u64 {
@@ -125,7 +175,7 @@ pub unsafe fn init(hhdm_offset: u64) {
         TIMER_COUNT_PER_MS.load(Ordering::Acquire),
         PIT_TSC_PER_US.load(Ordering::Acquire)
     );
-    start_periodic_timer(lapic_virt);
+    start_timer(lapic_virt);
 
     // Mask APIC LVT Error Register (offset 0x370) to prevent delivery error interrupts
     write_reg(lapic_virt, 0x370, 0x10000);
@@ -232,16 +282,10 @@ pub unsafe fn send_fixed_ipi(apic_id: u8, vector: u8) -> bool {
         }
         core::hint::spin_loop();
     }
+    // Not waited for: the next sender does that, and reading the register back
+    // is another trip to the hypervisor.
     write_reg(lapic_base, 0x310, (apic_id as u32) << 24);
     write_reg(lapic_base, 0x300, vector as u32);
-    spins = 0;
-    while (read_reg(lapic_base, 0x300) & ICR_DELIVERY_STATUS) != 0 {
-        spins += 1;
-        if spins == 1_000_000 {
-            return false;
-        }
-        core::hint::spin_loop();
-    }
     true
 }
 
@@ -423,5 +467,5 @@ pub unsafe fn apic_enable_local() {
 
     // Every CPU ticks at the same calibrated rate so timeouts and preemption
     // work wherever a task runs.
-    start_periodic_timer(lapic_base);
+    start_timer(lapic_base);
 }

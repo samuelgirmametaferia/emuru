@@ -75,6 +75,7 @@ enum {
     EMURU_GRANT_TRACE = SPAWN_TRACE,  /* + kernel trace read; dropped if we lack it */
     EMURU_GRANT_LEASE = SPAWN_LEASE,  /* + our live ark elevation lease, if any */
     EMURU_GRANT_NETWORK = SPAWN_NET,  /* open connections; dropped if we lack it */
+    EMURU_GRANT_TOPICS = SPAWN_TOPICS, /* find and open topics; dropped if we lack it */
 };
 long emuru_process_spawn(const char *path, const char *arguments, unsigned grants,
                          emuru_pipe input, emuru_process *out);
@@ -88,6 +89,8 @@ long emuru_process_terminate(const emuru_process *process);
 void emuru_object_close(uint64_t token);
 
 /* ---- memory, time, system ------------------------------------------------- */
+/* Fills `buffer` (at most 256 bytes); returns the count. */
+long emuru_random(void *buffer, size_t length);
 void *emuru_memory_map(size_t bytes);
 long emuru_memory_unmap(void *address);
 uint64_t emuru_time_us(void);

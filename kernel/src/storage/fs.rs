@@ -141,6 +141,62 @@ struct BlockIntegrity {
     tag: [u8; 16],
 }
 
+/// Plaintext of blocks that were already decrypted and authenticated.
+///
+/// Direct-mapped and keyed by everything that identifies one write of one
+/// block: its place, its transaction and its authentication tag. A rewrite
+/// changes the key, so entries are never invalidated, only displaced.
+struct VerifiedCache {
+    keys: Vec<(u64, u64, [u8; 16])>,
+    data: Vec<u8>,
+    block: usize,
+}
+
+const VERIFIED_CACHE_BYTES: usize = 16 << 20;
+
+impl VerifiedCache {
+    const fn new() -> Self {
+        Self { keys: Vec::new(), data: Vec::new(), block: 0 }
+    }
+
+    fn holds(&self, slot: usize, entry: &BlockIntegrity) -> bool {
+        self.keys[slot] == (entry.physical_block, entry.transaction, entry.tag)
+    }
+
+    /// Fills `output` if every block is present; touches nothing otherwise.
+    fn copy_run(&self, entries: &[BlockIntegrity], block: usize, output: &mut [u8]) -> bool {
+        if self.keys.is_empty()
+            || self.block != block
+            || !entries.iter().all(|e| self.holds(e.physical_block as usize % self.keys.len(), e))
+        {
+            return false;
+        }
+        for (entry, target) in entries.iter().zip(output.chunks_exact_mut(block)) {
+            let at = entry.physical_block as usize % self.keys.len() * block;
+            target.copy_from_slice(&self.data[at..at + block]);
+        }
+        true
+    }
+
+    fn insert(&mut self, entry: &BlockIntegrity, plaintext: &[u8]) {
+        if self.keys.is_empty() {
+            let count = VERIFIED_CACHE_BYTES / plaintext.len();
+            // A machine too small for the cache simply runs without it.
+            if self.keys.try_reserve_exact(count).is_err() || self.data.try_reserve_exact(count * plaintext.len()).is_err() {
+                self.keys = Vec::new();
+                return;
+            }
+            self.block = plaintext.len();
+            // No block has this address, so an empty slot matches nothing.
+            self.keys.resize(count, (u64::MAX, 0, [0; 16]));
+            self.data.resize(count * plaintext.len(), 0);
+        }
+        let slot = entry.physical_block as usize % self.keys.len();
+        self.keys[slot] = (entry.physical_block, entry.transaction, entry.tag);
+        self.data[slot * self.block..(slot + 1) * self.block].copy_from_slice(plaintext);
+    }
+}
+
 #[derive(Debug, Clone)]
 struct FsNode {
     id: ObjectId,
@@ -223,6 +279,9 @@ pub struct ObjectFileSystem {
     directory: BTreeMap<(ObjectId, Vec<u8>), ObjectId>,
     allocator: ExtentAllocator,
     extent_references: BTreeMap<Extent, u32>,
+    verified: VerifiedCache,
+    /// Set while checking the volume: reads go to the device.
+    verify_media: bool,
 }
 
 impl ObjectFileSystem {
@@ -297,6 +356,8 @@ impl ObjectFileSystem {
             directory: BTreeMap::new(),
             allocator,
             extent_references: BTreeMap::new(),
+            verified: VerifiedCache::new(),
+            verify_media: false,
         };
         let root = FsNode {
             id: ObjectId::ROOT,
@@ -382,6 +443,8 @@ impl ObjectFileSystem {
             directory: BTreeMap::new(),
             allocator,
             extent_references: BTreeMap::new(),
+            verified: VerifiedCache::new(),
+            verify_media: false,
         };
         filesystem.replay_log()?;
         if !matches!(filesystem.nodes.get(&ObjectId::ROOT), Some(node) if node.kind == ObjectKind::Directory)
@@ -659,7 +722,7 @@ impl ObjectFileSystem {
         output: &mut [u8],
     ) -> Result<usize, FsError> {
         self.authorize(capabilities, access, Rights::from_bits(RIGHT_FS_READ))?;
-        let node = self.nodes.get(&id).cloned().ok_or(FsError::NotFound)?;
+        let node = self.nodes.get(&id).ok_or(FsError::NotFound)?;
         if node.kind != ObjectKind::File {
             return Err(FsError::NotFile);
         }
@@ -679,7 +742,9 @@ impl ObjectFileSystem {
         let entries = node
             .integrity
             .get(first_block..=last_block)
-            .ok_or(FsError::CorruptMetadata)?;
+            .ok_or(FsError::CorruptMetadata)?
+            .to_vec();
+        let entries = entries.as_slice();
         let mut plaintext = vec![0u8; entries.len() * block_size];
         self.open_blocks(entries, &mut plaintext)?;
         let skip = (offset - first_block as u64 * block_size as u64) as usize;
@@ -773,6 +838,14 @@ impl ObjectFileSystem {
         access: FsAccess,
     ) -> Result<FsCheck, FsError> {
         self.authorize(capabilities, access, Rights::from_bits(RIGHT_FS_READ | RIGHT_FS_ADMIN))?;
+        // The point is to read the medium, not our memory of it.
+        self.verify_media = true;
+        let report = self.check_objects();
+        self.verify_media = false;
+        report
+    }
+
+    fn check_objects(&mut self) -> Result<FsCheck, FsError> {
         let mut report = FsCheck::default();
         let ids: Vec<ObjectId> = self.nodes.keys().copied().collect();
         for id in ids {
@@ -1209,6 +1282,9 @@ impl ObjectFileSystem {
         output: &mut [u8],
     ) -> Result<(), FsError> {
         let block_size = self.device.geometry().logical_block_size as usize;
+        if !self.verify_media && self.verified.copy_run(integrity, block_size, output) {
+            return Ok(());
+        }
         let max_blocks = (self.device.geometry().max_transfer_blocks as usize).max(1);
         let batch_blocks = core::cmp::min(integrity.len(), max_blocks).max(1);
         let mut batch = vec![0u8; batch_blocks * block_size];
@@ -1237,6 +1313,7 @@ impl ObjectFileSystem {
                 if crc32c(destination) != entry.checksum {
                     return Err(FsError::CorruptMetadata);
                 }
+                self.verified.insert(entry, destination);
             }
             i += run;
         }
