@@ -361,16 +361,16 @@ static void draw(ui_app *a, ui_gfx *g) {
     if (show_side) {
         ui_fill(g, 0, body_y, side, body_h, K.surface);
         ui_fill(g, side - 1, body_y, 1, body_h, K.border);
-        static char home[160], docs[180], pics[180], vids[180];
+        static char home[160], docs[180], pics[180], agents[180];
         if (!home[0]) {
             emuru_strlcpy(home, ui_home(), sizeof(home));
             ui_home_path(docs, sizeof(docs), "Documents");
             ui_home_path(pics, sizeof(pics), "Pictures");
-            ui_home_path(vids, sizeof(vids), "Videos");
+            ui_home_path(agents, sizeof(agents), "agents");
         }
         const struct { const char *label, *path; uint32_t icon; } places[] = {
             { "Home", home, ICON_HOME }, { "Documents", docs, ICON_DOCUMENT },
-            { "Pictures", pics, ICON_IMAGE }, { "Videos", vids, ICON_MOVIE },
+            { "Pictures", pics, ICON_IMAGE }, { "Agents", agents, ICON_MEMORY },
             { "Data", "/data", ICON_STORAGE }, { "System", "/system", ICON_SETTINGS }, { "Apps", "/system/apps", ICON_APPS },
         };
         ui_text_box(g, K.small, (ui_rect){ 16, body_y + 8, side - 32, 24 }, 0, K.dim, "QUICK ACCESS");

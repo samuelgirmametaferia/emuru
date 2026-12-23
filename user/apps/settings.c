@@ -39,7 +39,7 @@ static rice_info rices[8];
 static int rice_count;
 
 static const char *page_names[PAGES] = { "System", "Personalization", "Input", "Users & Security", "Storage", "Apps", "About" };
-static const uint32_t page_icons[PAGES] = { ICON_DESKTOP, ICON_PALETTE, ICON_GAMES, ICON_LOCK, ICON_STORAGE, ICON_APPS, ICON_INFO };
+static const uint32_t page_icons[PAGES] = { ICON_DESKTOP, ICON_PALETTE, ICON_SPEED, ICON_LOCK, ICON_STORAGE, ICON_APPS, ICON_INFO };
 enum { P_SYSTEM, P_PERSONAL, P_INPUT, P_SECURITY, P_STORAGE, P_APPS, P_ABOUT };
 
 static desk_settings prefs;
@@ -144,11 +144,11 @@ static void page_system(ui_gfx *g, cursor *c, const emuru_system_info *si, const
 }
 
 static void page_personalization(ui_app *a, ui_gfx *g, cursor *c, float view_top, float view_h) {
-    heading(g, c, "Desktop rice");
+    heading(g, c, "Desktop");
     ui_text_box(g, K.small, (ui_rect){ c->x, c->y - 4, c->w, 20 }, 0, K.dim,
-                "A rice is a complete desktop: window manager, shell and theme.");
+                "Each is a complete program: window manager, shell and theme.");
     c->y += 24;
-    if (!rice_count) ui_text_box(g, K.body, (ui_rect){ c->x, c->y, c->w, 32 }, 0, K.dim, "No rices are installed.");
+    if (!rice_count) ui_text_box(g, K.body, (ui_rect){ c->x, c->y, c->w, 32 }, 0, K.dim, "No desktops are installed.");
     for (int i = 0; i < rice_count; ++i) {
         ui_rect r = { c->x, c->y, c->w, 80 };
         int chosen = !strcmp(current_rice, rices[i].name);
@@ -176,7 +176,7 @@ static void page_personalization(ui_app *a, ui_gfx *g, cursor *c, float view_top
         c->y += 88;
     }
     if (switching[0] && strcmp(switching, current_rice))
-        ui_text_box(g, K.small, (ui_rect){ c->x, c->y, c->w, 24 }, 0, K.dim, "The desktop restarts into the new rice in a moment.");
+        ui_text_box(g, K.small, (ui_rect){ c->x, c->y, c->w, 24 }, 0, K.dim, "The desktop restarts in a moment.");
     c->y += 32;
 }
 
@@ -219,8 +219,10 @@ static void page_personal_extra(ui_app *a, ui_gfx *g, cursor *c) {
     float tw = 176, th = 99, gap = 12;
     int cols = (int)((c->w + gap) / (tw + gap));
     if (cols < 1) cols = 1;
-    for (int i = -3; i < wall_count; ++i) {
-        int k = i + 3;
+    /* The live wallpapers are part of the extras image, like the others. */
+    int first = wall_count ? -3 : -1, live = wall_count > 0;
+    for (int n = first; n < wall_count; ++n) {
+        int i = live ? n : -3, k = n - first;
         ui_rect r = { c->x + (k % cols) * (tw + gap), c->y + (k / cols) * (th + 34), tw, th };
         char path[96] = "";
         if (i >= 0) snprintf(path, sizeof(path), "/system/assets/wall-%s.img", walls[i].name);
@@ -250,7 +252,7 @@ static void page_personal_extra(ui_app *a, ui_gfx *g, cursor *c) {
         ui_border(g, r.x - (chosen ? 3 : 1), r.y - (chosen ? 3 : 1), r.w + (chosen ? 6 : 2), r.h + (chosen ? 6 : 2),
                   chosen ? 3 : 1, chosen ? K.accent : over ? K.dim : K.border);
         char label[40];
-        snprintf(label, sizeof(label), "%s", i == -3 ? "Rice default" : i == -2 ? "Aurora (live)" : i == -1 ? "Galaxy (live)" : walls[i].name);
+        snprintf(label, sizeof(label), "%s", i == -3 ? "Desktop's own" : i == -2 ? "Aurora (live)" : i == -1 ? "Galaxy (live)" : walls[i].name);
         if (label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 32);
         ui_text_box(g, K.small, (ui_rect){ r.x, r.y + r.h + 4, r.w, 22 }, 1, chosen ? K.text : K.dim, label);
         if (over && a->mouse_pressed) {
@@ -258,7 +260,7 @@ static void page_personal_extra(ui_app *a, ui_gfx *g, cursor *c) {
             save_prefs();
         }
     }
-    c->y += ((wall_count + 2 + cols) / cols) * (th + 34) + 8;
+    c->y += ((wall_count - first + cols - 1) / cols) * (th + 34) + 8;
 
     heading(g, c, "Widgets");
     static const struct { const char *label, *hint; unsigned bit; } widgets[] = {

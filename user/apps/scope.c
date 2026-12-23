@@ -4,15 +4,16 @@
 #include <stdio.h>
 #include <string.h>
 #include <emuru/object.h>
-#include "../ui/ui.h"
+#include "kit.h"
 
-#define BG    0xff0a0c0fu
-#define PANEL 0xff12161au
-#define LINE  0xff262c33u
-#define TEXT  0xffe9e4d9u
-#define DIM   0xff8a929bu
-#define FAINT 0xff4a525au
-#define AMBER 0xffd8a658u
+/* Shades of the theme's own ink; only trouble gets a colour. */
+#define BG    K.bg
+#define PANEL K.surface
+#define LINE  K.border
+#define TEXT  K.text
+#define DIM   K.dim
+#define FAINT K.faint
+#define SHADE(t) kit_mix(K.text, K.bg, t)
 
 #define MAX_CPUS 8
 #define RECORDS 512
@@ -38,12 +39,12 @@ static const char *names[EVENT_MAX] = {
 };
 
 static uint32_t event_color(int e) {
-    if (e == 19 || e == 20 || e == 10) return 0xffd8a658;          /* interrupts */
-    if (e == 21 || e == 22) return 0xff5fb8a7;                      /* syscalls */
-    if (e == 14 || e == 15 || (e >= 23 && e <= 24)) return 0xff6f9be0;   /* scheduler */
-    if (e >= 25 && e <= 30) return 0xffd36fa8;                      /* gpu / compositor */
-    if (e == 16) return 0xffe06c5b;                                  /* deadline miss */
-    return 0xff8a929b;
+    if (e == 21 || e == 22) return SHADE(0);                /* system calls */
+    if (e == 14 || e == 15 || e == 23 || e == 24) return SHADE(0.25f);  /* scheduler */
+    if (e >= 25 && e <= 30) return SHADE(0.45f);            /* gpu, compositor */
+    if (e == 19 || e == 20 || e == 10) return SHADE(0.6f);  /* interrupts */
+    if (e == 16) return K.danger;                           /* deadline miss */
+    return SHADE(0.72f);
 }
 
 static void poll(void) {
@@ -62,9 +63,8 @@ static void poll(void) {
     }
 }
 
-static const struct { const char *name; uint32_t color; } legend[] = {
-    { "irq", 0xffd8a658 }, { "syscall", 0xff5fb8a7 }, { "sched", 0xff6f9be0 },
-    { "gpu", 0xffd36fa8 }, { "miss", 0xffe06c5b }, { "other", 0xff8a929b },
+static const struct { const char *name; int event; } legend[] = {
+    { "syscall", 21 }, { "sched", 14 }, { "gpu", 25 }, { "irq", 19 }, { "miss", 16 }, { "other", 1 },
 };
 
 static void format_time(char *out, size_t n, double us) {
@@ -86,16 +86,16 @@ static void draw(ui_app *a, ui_gfx *g) {
     float x = mx, y = 16, avail = W - 2 * mx;
     char line[128];
 
-    ui_text(g, f_big, x, y, TEXT, "scope");
-    float tw = ui_text_width(f_big, "scope");
+    ui_text(g, f_big, x, y, TEXT, "Scope");
+    float tw = ui_text_width(f_big, "Scope");
     ui_rect pause_r = { W - mx - 96, y, 96, 30 };
-    if (ui_button(a, g, 7, pause_r, paused ? "resume" : "pause", !paused)) paused = !paused;
+    if (kit_button(a, g, 7, pause_r, paused ? "Resume" : "Pause", KIT_BUTTON)) paused = !paused;
     const char *sub = paused ? "PAUSED \xc2\xb7 frozen capture" : "kernel trace \xc2\xb7 newest 512 events per cpu";
     float sw = ui_text_width(f_mono, sub);
     if (x + tw + 24 + sw < pause_r.x - 12)
-        ui_text(g, f_mono, x + tw + 24, y + 7, paused ? AMBER : DIM, sub);
+        ui_text(g, f_mono, x + tw + 24, y + 7, paused ? TEXT : DIM, sub);
     else if (paused)
-        ui_text(g, f_small, pause_r.x - 12 - ui_text_width(f_small, "PAUSED"), y + 9, AMBER, "PAUSED");
+        ui_text(g, f_small, pause_r.x - 12 - ui_text_width(f_small, "PAUSED"), y + 9, TEXT, "PAUSED");
     y += 44;
 
     /* Time window: newest record across all CPUs back to the newest first
@@ -118,7 +118,7 @@ static void draw(ui_app *a, ui_gfx *g) {
         for (int i = 0; i < 6; ++i) {
             float lw0 = ui_text_width(f_small, legend[i].name) + 26;
             if (lx0 > x && lx0 + lw0 > x + avail) { lx0 = x; ly += 18; }
-            ui_fill(g, lx0, ly + 3, 10, 10, legend[i].color);
+            ui_fill(g, lx0, ly + 3, 10, 10, event_color(legend[i].event));
             ui_text(g, f_small, lx0 + 16, ly, DIM, legend[i].name);
             lx0 += lw0 + 8;
         }
@@ -150,7 +150,7 @@ static void draw(ui_app *a, ui_gfx *g) {
             ui_text(g, f_small, x, ly + lane_h - 19, FAINT, line);
         }
         /* Faint vertical grid at quarters. */
-        for (int q = 1; q < 4; ++q) ui_fill(g, lx + lw * q / 4, ly + 1, 1, lane_h - 2, 0xff1a2026);
+        for (int q = 1; q < 4; ++q) ui_fill(g, lx + lw * q / 4, ly + 1, 1, lane_h - 2, kit_mix(K.border, K.bg, 0.6f));
         ui_clip_push(g, lx, ly, lw, lane_h);
         for (int i = 0; i < rec_count[c]; ++i) {
             if (rec[c][i].tsc < span_start) continue;
@@ -207,7 +207,7 @@ static void draw(ui_app *a, ui_gfx *g) {
     for (int c = 0; c < cpus; ++c)
         for (int i = 0; i < rec_count[c]; ++i)
             if (rec[c][i].tsc >= span_start && rec[c][i].event < EVENT_MAX) counts[rec[c][i].event]++;
-    ui_text(g, f_bold, x, y, AMBER, "EVENTS IN WINDOW");
+    ui_text(g, f_bold, x, y, TEXT, "EVENTS IN WINDOW");
     ui_fill(g, x, y + 24, avail, 1, LINE);
     y += 34;
     int max = 1, kinds = 0;
@@ -248,7 +248,7 @@ static void draw(ui_app *a, ui_gfx *g) {
 
 int main(void) {
     if (ui_app_init(&app, "Scope", 1000, 680, 560, 380, EMURU_WINDOW_RESIZABLE)) return 1;
-    ui_theme_remap(2);
+    kit_init();
     f_mono = ui_font_get("mono", 14);
     f_bold = ui_font_get("mono-bold", 14);
     f_small = ui_font_get("mono", 12);

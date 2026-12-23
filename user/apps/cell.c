@@ -107,8 +107,10 @@ static void refresh_agent(void) {
     }
     while (count--) {
         if (emuru_ark_simple(ARK_AGENT_SHOW, 0, names[count], "", reply, sizeof(reply)) < 0) continue;
-        const char *grant = strstr(reply, "publish " ARM_COMMAND);
+        /* At a line start: `asks=publish ...` is only a wish. */
+        const char *grant = strstr(reply, "\npublish " ARM_COMMAND);
         if (!grant) continue;
+        ++grant;
         char wanted[512];
         value_of(grant, "publish ", wanted, sizeof(wanted));
         numbers(wanted, "min=", agent.min, -1e9);

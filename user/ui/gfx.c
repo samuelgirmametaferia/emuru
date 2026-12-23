@@ -153,8 +153,15 @@ static void sdf(ui_gfx *g, float x, float y, float w, float h, float radius, flo
 }
 
 void ui_fill(ui_gfx *g, float x, float y, float w, float h, uint32_t c) { sdf(g, x, y, w, h, 0, 1, c, c); }
-void ui_round(ui_gfx *g, float x, float y, float w, float h, float r, uint32_t c) { sdf(g, x, y, w, h, r, 1, c, c); }
+/* A square theme is square everywhere, whatever radius an app has in mind. */
+static int square(void) { return ui_theme_get()->radius < 0.5f; }
+
+void ui_round(ui_gfx *g, float x, float y, float w, float h, float r, uint32_t c) {
+    if (square()) ui_fill(g, x, y, w, h, c);
+    else sdf(g, x, y, w, h, r, 1, c, c);
+}
 void ui_shadow(ui_gfx *g, float x, float y, float w, float h, float r, float blur, uint32_t c) {
+    if (square()) return;
     sdf(g, x, y, w, h, r + blur * 0.5f, blur, c, c);
 }
 void ui_gradient(ui_gfx *g, float x, float y, float w, float h, uint32_t top, uint32_t bottom) {
@@ -257,7 +264,7 @@ float ui_text_n(ui_gfx *g, const ui_font *font, float x, float y, uint32_t color
     while (s < end && *s) {
         uint32_t cp = ui_utf8_next(&s);
         const ui_glyph *gl = ui_font_glyph(font, cp);
-        if (!gl) { cp = '?'; gl = ui_font_glyph(font, cp); }
+        if (!gl) { cp = cp < 32 ? ' ' : '?'; gl = ui_font_glyph(font, cp); }
         if (!gl) continue;
         if (prev) x += ui_font_kerning(font, prev, cp);
         if (gl->w) sdf_quad(g, font, gl, x + gl->left, baseline - gl->top, color);

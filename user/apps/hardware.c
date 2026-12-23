@@ -3,16 +3,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <emuru/object.h>
-#include "../ui/ui.h"
+#include "kit.h"
 
-#define BG      0xff0d0f12u
-#define PANEL   0xff14181cu
-#define LINE    0xff2a2f36u
-#define TEXT    0xffe9e4d9u
-#define DIM     0xff8a929bu
-#define FAINT   0xff4a525au
-#define AMBER   0xffd8a658u
-#define TEAL    0xff5fb8a7u
+/* Shades of the theme's own ink; only trouble gets a colour. */
+#define BG    K.bg
+#define PANEL K.surface
+#define LINE  K.border
+#define TEXT  K.text
+#define DIM   K.dim
+#define FAINT K.faint
 
 static ui_app app;
 static ui_font *f_mono, *f_bold, *f_small, *f_big, *f_mid;
@@ -93,14 +92,14 @@ static void poll(void) {
 
 static float chip(ui_gfx *g, float x, float y, const char *label, int on) {
     float w = ui_text_width(f_small, label) + 16;
-    ui_fill(g, x, y, w, 22, on ? 0xff2a2418 : 0xff14181c);
-    ui_border(g, x, y, w, 22, 1, on ? AMBER : LINE);
-    ui_text_box(g, f_small, (ui_rect){ x, y, w, 22 }, 1, on ? AMBER : FAINT, label);
+    ui_fill(g, x, y, w, 22, on ? K.surface : K.bg);
+    ui_border(g, x, y, w, 22, 1, on ? DIM : LINE);
+    ui_text_box(g, f_small, (ui_rect){ x, y, w, 22 }, 1, on ? TEXT : FAINT, label);
     return w + 6;
 }
 
 static void section(ui_gfx *g, float x, float y, float w, const char *title) {
-    ui_text(g, f_bold, x, y, AMBER, title);
+    ui_text(g, f_bold, x, y, TEXT, title);
     ui_fill(g, x, y + 24, w, 1, LINE);
 }
 
@@ -186,7 +185,7 @@ static void draw(ui_app *a, ui_gfx *g) {
         snprintf(v3, sizeof(v3), "%llu rendered", (unsigned long long)sys.gpu_frames);
         const char *labels[4] = { "UPTIME", "PROCESSES", "CPUS", "GPU FRAMES" };
         const char *values[4] = { v0, v1, v2, v3 };
-        uint32_t colors[4] = { TEXT, TEXT, TEAL, AMBER };
+        uint32_t colors[4] = { TEXT, TEXT, TEXT, TEXT };
         for (int i = 0; i < 4; ++i) {
             float tx = x + (i % cols) * (tw + 10), ty = y + (i / cols) * 62;
             stat_tile(g, tx, ty, tw, labels[i], values[i], colors[i]);
@@ -204,7 +203,7 @@ static void draw(ui_app *a, ui_gfx *g) {
     uint64_t total = sys.memory_total >> 20, used = (sys.memory_total - sys.memory_free) >> 20;
     float frac = total ? (float)used / (float)total : 0;
     ui_fill(g, x, y, half, 14, PANEL);
-    ui_fill(g, x, y, half * frac, 14, AMBER);
+    ui_fill(g, x, y, half * frac, 14, TEXT);
     ui_border(g, x, y, half, 14, 1, LINE);
     snprintf(line, sizeof(line), "%llu MiB used of %llu MiB  \xc2\xb7  %llu MiB free",
              (unsigned long long)used, (unsigned long long)total, (unsigned long long)(sys.memory_free >> 20));
@@ -250,15 +249,15 @@ static void draw(ui_app *a, ui_gfx *g) {
     for (int i = 0; i < pci_count; ++i) {
         if (y > H - 24) break;
         const emuru_pci_info *p = &pci[i];
-        if (i % 2 == 0) ui_fill(g, x - 8, y - 3, avail + 16, 24, 0xff101317);
+        if (i % 2 == 0) ui_fill(g, x - 8, y - 3, avail + 16, 24, K.surface);
         snprintf(line, sizeof(line), "%02x:%02x.%u", p->bus, p->device, p->function);
-        ui_text(g, f_mono, c_addr, y, TEAL, line);
+        ui_text(g, f_mono, c_addr, y, TEXT, line);
         snprintf(line, sizeof(line), "%04x:%04x", p->vendor_id, p->device_id);
         ui_text(g, f_mono, c_id, y, TEXT, line);
         clipped(g, f_mono, c_vendor, y, c_class - c_vendor - 6, DIM, vendor_name(p->vendor_id));
         clipped(g, f_mono, c_class, y, (show_device ? c_dev : right) - c_class - 6, DIM, class_name(p));
         const char *v = p->vendor_id == 0x1af4 ? virtio_name(p->device_id) : 0;
-        if (v && show_device) clipped(g, f_mono, c_dev, y, right - c_dev, AMBER, v);
+        if (v && show_device) clipped(g, f_mono, c_dev, y, right - c_dev, TEXT, v);
         y += 24;
         shown++;
     }
@@ -271,7 +270,7 @@ static void draw(ui_app *a, ui_gfx *g) {
 
 int main(void) {
     if (ui_app_init(&app, "Hardware", 960, 640, 560, 400, EMURU_WINDOW_RESIZABLE)) return 1;
-    ui_theme_remap(2);
+    kit_init();
     f_mono = ui_font_get("mono", 14);
     f_bold = ui_font_get("mono-bold", 14);
     f_small = ui_font_get("mono", 12);

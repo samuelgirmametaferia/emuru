@@ -212,7 +212,7 @@ static void edit_in_paint(void) {
 
 static void draw(ui_app *a, ui_gfx *g) {
     float w = (float)a->width, h = (float)a->height;
-    ui_fill(g, 0, 0, w, h, K.dark ? 0xff0b0c0e : 0xff1b1d21);
+    ui_fill(g, 0, 0, w, h, K.dark ? 0xff0b0c0e : K.panel);
     ui_rect view = { 0, BAR_H, w, h - BAR_H - 28 };
 
     if (have_image) {
@@ -245,7 +245,7 @@ static void draw(ui_app *a, ui_gfx *g) {
                  (ui_rect){ dx, dy, dw, dh }, 0xffffffff);
         ui_clip_pop(g);
     } else {
-        ui_text_box(g, K.title, view, 1, 0xff9aa0a8, file_count ? "Cannot show this picture" : "No pictures yet");
+        ui_text_box(g, K.title, view, 1, K.dim, file_count ? "Cannot show this picture" : "No pictures yet");
     }
 
     /* Top bar */

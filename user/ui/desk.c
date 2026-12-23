@@ -588,7 +588,7 @@ enum {
     ID_REBOOT, ID_OFF, ID_SETTINGS, ID_CURSOR, ID_PAGE_WIDGETS, ID_PAGE_WALL, ID_PAGE_RICE, ID_PAGE_POWER, ID_WALL_LIVE, ID_WALL_AURORA,
     ID_END
 };
-static const char *rice_list[] = { "lupine", "harbor", "windows" };
+static const char *rice_list[] = { "ledger", "lupine", "harbor", "windows" };
 static char wall_names[16][64];
 static int wall_total;
 
@@ -598,6 +598,13 @@ static void scan_walls(void) {
     wall_total = 0;
     for (long i = 0; i < n && wall_total < 16; ++i)
         if (!strncmp(entries[i].name, "wall-", 5)) snprintf(wall_names[wall_total++], sizeof(wall_names[0]), "%s", entries[i].name);
+}
+
+static int rice_installed(const char *name) {
+    static emuru_entry entries[16];
+    long n = emuru_namespace_list(emuru_root_namespace(), "/system/rices", entries, 16);
+    for (long i = 0; i < n; ++i) if (!strcmp(entries[i].name, name)) return 1;
+    return 0;
 }
 
 static int app_index(const desk_app *apps, int n, const char *command) {
@@ -623,9 +630,11 @@ void desk_menu_page(desk_menu *m, int page, const desk_app *apps, int app_count,
     } else if (page == DESK_PAGE_WALLPAPER) {
         snprintf(m->title, sizeof(m->title), "Wallpaper");
         desk_menu_add(m, ID_WALL_OWN, rice->own_wallpaper, 0, 0)->checked = !s->wallpaper[0];
-        desk_menu_add(m, ID_WALL_LIVE, "Galaxy (live)", 0, 0)->checked = !strcmp(s->wallpaper, DESK_LIVE_GALAXY);
-        desk_menu_add(m, ID_WALL_AURORA, "Aurora (live)", 0, 0)->checked = !strcmp(s->wallpaper, DESK_LIVE_AURORA);
         scan_walls();
+        if (wall_total) {
+            desk_menu_add(m, ID_WALL_LIVE, "Galaxy (live)", 0, 0)->checked = !strcmp(s->wallpaper, DESK_LIVE_GALAXY);
+            desk_menu_add(m, ID_WALL_AURORA, "Aurora (live)", 0, 0)->checked = !strcmp(s->wallpaper, DESK_LIVE_AURORA);
+        }
         for (int i = 0; i < wall_total; ++i) {
             char label[48], path[96];
             snprintf(label, sizeof(label), "%.*s", (int)strlen(wall_names[i]) - 9, wall_names[i] + 5);
@@ -634,11 +643,11 @@ void desk_menu_page(desk_menu *m, int page, const desk_app *apps, int app_count,
             desk_menu_add(m, ID_WALL + i, label, 0, 0)->checked = !strcmp(path, s->wallpaper);
         }
     } else if (page == DESK_PAGE_RICE) {
-        snprintf(m->title, sizeof(m->title), "Desktop style (rice)");
-        static const char *labels[] = { "Lupine \xe2\x80\x94 tiling, dark", "Harbor \xe2\x80\x94 dock, light",
+        snprintf(m->title, sizeof(m->title), "Desktop");
+        static const char *labels[] = { "Ledger \xe2\x80\x94 tiling, paper", "Lupine \xe2\x80\x94 tiling, dark", "Harbor \xe2\x80\x94 dock, light",
                                         "Windows \xe2\x80\x94 taskbar" };
-        for (int i = 0; i < 3; ++i)
-            desk_menu_add(m, ID_RICE + i, labels[i], ICON_PALETTE, 0)->checked = !strcmp(rice_list[i], rice->rice);
+        for (int i = 0; i < 4; ++i)
+            if (rice_installed(rice_list[i])) desk_menu_add(m, ID_RICE + i, labels[i], ICON_PALETTE, 0)->checked = !strcmp(rice_list[i], rice->rice);
     } else if (page == DESK_PAGE_POWER) {
         snprintf(m->title, sizeof(m->title), "%s", desk_user());
         desk_menu_add(m, ID_LOCK, "Lock", ICON_LOCK, "super+l");
@@ -688,7 +697,7 @@ int desk_menu_act(int id, desk_settings *s, const desk_app *apps, int app_count,
         out->page = DESK_PAGE_WALLPAPER;
         return 1;
     }
-    if (id >= ID_RICE && id < ID_RICE + 3) {
+    if (id >= ID_RICE && id < ID_RICE + 4) {
         write_rice_request(rice_list[id - ID_RICE]);
         out->kind = DESK_ACT_MESSAGE;
         snprintf(out->text, sizeof(out->text), "Switching to %s\xe2\x80\xa6", rice_list[id - ID_RICE]);
@@ -741,7 +750,6 @@ int desk_lock_key(desk_lock *l, uint32_t code, uint32_t text) {
 void desk_lock_draw(ui_gfx *g, desk_lock *l, float w, float h, const desk_style *st, ui_font *clock_font,
                     uint64_t now_us) {
     ui_fill(g, 0, 0, w, h, st->bg | 0xff000000u);
-    ui_gradient(g, 0, h * 0.55f, w, h * 0.45f, 0x00000000u, 0x40000000u);
     time_t t = time(0);
     struct tm *tm = localtime(&t);
     char hm[16], date[48];
@@ -756,7 +764,7 @@ void desk_lock_draw(ui_gfx *g, desk_lock *l, float w, float h, const desk_style 
     float fx = (w - fw) / 2 + shake, fy = h * 0.58f;
     ui_icon(g, st->icons, ICON_PERSON, (ui_rect){ 0, fy - 74, w, 40 }, st->dim);
     ui_text_box(g, st->font, (ui_rect){ 0, fy - 36, w, 24 }, 1, st->text, desk_user());
-    ui_round(g, fx - 1, fy - 1, fw + 2, fh + 2, st->radius + 1, l->message[0] ? 0xffe06c5bu : st->accent);
+    ui_round(g, fx - 1, fy - 1, fw + 2, fh + 2, st->radius + 1, l->message[0] ? 0xffb3261eu : st->accent);
     ui_round(g, fx, fy, fw, fh, st->radius, st->bg);
     char dots[64] = "";
     size_t n = strlen(l->password);
@@ -764,8 +772,8 @@ void desk_lock_draw(ui_gfx *g, desk_lock *l, float w, float h, const desk_style 
     if (n) ui_text_box(g, st->font, (ui_rect){ fx + 14, fy, fw - 28, fh }, 0, st->text, dots);
     else ui_text_box(g, st->font, (ui_rect){ fx + 14, fy, fw - 28, fh }, 0, st->dim, "password");
     ui_icon(g, st->icons, ICON_LOCK, (ui_rect){ fx + fw - 34, fy, 24, fh }, st->dim);
-    if (l->message[0]) ui_text_box(g, st->small, (ui_rect){ 0, fy + fh + 10, w, 20 }, 1, 0xffe06c5bu, l->message);
-    else ui_text_box(g, st->small, (ui_rect){ 0, fy + fh + 10, w, 20 }, 1, st->dim, "checked by the ark broker  \xc2\xb7  Enter to unlock");
+    if (l->message[0]) ui_text_box(g, st->small, (ui_rect){ 0, fy + fh + 10, w, 20 }, 1, 0xffb3261eu, l->message);
+    else ui_text_box(g, st->small, (ui_rect){ 0, fy + fh + 10, w, 20 }, 1, st->dim, "Enter to unlock");
 }
 
 /* ---- session -------------------------------------------------------------- */

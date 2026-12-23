@@ -3,11 +3,12 @@
  * Emuru has no root user and no ambient privilege. Every process holds only
  * the capabilities it was handed at spawn, and anything privileged is a
  * request to the ark authority broker, which decides each one on its own
- * merits. The rule for acting on another process is containment: a process
- * may act on what it created, directly or transitively, and on nothing else.
+ * merits. The rule for ending another process is the session: a program may
+ * end programs of its own session and agents its session sponsors. Nobody
+ * may end pid 1.
  *
  * This app makes that model visible on one screen:
- *   - the live process tree, drawn as containment (who created whom);
+ *   - the live process tree, who created whom;
  *   - the broker's verdict for every process, asked of ark itself
  *     ("inspect process <pid>"), never inferred locally;
  *   - the capabilities this very app was granted;
@@ -195,7 +196,7 @@ static void spawn_worker(void) {
         /* Drop the direct control capability: ending it must go through ark. */
         if (p.control) { emuru_object_close(p.control); p.control = 0; }
         workers[nworkers++] = p;
-        snprintf(reply, sizeof(reply), "pid %lu started with zero grants; contained by pid %lu",
+        snprintf(reply, sizeof(reply), "pid %lu started with no grants, by pid %lu",
                  (unsigned long)p.pid, (unsigned long)self_pid);
         log_push("spawn /system/bin/sleep 3600", reply, 1);
         snprintf(decision, sizeof(decision), "%s", reply);
@@ -267,7 +268,7 @@ static uint32_t verdict_color(int v) {
     return v == V_SELF ? K.accent : v == V_CONTAINED ? K.ok : v == V_OUTSIDE ? K.danger : K.faint;
 }
 static const char *verdict_word(int v) {
-    return v == V_SELF ? "you" : v == V_CONTAINED ? "contained" : v == V_OUTSIDE ? "outside" : "unknown";
+    return v == V_SELF ? "you" : v == V_CONTAINED ? "may end" : v == V_OUTSIDE ? "refused" : "unknown";
 }
 
 /* ---- panels ------------------------------------------------------------------ */
@@ -277,7 +278,7 @@ static void draw_header(ui_gfx *g, float w) {
     ui_icon(g, K.icons_big, ICON_LOCK, (ui_rect){ KIT_PAD, 14, 28, 28 }, K.accent);
     ui_text(g, K.title, KIT_PAD + 36, 12, K.text, "Authority");
     kit_label(g, K.small, (ui_rect){ KIT_PAD + 36, 42, w - 2 * KIT_PAD - 300, 20 }, 0, K.dim,
-              "Who may act on whom. Every verdict below is the ark broker's own answer.");
+              "Which programs this app may end. Every answer below comes from the ark broker.");
     char facts[160], up[32];
     fmt_duration(sys.uptime_us, up, sizeof(up));
     if (have_cpu && cpu.tsc_mhz)
@@ -291,22 +292,22 @@ static void draw_header(ui_gfx *g, float w) {
 }
 
 static const char *const try_steps[3] = {
-    "Select desktop or init and press Terminate. Ark refuses: this app did not create them, and no process "
-    "anywhere holds a master key that could override that.",
+    "Select init and press Terminate. Ark refuses, and the refusal is recorded: nobody may end pid 1, and no "
+    "program holds a key that overrides that.",
     "Press Spawn child. Authority starts /system/bin/sleep with zero grants: no files, no GPU, no launcher, "
     "no ark. It appears under this app in the tree.",
-    "Select the child and press Terminate (or Delete). Ark approves, because this app contains it. The same "
-    "rule binds every process, AI agents and robot controllers included.",
+    "Select the child and press Terminate (or Delete). Ark approves: the child belongs to this session. "
+    "Another person's programs, and agents somebody else sponsors, would be refused.",
 };
 
 static void draw_tree(ui_app *a, ui_gfx *g, ui_rect area) {
     /* Column header */
     ui_fill(g, area.x, area.y, area.w, 30, K.surface);
     /* The long label shortens before it can run into the right-hand one. */
-    const char *verdict_head = "BROKER VERDICT";
+    const char *verdict_head = "ARK SAYS";
     float head_w = ui_text_width(K.small, verdict_head) + SCROLL_W + 24;
-    const char *tree = "CONTAINMENT TREE  (parent created child)";
-    if (ui_text_width(K.small, tree) > area.w - head_w - 12) tree = "CONTAINMENT TREE";
+    const char *tree = "PROCESSES  (parent started child)";
+    if (ui_text_width(K.small, tree) > area.w - head_w - 12) tree = "PROCESSES";
     if (ui_text_width(K.small, tree) > area.w - head_w - 12) tree = "TREE";
     ui_text_box(g, K.small, (ui_rect){ area.x + 12, area.y, area.w - head_w - 12, 30 }, 0, K.dim, tree);
     ui_text_box(g, K.small, (ui_rect){ area.x, area.y, area.w - SCROLL_W - 12, 30 }, 2, K.dim, verdict_head);
@@ -362,8 +363,7 @@ static void draw_tree(ui_app *a, ui_gfx *g, ui_rect area) {
         const char *word = verdict_word(verdict[i]);
         float pw = ui_text_width(K.small, word) + 20;
         ui_rect pill = { area.x + list_w - pw - 12, y + 6, pw, ROW_H - 12 };
-        ui_round(g, pill.x, pill.y, pill.w, pill.h, pill.h * 0.5f, UI_ALPHA(vc, 0x2c));
-        ui_text_box(g, K.small, pill, 1, vc, word);
+        ui_text_box(g, K.small, pill, 2, verdict[i] == V_OUTSIDE ? K.danger : K.dim, word);
     }
     ui_clip_pop(g);
     /* A guided experiment, when the tree leaves room for it. */
@@ -374,7 +374,7 @@ static void draw_tree(ui_app *a, ui_gfx *g, ui_rect area) {
         ui_rect c = { area.x + KIT_PAD, top + view - card_h - KIT_PAD, card_w, card_h };
         ui_round(g, c.x, c.y, c.w, c.h, 8, K.surface);
         ui_border(g, c.x, c.y, c.w, c.h, 1, K.border);
-        ui_text(g, K.bold, c.x + KIT_PAD, c.y + 14, K.text, "Try it: authority is containment, not rank");
+        ui_text(g, K.bold, c.x + KIT_PAD, c.y + 14, K.text, "Try it");
         float sy = c.y + 44;
         for (int k = 0; k < 3; ++k) {
             char n[4];
@@ -489,8 +489,8 @@ static void draw_side(ui_app *a, ui_gfx *g, ui_rect area) {
         y += 22;
         if (!log_count) {
             wrap(g, K.small, x, y, w, K.faint,
-                 "Select any process and press Terminate. Ark approves only processes this app contains; "
-                 "spawn a worker to see an approval.", 4);
+                 "Select any process and press Terminate. Ark answers, and "
+                 "the answer appears here.", 4);
         }
         ui_font *mono = ui_font_get("mono", 12);
         for (int k = log_count - 1; k >= 0 && y + 36 < bottom; --k) {
@@ -511,7 +511,7 @@ static void draw_footer(ui_gfx *g, float w, float h) {
     ui_fill(g, 0, h - FOOT_H, w, 1, K.border);
     float x = KIT_PAD;
     struct { int v; const char *t; } legend[] = {
-        { V_SELF, "this app" }, { V_CONTAINED, "contained: ark will approve" }, { V_OUTSIDE, "outside: ark will deny" },
+        { V_SELF, "this app" }, { V_CONTAINED, "ark lets this app end it" }, { V_OUTSIDE, "ark refuses" },
     };
     for (int i = 0; i < 3; ++i) {
         ui_circle(g, x + 5, h - FOOT_H / 2, 5, verdict_color(legend[i].v));
@@ -521,7 +521,7 @@ static void draw_footer(ui_gfx *g, float w, float h) {
         x += tw + 20;
     }
     kit_label(g, K.small, (ui_rect){ x, h - FOOT_H, w - x - KIT_PAD, FOOT_H }, 2, K.faint,
-              "No root. No ambient authority. A process may act only on what it created.");
+              "No root. A program may end its own session's programs and the agents it sponsors.");
 }
 
 static void draw(ui_app *a, ui_gfx *g) {

@@ -315,13 +315,13 @@ static void draw(ui_app *a, ui_gfx *g) {
             if (!strcmp(k, "<")) label = "\xe2\x8c\xab";
             if (!strcmp(k, "x")) label = "\xc3\x97";
             if (!strcmp(k, "/")) label = "\xc3\xb7";
-            if (!strcmp(k, "x2")) label = "x\xc2\xb2";
             if (!strcmp(k, "sqrt")) label = "\xe2\x88\x9a" "x";
             if (!strcmp(k, "-")) label = "\xe2\x88\x92";
             uint32_t tc = equal ? K.accent_text : K.text;
             ui_font *f = num ? f_num : f_op;
             /* Glyphs missing from the UI font fall back to ASCII. */
-            if (!ui_font_glyph(f, 0x232b) && !strcmp(k, "<")) label = "<-";
+            if (!ui_font_glyph(f, 0x232b) && !strcmp(k, "<")) label = "DEL";
+            if (!strcmp(k, "x2")) label = "x^2";
             if (!ui_font_glyph(f, 0x221a) && !strcmp(k, "sqrt")) label = "sqrt";
             if (!ui_font_glyph(f, 0x2212) && !strcmp(k, "-")) label = "-";
             ui_text_box(g, f, rc, 1, tc, label);
