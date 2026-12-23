@@ -490,55 +490,16 @@ build_project() {
       --output build/emuru-system.img \
       --size-mib "${EMURU_SYSTEM_DISK_MIB:-256}"
 
-    if ! command -v xorriso >/dev/null 2>&1; then
-        echo "xorriso not installed: skipping ISO (use 'run -img')."
-        echo "Successfully generated boot media, system.pkg, and the GPT NVMe system disk."
-        return 0
-    fi
-    echo "--- 5. Creating UEFI Bootable ISO ---"
-    # Keep enough headroom for release builds with debug information and the
-    # checked driver runtime. A fixed 2.88 MiB floppy image no longer fits the
-    # EFI executable, so use a no-emulation 16 MiB FAT image.
-    EFI_BOOT_MIB=$(( (PACKAGE_BYTES + BOOT_BYTES + 4 * 1024 * 1024 + 1024 * 1024 - 1) / (1024 * 1024) ))
-    if [ "$EFI_BOOT_MIB" -lt 16 ]; then EFI_BOOT_MIB=16; fi
-    if [ "$EFI_BOOT_MIB" -gt 31 ]; then
-        echo "Error: boot package plus /data exceeds the 31 MiB El Torito EFI limit." >&2
-        echo "Use shorter media, or keep large originals on a separate data disk." >&2
-        exit 1
-    fi
-    EFI_BOOT_KIB=$((EFI_BOOT_MIB * 1024))
-    dd if=/dev/zero of=build/efiboot.img bs=1024 count=$EFI_BOOT_KIB status=none
-
-    mformat -i build/efiboot.img ::
-
-    # Create EFI directory structure in the boot image
-    mmd -i build/efiboot.img ::/EFI
-    mmd -i build/efiboot.img ::/EFI/BOOT
-    mmd -i build/efiboot.img ::/EFI/EMURU
-
-    # Copy EFI executable to standard path
-    mcopy -i build/efiboot.img build/BOOTX64.EFI ::/EFI/BOOT/bootx64.efi
+    echo "--- 5. Creating the ISO (disc and USB) ---"
+    ESP_MIB=$(( (PACKAGE_BYTES + BOOT_BYTES + 3 * 1024 * 1024 - 1) / (1024 * 1024) + 1 ))
+    rm -f build/efiboot.img
+    dd if=/dev/zero of=build/efiboot.img bs=1M count=0 seek="$ESP_MIB" status=none
+    mformat -i build/efiboot.img -v EMURU ::
+    mmd -i build/efiboot.img ::/EFI ::/EFI/BOOT ::/EFI/EMURU
+    mcopy -i build/efiboot.img build/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
     mcopy -i build/efiboot.img build/system.pkg ::/EFI/EMURU/SYSTEM.PKG
-
-    # Create ISO staging directory
-    mkdir -p build/iso_root
-    cp build/efiboot.img build/iso_root/
-
-    BOOT_LOAD_SIZE=$((EFI_BOOT_KIB * 1024 / 512))
-
-    # Compile El Torito UEFI Hybrid ISO with embedded FAT boot image
-    xorriso -as mkisofs \
-      -R -J \
-      -V "EMURU" \
-      -no-emul-boot \
-      -boot-load-size "$BOOT_LOAD_SIZE" \
-      -eltorito-boot efiboot.img \
-      -eltorito-platform efi \
-      -o build/emuru.iso \
-      build/iso_root
-
-    # Clean up temporary files
-    rm -rf build/iso_root build/efiboot.img
+    python3 tools/make_iso.py --esp build/efiboot.img --output build/emuru.iso
+    rm -f build/efiboot.img
 
     echo "Successfully generated boot media, system.pkg, and the GPT NVMe system disk."
 

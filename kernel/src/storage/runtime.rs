@@ -17,7 +17,10 @@ use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-const ROOT_BLOCKS: u64 = 4096;
+/// The journal takes 16 MiB of any volume.
+const JOURNAL_BLOCKS: u64 = 4096;
+/// Room for a person's own files when the root lives in memory.
+const RAM_ROOT_SPARE_BYTES: u64 = 32 << 20;
 const ROOT_BLOCK_SIZE: u32 = 4096;
 const ROOT_CONTEXT: u64 = 0x524f_4f54_4653;
 const ROOT_PRINCIPAL_RAW: u64 = 0x5359_5354_454d_4653;
@@ -52,8 +55,11 @@ pub fn initialize_system(package_bytes: &[u8]) -> Result<(), &'static str> {
             initialize_on(device, package_bytes, "nvme/gpt")
         }
         Err(super::nvme::NvmeError::NotFound) => {
-            crate::serial_log!("rootfs: no NVMe controller; using explicit volatile RAM fallback");
-            let device = BlockDeviceObject::new_ram(ROOT_BLOCK_SIZE, ROOT_BLOCKS, false)
+            // A live disc: everything works, nothing outlasts the power.
+            let spare = package_bytes.len() as u64 + RAM_ROOT_SPARE_BYTES;
+            let blocks = JOURNAL_BLOCKS + spare.div_ceil(ROOT_BLOCK_SIZE as u64);
+            crate::serial_log!("rootfs: no NVMe drive; root is {} MiB of memory until power-off", blocks * 4096 >> 20);
+            let device = BlockDeviceObject::new_ram(ROOT_BLOCK_SIZE, blocks, false)
                 .map_err(|_| "rootfs: RAM fallback allocation")?;
             initialize_on(device, package_bytes, "ram-fallback")
         }
@@ -108,7 +114,7 @@ pub fn initialize_on(
             volume,
             *b"emuru-runtime-v1",
             FormatOptions {
-                journal_blocks: 4096,
+                journal_blocks: JOURNAL_BLOCKS,
                 encrypted: false,
                 max_name_bytes: 255,
             },

@@ -191,9 +191,7 @@ class Vm:
             "-vga", "none",
             "-drive", f"if=pflash,format=raw,readonly=on,file={os.path.join(ROOT, 'edk2-code.fd')}",
             "-drive", f"if=pflash,format=raw,file={vars_copy}",
-            "-drive", f"format=raw,file={os.path.join(ROOT, 'build/emuru.img')},snapshot=on",
-            "-drive", f"if=none,format=raw,id=emuru-nvme,file={os.path.join(ROOT, 'build/emuru-system.img')},snapshot=on",
-            "-device", "nvme,drive=emuru-nvme,serial=EMURU0001",
+            *self.boot_media(getattr(args, "iso", None)),
             "-device", f"{gpu},id=gpu0,edid=on,xres={WIDTH},yres={HEIGHT}",
             "-device", "virtio-tablet-pci",
             "-device", "virtio-keyboard-pci",
@@ -217,6 +215,19 @@ class Vm:
         self.process = subprocess.Popen(self.command, stdout=self.stderr, stderr=self.stderr)
         self.qmp = Qmp(self.qmp_path)
         self.x, self.y = WIDTH // 2, HEIGHT // 2
+
+    @staticmethod
+    def boot_media(iso):
+        """The build's own disks, or only the ISO, as a stranger would run it."""
+        image = os.path.join(ROOT, "build/emuru.iso")
+        if iso == "disc":
+            return ["-drive", f"media=cdrom,format=raw,readonly=on,file={image}"]
+        if iso == "usb":
+            return ["-drive", f"if=none,format=raw,id=stick,file={image},snapshot=on",
+                    "-device", "qemu-xhci", "-device", "usb-storage,drive=stick"]
+        return ["-drive", f"format=raw,file={os.path.join(ROOT, 'build/emuru.img')},snapshot=on",
+                "-drive", f"if=none,format=raw,id=emuru-nvme,file={os.path.join(ROOT, 'build/emuru-system.img')},snapshot=on",
+                "-device", "nvme,drive=emuru-nvme,serial=EMURU0001"]
 
     def serial(self):
         try:
@@ -358,6 +369,7 @@ def main():
     parser.add_argument("--nic", default="virtio", choices=["virtio", "e1000", "e1000e"])
     parser.add_argument("--forward", action="append", default=[], metavar="HOST:GUEST",
                         help="forward 127.0.0.1:HOST to a TCP port in the guest")
+    parser.add_argument("--iso", choices=["disc", "usb"], help="boot build/emuru.iso and nothing else")
     parser.add_argument("--serial", help="serial log path")
     parser.add_argument("--script", default="", help="action script")
     parser.add_argument("--keep", action="store_true", help="leave the VM running after the script")
