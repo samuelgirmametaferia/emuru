@@ -176,6 +176,11 @@ pub unsafe fn run_worker(cpu_id: u8) -> ! {
         if crate::display::run_present_worker_once(cpu_id as usize) {
             continue;
         }
+        // Interrupts stay off meanwhile: a reschedule abandons this frame,
+        // and with it any lock it held.
+        core::arch::asm!("cli", options(nomem, nostack));
+        crate::net::on_idle();
+        core::arch::asm!("sti", options(nomem, nostack));
         if crate::serial::drain(64) {
             continue;
         }

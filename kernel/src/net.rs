@@ -581,6 +581,15 @@ pub fn request_lease(patience_us: u64) {
     }
 }
 
+/// Finishes a lease the boot did not wait for, from a CPU with nothing to run:
+/// a link that is still negotiating may answer long before anybody opens a
+/// connection.
+pub fn on_idle() {
+    if DHCP_PENDING.load(Ordering::Acquire) {
+        poll_device();
+    }
+}
+
 fn dhcp_retry() {
     let now = crate::sleep::now_us();
     let last = DHCP_LAST_US.load(Ordering::Acquire);
