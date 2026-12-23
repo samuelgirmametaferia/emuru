@@ -4,13 +4,13 @@
 //! boot deterministic and avoids pretending interrupt routing is complete;
 //! the queue/register/DMA protocol is otherwise the real NVMe hardware path.
 
-use crate::scheduler::cycles_per_us;
-use crate::scheduler::executor::read_tsc;
 use crate::driver::pci;
 use crate::memory::{self, PhysAddr};
 use crate::objects::{
     BlockDeviceObject, BlockError, BlockGeometry, BlockTransport, ExternalBlockProvider,
 };
+use crate::scheduler::cycles_per_us;
+use crate::scheduler::executor::read_tsc;
 use alloc::boxed::Box;
 use core::arch::asm;
 use core::ptr::{read_volatile, write_volatile};
@@ -383,20 +383,14 @@ impl NvmeController {
         completion.prp1 = self.io.cq.physical();
         completion.cdw10 = ((self.io.depth as u32 - 1) << 16) | self.io.qid as u32;
         completion.cdw11 = 1; // physically contiguous, interrupt disabled
-        self.admin.submit(
-            self.mmio,
-            self.doorbell_stride,
-            completion,
-        )?;
+        self.admin
+            .submit(self.mmio, self.doorbell_stride, completion)?;
         let mut submission = NvmeCommand::new(ADMIN_CREATE_IO_SQ);
         submission.prp1 = self.io.sq.physical();
         submission.cdw10 = ((self.io.depth as u32 - 1) << 16) | self.io.qid as u32;
         submission.cdw11 = 1 | (self.io.qid as u32) << 16;
-        self.admin.submit(
-            self.mmio,
-            self.doorbell_stride,
-            submission,
-        )?;
+        self.admin
+            .submit(self.mmio, self.doorbell_stride, submission)?;
         Ok(())
     }
 
@@ -452,8 +446,7 @@ impl NvmeController {
         command.cdw10 = lba as u32;
         command.cdw11 = (lba >> 32) as u32;
         command.cdw12 = blocks as u32 - 1;
-        self.io
-            .submit(self.mmio, self.doorbell_stride, command)?;
+        self.io.submit(self.mmio, self.doorbell_stride, command)?;
         if !write {
             fence(Ordering::Acquire);
             core::ptr::copy_nonoverlapping(self.bounce.pointer, buffer, length);
@@ -464,8 +457,7 @@ impl NvmeController {
     unsafe fn flush(&mut self, namespace_id: u32) -> Result<(), NvmeError> {
         let mut command = NvmeCommand::new(NVM_FLUSH);
         command.nsid = namespace_id;
-        self.io
-            .submit(self.mmio, self.doorbell_stride, command)?;
+        self.io.submit(self.mmio, self.doorbell_stride, command)?;
         Ok(())
     }
 }
