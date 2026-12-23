@@ -10,3 +10,10 @@ recovery/
 
 shots/
 kernel/target/
+
+# Local files that are not part of Emuru
+/issue_scan.log
+/patched_boot.hdd
+/wfp_extractor_work/
+/.vscode/
+__pycache__/

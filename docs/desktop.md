@@ -1,55 +1,25 @@
-# Emuru desktop
+# The desktop
 
-> The desktop is a **rice** (see [rices.md](rices.md)). The default, **Lupine**,
-> is a tiling desktop with a status line, workspaces and a command palette; the
-> Windows-style desktop lives in the `windows-rice` repo.
+Boot goes straight to **Ledger** (`rices/ledger/desktop.c`), a tiling window manager and compositor in one program.
 
-Boot starts `/system/init`, which runs the chosen rice (the text console `/system/console` runs instead when no
-Rayleigh backend exists). The desktop owns the display; applications own
-windows.
+An empty workspace is a table: every running program, and which kinds of authority it holds, read twice a second from the kernel's capability tables. Beside it are the agents and the last things the kernel refused. Each title bar carries the same facts as a mode string:
 
-* **Compositor/WM** (`user/apps/desktop.c`) — Windows 10 look: taskbar, Start
-  menu with tiles and search, desktop icons, toasts, caption buttons, drag to
-  move, resize from any edge/corner, double-click-title maximise, snap to
-  screen edge, Alt+Tab, Alt+F4, Win+D/E/↑/↓, cursor shapes.
-* **Window protocol** (syscall 13, `libc/include/emuru/window.h`) — an app
-  creates a window, renders into a Rayleigh image, attaches it, presents, and
-  receives key/pointer/wheel/resize/close/focus events. Only the compositor
-  can list windows or inject events.
-* **Input** — PS/2 and virtio-input (absolute tablet = real mouse). Events are
-  evdev-coded with kernel-tracked modifiers.
-* **UI toolkit** — `user/ui/` (libui): GPU 2D renderer, glyph atlases baked
-  from Open Sans / JetBrains Mono / Material Symbols, immediate-mode widgets.
-
-## Apps (`user/apps/`)
-Harvard (3D crest, 4x SSAA, orbit/zoom) · Terminal (VT100/ANSI emulator running `/system/bin/sh`: VT colours,
-history, completion, pipes, redirection, real processes) · Notes · File
-Explorer · 3D Studio · Video · Calculator · Task Manager · Paint · Settings.
-
-## Running on Linux
+```text
+r-xa-nmg-     read, write, start programs, ark, trace, network, topics, gpu, input
 ```
-./x.sh build            # needs clang, lld, nightly Rust, python3, mtools
-./x.sh desktop          # GTK window, KVM, VirGL host GPU
-./x.sh desktop -sw      # virtio-gpu without 3D
-tools/emuru_vm.py --gl --headless --script "wait 8; shot out.png; ..."
-```
-`emuru_vm.py` drives keyboard/mouse over QMP and captures real frames, which
-is how every screenshot in `shots/` was produced.
 
-## libc
-`libc/` is an ISO C library plus Emuru's object API (`emuru/object.h`): files,
-namespaces, pipes and processes are typed capability objects, not POSIX file
-descriptors. `FILE*` streams wrap those objects.
+There is one rule about colour. Everything is ink on paper; red means refused, limited or revoked.
 
-## Bare-metal tools
+| | |
+|---|---|
+| Super | launch: type a name, Enter |
+| Super+Enter | terminal |
+| Super+1…9 | workspace |
+| Super+T | tile or float a window |
+| Super+Q | close |
+| Super+L | lock |
+| Ctrl+Shift+F12 | text console |
 
-* **Hardware** (`user/apps/hardware.c`): CPU identity (CPUID), TSC clock,
-  memory, GPU path and the full PCI inventory via `emuru_system_cpu/pci`.
-* **Scope** (`user/apps/scope.c`): per-CPU kernel trace rings
-  (`emuru_system_trace`) as a timeline with event counts.
+Desktops are replaceable programs ([rices.md](rices.md)). `EMURU_EXTRAS=1 ./x.sh build` adds the earlier ones, their wallpapers and a few showpiece apps.
 
-## Boot
-
-While the system package is installed the kernel animates a running wolf
-(`tools/bake_wolf.py` → `kernel/assets/wolf.txt`, drawn by `kernel/src/splash.rs`).
-Text everywhere is GPU signed-distance-field text (`tools/bake_sdf.py`).
+`tools/emuru_vm.py --gl --headless --script "serial rice=ledger;shot out.png"` drives the desktop for tests and takes every picture in these pages.

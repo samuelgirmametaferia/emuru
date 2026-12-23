@@ -1,0 +1,90 @@
+# Emuru
+
+An operating system for machines that act on the world, written from scratch. Its kernel decides, for every program and every AI agent, what it may read, run, connect to, **and how far and how fast it may move a robot**.
+
+![An agent asks for more. The desktop shows a person the one line it wants.](docs/screenshots/ask.png)
+
+An agent, connected over the network, is stacking blocks with this (simulated) arm. It was allowed to swing 0.6 radians, and one block sits outside that. It cannot reach it, whatever it sends: the limit is checked in the kernel, on every command. So it asks. The person sees the exact line of authority that would be added, and why. Only their answer changes anything.
+
+## The idea
+
+Today a robot's safety limits usually live in the same program that moves it, or in a node that has to be trusted to listen. When the program is a language model, neither is a comfortable place for them.
+
+Emuru puts them where the program cannot reach:
+
+| | |
+|---|---|
+| **An envelope, not a permission** | `publish /arm/cmd min=-0.6 max=0.6 rate=0.8 hz=100 lease=200` is a line in a text file. The kernel holds every command inside it: position, speed, command rate. |
+| **Silence means stop** | A command carries a lease. If the agent crashes, hangs, is revoked or loses its network, the kernel publishes the hold itself. |
+| **People outrank agents** | Touch a joint slider and the arm is yours at once. An agent can never take it back while you hold it. |
+| **No root** | No account can do everything. Authority is a list of specific grants, and the empty desktop *is* that list, read live from the kernel's tables. |
+| **Free where it counts** | Rights are checked when something is opened, then held by the page tables. A 1 MiB camera frame passes between two programs without a copy or a system call. |
+
+![Every running program, and the rights it holds, on an empty workspace](docs/screenshots/matrix.png)
+
+## Try it
+
+You need QEMU with KVM and a GPU for the path-traced view (`-sw` works without one).
+
+```bash
+./x.sh build        # clang, lld, nightly Rust, python3 with numpy and Pillow, mtools
+./x.sh desktop
+```
+
+`build/emuru.iso` boots by itself, as a disc or written to a USB stick, on 64-bit UEFI. With no NVMe drive it runs from memory and forgets everything at power-off.
+
+Then follow the [two-minute demonstration](docs/demo.md), or connect your own agent: `mcpd` speaks the Model Context Protocol, so any MCP client can drive the arm within its grant.
+
+## What is in it
+
+- **Kernel** (Rust, 47,000 lines): SMP scheduler, virtual memory, capabilities, a journaled checksummed object file system, TCP/IP, and drivers for NVMe, virtio and Intel gigabit Ethernet.
+- **Agents and topics**: [the robotics layer](docs/robotics.md). Zero-copy streams, leased actuator commands, sponsors, budgets, an audit log.
+- **Graphics**: Rayleigh, a small GPU API over VirGL, and a [path tracer](docs/path-tracer.md) that renders the robot from the state it publishes.
+- **Your own memory allocator**: fill in four functions, compile on the machine with the bundled C compiler, and `malloc` in your program is yours. It is checked and timed against the built-in ones. See [`data/allocator.c`](data/allocator.c).
+- **Userspace** (C): libc, shell, about forty tools, a tiling desktop and its apps.
+
+## Measured
+
+Same laptop (Core i7-8565U), KVM guest, 4 CPUs, old and new kernels run alternately, median of each run, averaged over two. `bench` inside Emuru reproduces the right-hand column.
+
+| | October kernel | Now | |
+|---|---:|---:|---:|
+| System call | 1,480 ns | 80 ns | 19x |
+| Checked call on a capability | 2,300 ns | 250 ns | 9x |
+| Read 4 KiB of a file | 36,500 ns | 950 ns | 38x |
+| Open a file | 9,000 ns | 1,900 ns | 5x |
+| Lateness of a timed sleep | 610 µs | 47 µs | 13x |
+| `malloc` and `free` | 50 ns | 50 ns | same |
+| Round trip between two processes over pipes | | 570 ns | |
+| Start a process and wait for it | | 730 µs | |
+
+The worst one per cent matters more to a robot than the middle: for a system call it went from 14 µs to 0.12 µs, for a timed sleep from 1.1 ms to 0.38 ms.
+
+Revoking an agent in the middle of a move published the arm's hold after 1 to 6 µs of kernel time in the runs recorded so far; the desktop prints the figure each time. These are virtual-machine numbers; a hard real-time claim would need measurements on bare metal, and there are none yet.
+
+## Checked
+
+| | |
+|---|---|
+| `./x.sh test` | the kernel suite, including a hostile ring-3 program that attacks the system call boundary |
+| `tools/test_agents.py --nic virtio` (or `e1000`, `e1000e`) | boots Emuru and tries, from outside, to get past an agent's grant: 24 claims |
+| `tools/stack_blocks.py` | the demonstration client. It is a fixed plan, not a language model |
+
+## What it is not, yet
+
+- The arm is simulated. The interface is a topic, so a driver for real servos would replace one program (`armd`), but that has not been done.
+- Tested in QEMU. Real computers will need more drivers, USB input first of all.
+- The MCP port has a bearer token and no TLS: keep it on a trusted link.
+- A drawing of the authority a program holds is not a proof that the kernel is correct.
+
+## Finding your way
+
+| | |
+|---|---|
+| `kernel/src/agent.rs`, `topic.rs`, `ark/` | who may do what; start here |
+| `user/bin/mcpd.c`, `armd.c` | the agent's door, and the arm |
+| `rices/ledger/` | the desktop |
+| `user/shaders/`, `user/ui/tracer.c` | the path tracer |
+| `docs/` | how each part works |
+
+`ports/tinycc` is Fabrice Bellard's TinyCC (LGPL) and `include/` holds EDK II headers (BSD-2-Clause-Patent). Fonts are under the SIL Open Font License. The sample video in `data/` is an excerpt of *Big Buck Bunny* (Blender Foundation, CC BY). All rights reserved.

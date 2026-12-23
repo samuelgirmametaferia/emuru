@@ -64,7 +64,7 @@ run_project() {
         QEMU_ARGS=(
           -machine q35
           -vga none
-          -accel tcg
+          -accel "$([ -w /dev/kvm ] && echo kvm || echo tcg)"
           -drive if=pflash,format=raw,readonly=on,file=edk2-code.fd
           -drive if=pflash,format=raw,file=edk2-vars.fd
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso")
@@ -513,7 +513,7 @@ elif [ "$1" = "run" ]; then
     run_project "$@"
 elif [ "$1" = "test" ]; then
     EMURU_BOOT_TESTS=1 build_project "$@"
-    run_project run -headless -img
+    EMURU_TIMEOUT="${EMURU_TIMEOUT:-90}" run_project run -headless -img
 elif [ "$1" = "perf" ]; then
     # Deterministic build -> SMP feature suite -> in-OS PERF_REPORT loop.
     # UTM/VirGL uses the same image through `./x.sh run -utm`.

@@ -10,6 +10,7 @@ evaluates each request against explicit policies. This page covers what exists t
 | Kind | Example | How it authenticates |
 |---|---|---|
 | system | `system`: init, services, the desktop before setup | boot, no password |
+| agent | `cell` | made by a sponsor from a grant file ([robotics.md](robotics.md)) |
 | human | `samuel` (the **owner**), `alice` | password (PBKDF2-HMAC-SHA-256, 600,000 iterations, random salt) |
 
 The principal database lives at `/system/ark/db`. No file capability can open,
@@ -90,9 +91,8 @@ administrative events. Only the owner may read it.
 
 ## Not done yet
 
-- Agents with sponsors and budgets.
 - Argon2id.
 - A recovery key.
-- A GUI elevation dialog and lock screen.
+- A GUI elevation dialog.
 - Revocation of already-open write handles when a guard is added.
 - A hash-chained on-disk audit log.

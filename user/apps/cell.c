@@ -368,16 +368,17 @@ static void view(ui_app *app, ui_gfx *g, float w, float h) {
     moved |= scene_look(&rays.world, &camera, 0.56 * fmax(1, 1.3 * (double)h / w), (double)w / h);
     /* After ~600 still frames the average no longer changes visibly. */
     if (moved || rays.still < 600 || memcmp(old, envelope, sizeof(old))) {
-        if (tracer_frame(&rays, moved)) { gpu = 0; return; }
-        average = average ? average * 0.95 + (double)app->frame_us / 1000 * 0.05 : (double)app->frame_us / 1000;
-        frame_ms = average;
-        /* Hold the frame rate by tracing fewer pixels, not by stuttering. */
+        /* Hold the frame rate by tracing fewer pixels, not by stuttering.
+         * Before the frame: a resize leaves the picture blank until it. */
         if (++since > 45 && rays.still < 8) {
             double next = average > 45 ? rays.fraction * 0.8 : average < 19 ? rays.fraction * 1.2 : rays.fraction;
             next = next < 0.3 ? 0.3 : next > 0.75 ? 0.75 : next;
             if (next != rays.fraction) tracer_resize(&rays, rays.width, rays.height, next);
             since = 0;
         }
+        if (tracer_frame(&rays, moved)) { gpu = 0; return; }
+        average = average ? average * 0.95 + (double)app->frame_us / 1000 * 0.05 : (double)app->frame_us / 1000;
+        frame_ms = average;
     }
     ui_image(g, rays.out.handle, (float)tw, (float)th, (ui_rect){ 0, 0, (float)tw, (float)th }, area, UI_WHITE);
 }

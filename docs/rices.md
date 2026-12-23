@@ -1,12 +1,14 @@
 # Rices: swappable desktops
 
 A **rice** is a complete desktop: window manager, shell chrome and theme,
-packaged as a directory. Emuru ships three:
+packaged as a directory. The default image ships `ledger`; the others come
+with `EMURU_EXTRAS=1`:
 
 | rice      | where                  | concept                                                 |
 |-----------|------------------------|---------------------------------------------------------|
-| `lupine`  | `rices/lupine/`        | default. Dark, keyboard-driven tiling: status line, workspaces, command palette, live kernel counters, halftone wolf on empty workspaces |
-| `windows` | `../windows-rice` repo | taskbar, Start menu and desktop icons (the original Emuru UI) |
+| `ledger`  | `rices/ledger/`        | default. Ink on paper, tiling; the empty workspace is the live authority table ([desktop.md](desktop.md)) |
+| `lupine`  | `rices/lupine/`        | Dark, keyboard-driven tiling: status line, workspaces, command palette, live kernel counters, halftone wolf on empty workspaces |
+| `windows` | `rices/windows/` | taskbar, Start menu and desktop icons (the original Emuru UI) |
 | `harbor`  | `rices/harbor/`        | light and calm: menu bar, centred dock, contour-line wallpaper |
 
 The compositor protocol, GPU path (Rayleigh) and every app are shared; a rice
@@ -28,7 +30,7 @@ my-rice/
 `bake.py` into `/system/rices/<name>/assets/`.
 
 `EMURU_RICE=<name>` picks the default (`/system/rice/default`, also copied to
-`/system/desktop` as a fallback). Default is `lupine`.
+`/system/desktop` as a fallback). Default is `ledger`.
 
 ## theme.ini
 
