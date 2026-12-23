@@ -402,7 +402,11 @@ unsafe fn raw_hex(value: u64) {
     let mut index = 0;
     while index < 16 {
         let nibble = ((value >> ((15 - index) * 4)) & 0xf) as u8;
-        digits[2 + index] = if nibble < 10 { b'0' + nibble } else { b'a' + nibble - 10 };
+        digits[2 + index] = if nibble < 10 {
+            b'0' + nibble
+        } else {
+            b'a' + nibble - 10
+        };
         index += 1;
     }
     crate::panic::serial_write_bytes(&digits);
@@ -488,7 +492,11 @@ pub unsafe extern "win64" fn common_exception_handler(context: *mut ExceptionCon
     core::arch::asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags));
     let nested = FAULT_REPORTING.swap(true, Ordering::AcqRel);
     raw_fault_line(
-        if nested { b"\n!!! NESTED KERNEL FAULT vector=" } else { b"\n!!! KERNEL FAULT vector=" },
+        if nested {
+            b"\n!!! NESTED KERNEL FAULT vector="
+        } else {
+            b"\n!!! KERNEL FAULT vector="
+        },
         vector,
         (*context).error_code,
         (*context).rip,
@@ -496,7 +504,8 @@ pub unsafe extern "win64" fn common_exception_handler(context: *mut ExceptionCon
         (*context).rsp,
     );
     if nested {
-        let _ = crate::panic::serial_write_bytes(b"!!! fault while reporting a fault: CPU halted\n");
+        let _ =
+            crate::panic::serial_write_bytes(b"!!! fault while reporting a fault: CPU halted\n");
         loop {
             core::arch::asm!("cli; hlt", options(nomem, nostack));
         }
@@ -629,7 +638,9 @@ pub fn init(hhdm_offset: u64, acpi_rsdp: u64) {
 #[no_mangle]
 pub unsafe extern "C" fn timer_handler_rust(ctx_ptr: *mut crate::objects::CpuContext) {
     let _trace = crate::trace::PairGuard::new(
-        crate::trace::Event::InterruptEnter, crate::trace::Event::InterruptExit, 32,
+        crate::trace::Event::InterruptEnter,
+        crate::trace::Event::InterruptExit,
+        32,
     );
     crate::scheduler::percpu::note_kernel_entry();
     apic::lapic_eoi();
@@ -689,7 +700,9 @@ pub unsafe extern "C" fn timer_handler_rust(ctx_ptr: *mut crate::objects::CpuCon
 #[no_mangle]
 pub unsafe extern "C" fn async_wake_handler_rust() {
     let _trace = crate::trace::PairGuard::new(
-        crate::trace::Event::InterruptEnter, crate::trace::Event::InterruptExit, 129,
+        crate::trace::Event::InterruptEnter,
+        crate::trace::Event::InterruptExit,
+        129,
     );
     apic::lapic_eoi();
 }
@@ -708,7 +721,9 @@ pub unsafe extern "C" fn tlb_shootdown_handler_rust() {
 #[no_mangle]
 pub unsafe extern "C" fn keyboard_handler_rust() {
     let _trace = crate::trace::PairGuard::new(
-        crate::trace::Event::InterruptEnter, crate::trace::Event::InterruptExit, 33,
+        crate::trace::Event::InterruptEnter,
+        crate::trace::Event::InterruptExit,
+        33,
     );
     let scancode: u8;
     core::arch::asm!("in al, 0x60", out("al") scancode, options(nomem, nostack));
@@ -731,7 +746,9 @@ pub unsafe extern "C" fn keyboard_handler_rust() {
 #[no_mangle]
 pub unsafe extern "C" fn driver_irq_handler_rust(vector: u64) {
     let _trace = crate::trace::PairGuard::new(
-        crate::trace::Event::InterruptEnter, crate::trace::Event::InterruptExit, vector,
+        crate::trace::Event::InterruptEnter,
+        crate::trace::Event::InterruptExit,
+        vector,
     );
     if vector < 256 {
         crate::driver::irq::signal(vector as u8);

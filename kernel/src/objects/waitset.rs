@@ -45,20 +45,22 @@ impl WaitSetObject {
         let sequence = self.sequence.fetch_add(1, Ordering::Release) + 1;
         let mut waiters = self.waiters.lock();
         while let Some(task) = unsafe { waiters.dequeue() } {
-            unsafe { crate::scheduler::wake_task(task); }
+            unsafe {
+                crate::scheduler::wake_task(task);
+            }
         }
         sequence
     }
 
-    pub unsafe fn park_current(
-        &self,
-        mask: u64,
-        ctx_ptr: *mut crate::objects::CpuContext,
-    ) -> bool {
+    pub unsafe fn park_current(&self, mask: u64, ctx_ptr: *mut crate::objects::CpuContext) -> bool {
         let cpu = crate::scheduler::percpu::cpu_id();
-        let Some(task) = crate::scheduler::percpu::current_task(cpu) else { return false; };
+        let Some(task) = crate::scheduler::percpu::current_task(cpu) else {
+            return false;
+        };
         let mut waiters = self.waiters.lock();
-        if self.poll(mask, false) != 0 { return false; }
+        if self.poll(mask, false) != 0 {
+            return false;
+        }
         (*ctx_ptr).rax = 0;
         waiters.enqueue(task);
         drop(waiters);

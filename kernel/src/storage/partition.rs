@@ -20,8 +20,7 @@ const MAX_EBR_CHAIN: usize = 256;
 /// On-disk byte order for Emuru's GPT filesystem type GUID
 /// `9b56f8e4-3f4c-4f37-9e82-8db7e390a9d1`.
 pub const EMURU_OBJECT_FS_TYPE_GUID: [u8; 16] = [
-    0xe4, 0xf8, 0x56, 0x9b, 0x4c, 0x3f, 0x37, 0x4f, 0x9e, 0x82, 0x8d, 0xb7, 0xe3, 0x90,
-    0xa9, 0xd1,
+    0xe4, 0xf8, 0x56, 0x9b, 0x4c, 0x3f, 0x37, 0x4f, 0x9e, 0x82, 0x8d, 0xb7, 0xe3, 0x90, 0xa9, 0xd1,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,8 +282,8 @@ fn discover_mbr(
     let mut partitions = Vec::new();
     let mut extended = None;
     for slot in 0..4 {
-        let entry = &first
-            [MBR_ENTRY_OFFSET + slot * MBR_ENTRY_SIZE..MBR_ENTRY_OFFSET + (slot + 1) * MBR_ENTRY_SIZE];
+        let entry = &first[MBR_ENTRY_OFFSET + slot * MBR_ENTRY_SIZE
+            ..MBR_ENTRY_OFFSET + (slot + 1) * MBR_ENTRY_SIZE];
         let kind = entry[4];
         let start = le_u32(entry, 8)? as u64;
         let count = le_u32(entry, 12)? as u64;
@@ -334,7 +333,9 @@ fn discover_mbr(
                     .checked_add(relative)
                     .ok_or(PartitionError::CorruptTable)?;
                 if start < extended_base
-                    || start.checked_add(count).is_none_or(|end| end > extended_end)
+                    || start
+                        .checked_add(count)
+                        .is_none_or(|end| end > extended_end)
                 {
                     return Err(PartitionError::CorruptTable);
                 }
@@ -347,8 +348,8 @@ fn discover_mbr(
                     block_count,
                 )?;
             }
-            let link = &ebr[MBR_ENTRY_OFFSET + MBR_ENTRY_SIZE
-                ..MBR_ENTRY_OFFSET + 2 * MBR_ENTRY_SIZE];
+            let link =
+                &ebr[MBR_ENTRY_OFFSET + MBR_ENTRY_SIZE..MBR_ENTRY_OFFSET + 2 * MBR_ENTRY_SIZE];
             if link[4] == 0 || le_u32(link, 12)? == 0 {
                 break;
             }
@@ -464,4 +465,3 @@ fn crc32_ieee(bytes: &[u8]) -> u32 {
     }
     !crc
 }
-

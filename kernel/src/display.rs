@@ -178,55 +178,59 @@ impl GlyphRunAtlas {
         let mut rows = Vec::new();
         rows.reserve_exact(FONT_COVERAGE.len());
         for (face, glyphs) in FONT_COVERAGE.iter().enumerate() {
-          rows.push(vec![[GlyphCoverageRow::default(); TERMINAL_FONT_HEIGHT]; 256]);
-          for (glyph, bitmap) in glyphs.iter().enumerate() {
-            for (row_index, encoded) in bitmap.iter().copied().enumerate() {
-              for level in 1..=3u32 {
-                let mut x = 0usize;
-                let mut run_count = 0usize;
-                while x < TERMINAL_FONT_WIDTH {
-                    let coverage = (encoded >> ((15 - x) * 2)) & 3;
-                    if coverage != level {
-                        x += 1;
-                        continue;
+            rows.push(vec![
+                [GlyphCoverageRow::default(); TERMINAL_FONT_HEIGHT];
+                256
+            ]);
+            for (glyph, bitmap) in glyphs.iter().enumerate() {
+                for (row_index, encoded) in bitmap.iter().copied().enumerate() {
+                    for level in 1..=3u32 {
+                        let mut x = 0usize;
+                        let mut run_count = 0usize;
+                        while x < TERMINAL_FONT_WIDTH {
+                            let coverage = (encoded >> ((15 - x) * 2)) & 3;
+                            if coverage != level {
+                                x += 1;
+                                continue;
+                            }
+                            let start = x;
+                            while x < TERMINAL_FONT_WIDTH
+                                && ((encoded >> ((15 - x) * 2)) & 3) == level
+                            {
+                                x += 1;
+                            }
+                            let runs = &mut rows[face][glyph][row_index].levels[level as usize - 1];
+                            runs.starts[run_count] = start as u8;
+                            runs.lengths[run_count] = (x - start) as u8;
+                            run_count += 1;
+                        }
+                        rows[face][glyph][row_index].levels[level as usize - 1].count =
+                            run_count as u8;
                     }
-                    let start = x;
-                    while x < TERMINAL_FONT_WIDTH
-                        && ((encoded >> ((15 - x) * 2)) & 3) == level
-                    {
-                        x += 1;
-                    }
-                    let runs = &mut rows[face][glyph][row_index].levels[level as usize - 1];
-                    runs.starts[run_count] = start as u8;
-                    runs.lengths[run_count] = (x - start) as u8;
-                    run_count += 1;
                 }
-                rows[face][glyph][row_index].levels[level as usize - 1].count = run_count as u8;
-              }
             }
-          }
         }
         Self { rows }
     }
 
     fn matches_font(&self) -> bool {
         for (face, glyphs) in FONT_COVERAGE.iter().enumerate() {
-          for (glyph, bitmap) in glyphs.iter().enumerate() {
-            for (row_index, expected) in bitmap.iter().copied().enumerate() {
-                let row = self.rows[face][glyph][row_index];
-                let mut reconstructed = 0u32;
-                for (level, runs) in row.levels.iter().enumerate() {
-                  for run in 0..runs.count as usize {
-                    for x in runs.starts[run]..runs.starts[run] + runs.lengths[run] {
-                        reconstructed |= (level as u32 + 1) << ((15 - x) * 2);
+            for (glyph, bitmap) in glyphs.iter().enumerate() {
+                for (row_index, expected) in bitmap.iter().copied().enumerate() {
+                    let row = self.rows[face][glyph][row_index];
+                    let mut reconstructed = 0u32;
+                    for (level, runs) in row.levels.iter().enumerate() {
+                        for run in 0..runs.count as usize {
+                            for x in runs.starts[run]..runs.starts[run] + runs.lengths[run] {
+                                reconstructed |= (level as u32 + 1) << ((15 - x) * 2);
+                            }
+                        }
                     }
-                  }
-                }
-                if reconstructed != expected {
-                    return false;
+                    if reconstructed != expected {
+                        return false;
+                    }
                 }
             }
-          }
         }
         true
     }
@@ -474,8 +478,7 @@ pub fn wake_deferred_presenter() {
 
 pub fn deferred_presenter_cpu() -> Option<usize> {
     let cpu = PRESENT_WORKER_CPU.load(Ordering::Acquire) as usize;
-    (PRESENT_WORKER_STARTED.load(Ordering::Acquire)
-        && cpu < crate::scheduler::percpu::MAX_CPUS)
+    (PRESENT_WORKER_STARTED.load(Ordering::Acquire) && cpu < crate::scheduler::percpu::MAX_CPUS)
         .then_some(cpu)
 }
 
@@ -580,8 +583,7 @@ pub fn run_present_worker_once(cpu: usize) -> bool {
 }
 
 pub fn presentation_work_pending(cpu: usize) -> bool {
-    PRESENT_WORKER_CPU.load(Ordering::Acquire) == cpu as u64
-        && !PRESENT_QUEUE.lock().is_empty()
+    PRESENT_WORKER_CPU.load(Ordering::Acquire) == cpu as u64 && !PRESENT_QUEUE.lock().is_empty()
 }
 
 pub fn presentation_queue_stats() -> PresentationQueueStats {
@@ -599,9 +601,8 @@ pub fn presentation_queue_stats() -> PresentationQueueStats {
 }
 
 pub fn wait_for_frame(frame_id: u64, timeout_us: u64) -> bool {
-    let deadline = crate::scheduler::executor::read_tsc().saturating_add(
-        timeout_us.saturating_mul(crate::scheduler::cycles_per_us()),
-    );
+    let deadline = crate::scheduler::executor::read_tsc()
+        .saturating_add(timeout_us.saturating_mul(crate::scheduler::cycles_per_us()));
     while crate::scheduler::executor::read_tsc() < deadline {
         if LAST_COMPLETED_FRAME_ID.load(Ordering::Acquire) >= frame_id {
             return true;
@@ -616,9 +617,8 @@ pub fn wait_for_frame(frame_id: u64, timeout_us: u64) -> bool {
 }
 
 pub fn wait_for_completion(minimum_completed: u64, timeout_us: u64) -> bool {
-    let deadline = crate::scheduler::executor::read_tsc().saturating_add(
-        timeout_us.saturating_mul(crate::scheduler::cycles_per_us()),
-    );
+    let deadline = crate::scheduler::executor::read_tsc()
+        .saturating_add(timeout_us.saturating_mul(crate::scheduler::cycles_per_us()));
     while crate::scheduler::executor::read_tsc() < deadline {
         if COMPLETED_FRAMES.load(Ordering::Acquire) >= minimum_completed {
             return true;
@@ -778,7 +778,9 @@ impl SoftwareGpuBackend {
         let mut fills = Vec::new();
         let mut push = |x: i32, y: i32, w: u32, h: u32, color: u32| -> Option<()> {
             let rect = self.clip_rect(x, y, w, h)?;
-            if fills.len() == MAX_GPU_FILLS { return None; }
+            if fills.len() == MAX_GPU_FILLS {
+                return None;
+            }
             fills.push(VirtioGpuFill {
                 rect: VirtioGpuRect {
                     x: rect.x as u32,
@@ -819,8 +821,10 @@ impl SoftwareGpuBackend {
                 }
                 OP_ROUNDED_RECT => {
                     let rect = self.clip_rect(command.x, command.y, command.w, command.h)?;
-                    let radius = min(command.radius as usize,
-                                     min(command.w as usize, command.h as usize) / 2);
+                    let radius = min(
+                        command.radius as usize,
+                        min(command.w as usize, command.h as usize) / 2,
+                    );
                     if radius == 0 {
                         push(command.x, command.y, command.w, command.h, command.color0)?;
                     } else {
@@ -831,14 +835,20 @@ impl SoftwareGpuBackend {
                             for px in rect.x..rect.right() {
                                 let local_x = px as i64 - command.x as i64;
                                 let local_y = py as i64 - command.y as i64;
-                                let corner_x = if local_x < radius as i64 { radius as i64 - 1 }
-                                    else if local_x >= command.w as i64 - radius as i64 {
-                                        command.w as i64 - radius as i64
-                                    } else { local_x };
-                                let corner_y = if local_y < radius as i64 { radius as i64 - 1 }
-                                    else if local_y >= command.h as i64 - radius as i64 {
-                                        command.h as i64 - radius as i64
-                                    } else { local_y };
+                                let corner_x = if local_x < radius as i64 {
+                                    radius as i64 - 1
+                                } else if local_x >= command.w as i64 - radius as i64 {
+                                    command.w as i64 - radius as i64
+                                } else {
+                                    local_x
+                                };
+                                let corner_y = if local_y < radius as i64 {
+                                    radius as i64 - 1
+                                } else if local_y >= command.h as i64 - radius as i64 {
+                                    command.h as i64 - radius as i64
+                                } else {
+                                    local_y
+                                };
                                 let dx = local_x - corner_x;
                                 let dy = local_y - corner_y;
                                 if dx == 0 || dy == 0 || dx * dx + dy * dy <= radius_sq {
@@ -847,21 +857,36 @@ impl SoftwareGpuBackend {
                                 }
                             }
                             if let Some(first) = first {
-                                push(first as i32, py as i32, (last - first) as u32, 1,
-                                     command.color0)?;
+                                push(
+                                    first as i32,
+                                    py as i32,
+                                    (last - first) as u32,
+                                    1,
+                                    command.color0,
+                                )?;
                             }
                         }
                     }
                 }
                 OP_STROKE_RECT => {
-                    let thickness = min(max(1, command.scale as u32),
-                                        min(command.w, command.h) / 2);
+                    let thickness =
+                        min(max(1, command.scale as u32), min(command.w, command.h) / 2);
                     push(command.x, command.y, command.w, thickness, command.color0)?;
-                    push(command.x, command.y + command.h as i32 - thickness as i32,
-                         command.w, thickness, command.color0)?;
+                    push(
+                        command.x,
+                        command.y + command.h as i32 - thickness as i32,
+                        command.w,
+                        thickness,
+                        command.color0,
+                    )?;
                     push(command.x, command.y, thickness, command.h, command.color0)?;
-                    push(command.x + command.w as i32 - thickness as i32, command.y,
-                         thickness, command.h, command.color0)?;
+                    push(
+                        command.x + command.w as i32 - thickness as i32,
+                        command.y,
+                        thickness,
+                        command.h,
+                        command.color0,
+                    )?;
                 }
                 OP_TEXT => {
                     let start = command.payload_offset as usize;
@@ -879,20 +904,29 @@ impl SoftwareGpuBackend {
                             continue;
                         }
                         if command.flags & TEXT_TRANSPARENT == 0 {
-                            push(cursor_x, cursor_y, char_w as u32, char_h as u32,
-                                 command.color1)?;
+                            push(
+                                cursor_x,
+                                cursor_y,
+                                char_w as u32,
+                                char_h as u32,
+                                command.color1,
+                            )?;
                         }
                         for source_y in 0..TERMINAL_FONT_HEIGHT {
-                            let row = self.glyph_atlas.rows[command.font as usize]
-                                [byte as usize][source_y];
+                            let row = self.glyph_atlas.rows[command.font as usize][byte as usize]
+                                [source_y];
                             for level in 0..3 {
                                 let runs = row.levels[level];
                                 for run in 0..runs.count as usize {
                                     let x = cursor_x + runs.starts[run] as i32 * scale as i32;
                                     let width = runs.lengths[run] as usize * scale;
-                                    push(x, cursor_y + (source_y * scale) as i32,
-                                         width as u32, scale as u32,
-                                         gpu_glyph_color(command.color0, level))?;
+                                    push(
+                                        x,
+                                        cursor_y + (source_y * scale) as i32,
+                                        width as u32,
+                                        scale as u32,
+                                        gpu_glyph_color(command.color0, level),
+                                    )?;
                                 }
                             }
                         }
@@ -1023,13 +1057,7 @@ impl SoftwareGpuBackend {
         self.full_damage = true;
         self.damage_count = 0;
         if accelerated
-            && crate::driver::svga::fill_rect(
-                0,
-                0,
-                self.object.width,
-                self.object.height,
-                color,
-            )
+            && crate::driver::svga::fill_rect(0, 0, self.object.width, self.object.height, color)
         {
             self.firmware_full_damage = false;
             self.firmware_damage_count = 0;
@@ -1177,7 +1205,9 @@ impl SoftwareGpuBackend {
                             let left = start.max(0) as usize;
                             let right = end.min(screen_w as i32).max(0) as usize;
                             if left < right {
-                                for pixel in &mut self.backbuffer[row_start + left..row_start + right] {
+                                for pixel in
+                                    &mut self.backbuffer[row_start + left..row_start + right]
+                                {
                                     *pixel = blend_rgb(*pixel, foreground, alpha);
                                 }
                             }
@@ -1206,7 +1236,12 @@ impl SoftwareGpuBackend {
     fn present(&mut self) {
         let (width, height) = self.dimensions();
         if self.full_damage {
-            self.compose_rect(Rect { x: 0, y: 0, w: width, h: height });
+            self.compose_rect(Rect {
+                x: 0,
+                y: 0,
+                w: width,
+                h: height,
+            });
         } else {
             for index in 0..self.damage_count {
                 self.compose_rect(self.damage[index]);
@@ -1495,7 +1530,12 @@ pub fn splash_paint(full: bool, paint: impl FnOnce(&mut [u32], usize, usize) -> 
         backend.full_damage = true;
         backend.firmware_full_damage = true;
     } else {
-        let rect = Rect { x: 0, y: top, w: width, h: bottom.saturating_sub(top) };
+        let rect = Rect {
+            x: 0,
+            y: top,
+            w: width,
+            h: bottom.saturating_sub(top),
+        };
         backend.damage(rect);
     }
     backend.present();

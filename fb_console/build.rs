@@ -24,7 +24,9 @@ fn main() {
             let top = 25isize - metrics.height as isize - metrics.ymin as isize;
             for source_y in 0..metrics.height {
                 let destination_y = top + source_y as isize;
-                if !(0..32).contains(&destination_y) { continue; }
+                if !(0..32).contains(&destination_y) {
+                    continue;
+                }
                 for source_x in 0..metrics.width {
                     let destination_x = left + source_x as isize;
                     if (0..16).contains(&destination_x) {
@@ -56,7 +58,9 @@ fn main() {
         for glyph in face {
             output.push_str("    [");
             for (index, byte) in glyph.iter().enumerate() {
-                if index != 0 { output.push_str(", "); }
+                if index != 0 {
+                    output.push_str(", ");
+                }
                 output.push_str(&format!("0x{byte:04x}"));
             }
             output.push_str("],\n");
@@ -70,7 +74,9 @@ fn main() {
         for glyph in face {
             output.push_str("    [");
             for (index, row) in glyph.iter().enumerate() {
-                if index != 0 { output.push_str(", "); }
+                if index != 0 {
+                    output.push_str(", ");
+                }
                 output.push_str(&format!("0x{row:08x}"));
             }
             output.push_str("],\n");
@@ -78,7 +84,7 @@ fn main() {
         output.push_str("  ],\n");
     }
     output.push_str("];\n");
-    let destination = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"))
-        .join("terminal_fonts.rs");
+    let destination =
+        PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("terminal_fonts.rs");
     fs::write(destination, output).expect("write generated Space Mono atlases");
 }

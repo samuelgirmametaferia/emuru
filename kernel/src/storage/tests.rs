@@ -192,13 +192,8 @@ pub unsafe fn run() {
     partition_tests();
     crate::serial_log!("storage self-tests: partition suite PASS");
     assert!(super::runtime::open("/system/console", false, false, true).is_err());
-    let user_file = super::runtime::open(
-        "/home/system/storage-authority-test",
-        true,
-        false,
-        true,
-    )
-    .unwrap();
+    let user_file =
+        super::runtime::open("/home/system/storage-authority-test", true, false, true).unwrap();
     super::runtime::write_at(user_file, 0, b"user-owned").unwrap();
     let mut authority_readback = [0u8; 10];
     assert_eq!(
@@ -470,15 +465,21 @@ pub unsafe fn run() {
         .create(&capabilities, full, models, b"append.log", ObjectKind::File)
         .unwrap();
     let mut model: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
-    let mut put = |fs: &mut ObjectFileSystem, model: &mut alloc::vec::Vec<u8>, offset: usize, bytes: &[u8]| {
-        fs.write_file_range(&capabilities, full, log, offset as u64, bytes).unwrap();
+    let mut put = |fs: &mut ObjectFileSystem,
+                   model: &mut alloc::vec::Vec<u8>,
+                   offset: usize,
+                   bytes: &[u8]| {
+        fs.write_file_range(&capabilities, full, log, offset as u64, bytes)
+            .unwrap();
         if model.len() < offset + bytes.len() {
             model.resize(offset + bytes.len(), 0);
         }
         model[offset..offset + bytes.len()].copy_from_slice(bytes);
     };
     for round in 0..40usize {
-        let chunk: alloc::vec::Vec<u8> = (0..(97 + round * 31)).map(|i| (i * 7 + round) as u8).collect();
+        let chunk: alloc::vec::Vec<u8> = (0..(97 + round * 31))
+            .map(|i| (i * 7 + round) as u8)
+            .collect();
         let at = model.len();
         put(&mut filesystem, &mut model, at, &chunk);
     }
@@ -486,15 +487,26 @@ pub unsafe fn run() {
     put(&mut filesystem, &mut model, 5, b"head");
     let past = model.len() + 5000;
     put(&mut filesystem, &mut model, past, b"after a gap");
-    assert_eq!(filesystem.read_file(&capabilities, read, log).unwrap(), model);
+    assert_eq!(
+        filesystem.read_file(&capabilities, read, log).unwrap(),
+        model
+    );
     // A reflink clone shares extents: the ranged write must not disturb it.
     let log_clone = filesystem
         .clone_file(&capabilities, full, log, models, b"append.snapshot")
         .unwrap();
     let frozen = model.clone();
     put(&mut filesystem, &mut model, 700, b"changed after clone");
-    assert_eq!(filesystem.read_file(&capabilities, read, log_clone).unwrap(), frozen);
-    assert_eq!(filesystem.read_file(&capabilities, read, log).unwrap(), model);
+    assert_eq!(
+        filesystem
+            .read_file(&capabilities, read, log_clone)
+            .unwrap(),
+        frozen
+    );
+    assert_eq!(
+        filesystem.read_file(&capabilities, read, log).unwrap(),
+        model
+    );
     let log_model = model;
 
     let transaction_before_batch = filesystem.stats().transaction;
@@ -552,8 +564,14 @@ pub unsafe fn run() {
     let mut mounted = ObjectFileSystem::mount(device, volume_handle, crypto, 255).unwrap();
     assert_eq!(mounted.stats().transaction, before.transaction);
     assert_eq!(mounted.read_file(&capabilities, read, clone).unwrap(), data);
-    assert_eq!(mounted.read_file(&capabilities, read, log).unwrap(), log_model);
-    assert_eq!(mounted.read_file(&capabilities, read, log_clone).unwrap(), frozen);
+    assert_eq!(
+        mounted.read_file(&capabilities, read, log).unwrap(),
+        log_model
+    );
+    assert_eq!(
+        mounted.read_file(&capabilities, read, log_clone).unwrap(),
+        frozen
+    );
     assert_eq!(
         mounted.read_file(&capabilities, read, weights).unwrap(),
         newest_weights

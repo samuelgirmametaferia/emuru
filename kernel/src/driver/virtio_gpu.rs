@@ -292,11 +292,7 @@ impl VirtQueue {
         let control = DmaRegion::new(CONTROL_BUFFER_BYTES, dma_domain)?;
 
         write_mmio_u64(common, 32, ring.device_address())?;
-        write_mmio_u64(
-            common,
-            40,
-            ring.device_address() + available_offset as u64,
-        )?;
+        write_mmio_u64(common, 40, ring.device_address() + available_offset as u64)?;
         write_mmio_u64(common, 48, ring.device_address() + used_offset as u64)?;
         let notify_offset = read_mmio_u16(common, 30)? as usize;
         let byte_offset = notify_offset
@@ -540,11 +536,8 @@ impl VirtQueue {
 
             for (rect_index, rect) in batch.iter().copied().enumerate() {
                 let transfer_offset = rect_index * PRESENT_COMMAND_BYTES;
-                let transfer_fence = self.begin_command_at(
-                    transfer_offset,
-                    GPU_CMD_TRANSFER_TO_HOST_2D,
-                    56,
-                );
+                let transfer_fence =
+                    self.begin_command_at(transfer_offset, GPU_CMD_TRANSFER_TO_HOST_2D, 56);
                 self.write_control_rect(transfer_offset + 24, rect);
                 self.write_control_u64(
                     transfer_offset + 40,
@@ -617,7 +610,9 @@ impl VirtQueue {
                 let response_offset = RESPONSE_OFFSET + command * PRESENT_RESPONSE_BYTES;
                 let response = self.control.pointer.add(response_offset);
                 let expected_fence = read_volatile(
-                    self.control.pointer.add(command * PRESENT_COMMAND_BYTES + 8) as *const u64,
+                    self.control
+                        .pointer
+                        .add(command * PRESENT_COMMAND_BYTES + 8) as *const u64,
                 );
                 let response_type = read_volatile(response as *const u32);
                 let flags = read_volatile(response.add(4) as *const u32);
@@ -670,7 +665,9 @@ impl VirtQueue {
         );
         let available_slot = first_available.wrapping_add(command as u16) % self.depth;
         write_volatile(
-            self.ring.pointer.add(self.available_offset + 4 + available_slot as usize * 2)
+            self.ring
+                .pointer
+                .add(self.available_offset + 4 + available_slot as usize * 2)
                 as *mut u16,
             descriptor as u16,
         );
@@ -704,7 +701,10 @@ impl VirtQueue {
         if !self.fence_commands {
             return 0;
         }
-        write_volatile(self.control.pointer.add(offset + 4) as *mut u32, GPU_FLAG_FENCE);
+        write_volatile(
+            self.control.pointer.add(offset + 4) as *mut u32,
+            GPU_FLAG_FENCE,
+        );
         let fence_id = self.next_fence;
         self.next_fence = self.next_fence.wrapping_add(1).max(1);
         self.submitted_fence = fence_id;
@@ -973,7 +973,11 @@ impl VirtQueue {
     }
 
     /// Flush without waiting: the response is reaped by the next command.
-    unsafe fn flush_deferred(&mut self, resource_id: u32, rect: VirtioGpuRect) -> Result<(), VirtioGpuError> {
+    unsafe fn flush_deferred(
+        &mut self,
+        resource_id: u32,
+        rect: VirtioGpuRect,
+    ) -> Result<(), VirtioGpuError> {
         let fenced = self.fence_commands;
         self.fence_commands = false;
         self.begin_command(GPU_CMD_RESOURCE_FLUSH, 48);
@@ -1085,17 +1089,14 @@ impl GpuDmaDomain {
         let endpoint = function.requester_id();
         super::iommu::attach_endpoint(GPU_DMA_DOMAIN_ID, endpoint)
             .map_err(|_| VirtioGpuError::IommuFailure)?;
-        let msi_iova = match super::iommu::map_mmio(
-            GPU_DMA_DOMAIN_ID,
-            XAPIC_MSI_PAGE,
-            XAPIC_MSI_PAGE_BYTES,
-        ) {
-            Ok(address) => address,
-            Err(_) => {
-                let _ = super::iommu::detach_endpoint(GPU_DMA_DOMAIN_ID, endpoint);
-                return Err(VirtioGpuError::IommuFailure);
-            }
-        };
+        let msi_iova =
+            match super::iommu::map_mmio(GPU_DMA_DOMAIN_ID, XAPIC_MSI_PAGE, XAPIC_MSI_PAGE_BYTES) {
+                Ok(address) => address,
+                Err(_) => {
+                    let _ = super::iommu::detach_endpoint(GPU_DMA_DOMAIN_ID, endpoint);
+                    return Err(VirtioGpuError::IommuFailure);
+                }
+            };
         Ok(Some(Self {
             id: GPU_DMA_DOMAIN_ID,
             endpoint,
@@ -1257,9 +1258,8 @@ unsafe fn validate_virgl(
             HEIGHT,
         )?;
         fence(Ordering::Acquire);
-        let rendered = (0..64).any(|index| {
-            read_volatile(backing.pointer.add(index * 4) as *const u32) != 0
-        });
+        let rendered =
+            (0..64).any(|index| read_volatile(backing.pointer.add(index * 4) as *const u32) != 0);
         if !rendered {
             return Err(VirtioGpuError::InvalidPixels);
         }
@@ -1417,11 +1417,7 @@ pub unsafe fn probe() -> Result<Option<VirtioGpuDisplayInfo>, VirtioGpuError> {
     write_mmio_u32(common, 8, 0)?;
     write_mmio_u32(common, 12, if virgl { FEATURE_VIRGL as u32 } else { 0 })?;
     write_mmio_u32(common, 8, 1)?;
-    write_mmio_u32(
-        common,
-        12,
-        if dma_domain.is_some() { 3 } else { 1 },
-    )?;
+    write_mmio_u32(common, 12, if dma_domain.is_some() { 3 } else { 1 })?;
     write_mmio_u8(
         common,
         20,
@@ -1472,10 +1468,7 @@ pub unsafe fn probe() -> Result<Option<VirtioGpuDisplayInfo>, VirtioGpuError> {
             Ok(()) => {
                 crate::serial_log!("virtio-gpu: VirGL render-target probe PASS");
                 if queue.create_context(VIRGL_COMPOSITOR_CONTEXT_ID).is_ok() {
-                    let palette = DmaRegion::new(
-                        (VIRGL_PALETTE_WIDTH * 4) as usize,
-                        dma_domain_id,
-                    );
+                    let palette = DmaRegion::new((VIRGL_PALETTE_WIDTH * 4) as usize, dma_domain_id);
                     if let Ok(palette) = palette {
                         for index in 0..VIRGL_PALETTE_WIDTH {
                             let red = ((index >> 8) & 0xf) * 17;
@@ -1608,15 +1601,27 @@ pub fn render_fills(fills: &[VirtioGpuFill]) -> Result<bool, VirtioGpuError> {
         return Ok(false);
     }
     let mut devices = DEVICE.lock();
-    let Some(device) = devices.as_mut() else { return Ok(false) };
+    let Some(device) = devices.as_mut() else {
+        return Ok(false);
+    };
     if !device.virgl || !device.compositor_context || device.presentation_faulted {
         return Ok(false);
     }
-    let mut union = fills[0].rect.validate(device.display.width, device.display.height)?;
+    let mut union = fills[0]
+        .rect
+        .validate(device.display.width, device.display.height)?;
     for fill in fills {
-        let rect = fill.rect.validate(device.display.width, device.display.height)?;
-        let right = union.x.saturating_add(union.width).max(rect.x.saturating_add(rect.width));
-        let bottom = union.y.saturating_add(union.height).max(rect.y.saturating_add(rect.height));
+        let rect = fill
+            .rect
+            .validate(device.display.width, device.display.height)?;
+        let right = union
+            .x
+            .saturating_add(union.width)
+            .max(rect.x.saturating_add(rect.width));
+        let bottom = union
+            .y
+            .saturating_add(union.height)
+            .max(rect.y.saturating_add(rect.height));
         union.x = union.x.min(rect.x);
         union.y = union.y.min(rect.y);
         union.width = right - union.x;
@@ -1837,7 +1842,6 @@ unsafe fn write_mmio_u64(
     Ok(())
 }
 
-
 // ---------------------------------------------------------------------------
 // Raw VirGL access for the Rayleigh graphics engine.
 //
@@ -1890,7 +1894,10 @@ pub fn rl_available() -> bool {
 static IDLE: crate::sleep::EventQueue = crate::sleep::EventQueue::new();
 
 fn busy() -> bool {
-    DEVICE.lock().as_ref().is_some_and(|device| unsafe { device.queue.busy() })
+    DEVICE
+        .lock()
+        .as_ref()
+        .is_some_and(|device| unsafe { device.queue.busy() })
 }
 
 /// If the host is still executing the last command, parks the caller until it
@@ -1986,12 +1993,10 @@ pub fn rl_attach_backing(resource_id: u32, ranges: &[RlBacking]) -> Result<(), V
         queue.write_control_u32(28, ranges.len() as u32);
         for (index, range) in ranges.iter().enumerate() {
             let address = match domain {
-                Some(domain) => super::iommu::map(
-                    domain,
-                    PhysAddr::new(range.physical),
-                    range.bytes as usize,
-                )
-                .map_err(|_| VirtioGpuError::IommuFailure)?,
+                Some(domain) => {
+                    super::iommu::map(domain, PhysAddr::new(range.physical), range.bytes as usize)
+                        .map_err(|_| VirtioGpuError::IommuFailure)?
+                }
                 None => range.physical,
             };
             queue.write_control_u64(32 + index * 16, address);
@@ -2109,7 +2114,12 @@ pub fn rl_set_scanout(resource_id: u32, width: u32, height: u32) -> Result<(), V
         device.queue.set_scanout(
             scanout,
             resource_id,
-            VirtioGpuRect { x: 0, y: 0, width, height },
+            VirtioGpuRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
         )
     })
 }

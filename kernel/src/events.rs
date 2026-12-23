@@ -67,7 +67,10 @@ pub fn modifiers() -> u32 {
 }
 
 pub fn pointer() -> (i32, i32) {
-    (POINTER_X.load(Ordering::Acquire), POINTER_Y.load(Ordering::Acquire))
+    (
+        POINTER_X.load(Ordering::Acquire),
+        POINTER_Y.load(Ordering::Acquire),
+    )
 }
 
 fn push(mut event: InputEvent) {

@@ -135,7 +135,10 @@ pub fn cpu_id() -> usize {
 #[inline]
 pub fn try_cpu_id() -> Option<usize> {
     let id = cpu_id();
-    PER_CPU_TABLE.get(id).is_some_and(|cpu| cpu.online.load(Ordering::Acquire)).then_some(id)
+    PER_CPU_TABLE
+        .get(id)
+        .is_some_and(|cpu| cpu.online.load(Ordering::Acquire))
+        .then_some(id)
 }
 
 #[inline]
@@ -167,7 +170,9 @@ pub fn set_departing(cpu_id: usize, task: EmuruHandle) {
 #[inline]
 pub fn note_kernel_entry() {
     let cpu = cpu_id();
-    let Some(slot) = DEPARTING.get(cpu) else { return };
+    let Some(slot) = DEPARTING.get(cpu) else {
+        return;
+    };
     let departing = slot.load(Ordering::Relaxed);
     // Still executing that thread (e.g. a timer tick inside its exit
     // syscall): the stack is live, keep the mark.
@@ -179,7 +184,9 @@ pub fn note_kernel_entry() {
 
 /// True while some CPU may still be executing on `task`'s kernel stack.
 pub fn is_departing(task: EmuruHandle) -> bool {
-    DEPARTING.iter().any(|slot| slot.load(Ordering::Acquire) == task.as_u64())
+    DEPARTING
+        .iter()
+        .any(|slot| slot.load(Ordering::Acquire) == task.as_u64())
 }
 
 #[inline]

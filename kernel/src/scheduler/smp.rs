@@ -41,7 +41,8 @@ static mut EARLY_LOCALS: [CpuLocal; crate::scheduler::percpu::MAX_CPUS] = [const
         user_exit_code: 0,
         logical_id: 0,
     }
-}; crate::scheduler::percpu::MAX_CPUS];
+};
+    crate::scheduler::percpu::MAX_CPUS];
 
 static CPU_LOCAL_PTRS: [AtomicPtr<CpuLocal>; crate::scheduler::percpu::MAX_CPUS] =
     [const { AtomicPtr::new(ptr::null_mut()) }; crate::scheduler::percpu::MAX_CPUS];
@@ -306,8 +307,12 @@ pub unsafe fn boot_aps(
     let mut targets = [0u8; crate::scheduler::percpu::MAX_CPUS];
     let mut ap_count = 0usize;
     for apic_id in topology.apic_ids[..topology.len].iter().copied() {
-        if apic_id == bsp_apic_id { continue; }
-        if apic_id > u8::MAX as u32 { return Err("boot_aps: x2APIC destination not implemented"); }
+        if apic_id == bsp_apic_id {
+            continue;
+        }
+        if apic_id > u8::MAX as u32 {
+            return Err("boot_aps: x2APIC destination not implemented");
+        }
         targets[ap_count] = apic_id as u8;
         ap_count += 1;
     }
@@ -409,7 +414,10 @@ pub unsafe fn boot_aps(
     let mut stacks = alloc::vec![0u8; ap_count * 16_384];
     let stack_base = stacks.as_mut_ptr() as u64;
     core::mem::forget(stacks);
-    core::ptr::write_volatile((hhdm_offset + 0x8210) as *mut u64, ap_kernel_main as *const () as u64);
+    core::ptr::write_volatile(
+        (hhdm_offset + 0x8210) as *mut u64,
+        ap_kernel_main as *const () as u64,
+    );
     core::ptr::write_volatile((hhdm_offset + 0x8220) as *mut u64, 0);
     core::ptr::write_volatile((hhdm_offset + 0x8228) as *mut u64, stack_base);
     AP_ACK_COUNT.store(0, Ordering::Release);

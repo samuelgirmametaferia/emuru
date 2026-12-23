@@ -48,4 +48,3 @@ pub fn authority() -> &'static AuthorityRecord {
         }
     }
 }
-

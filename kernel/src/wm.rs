@@ -246,7 +246,11 @@ pub unsafe fn syscall(ctx_ptr: *mut crate::objects::CpuContext) {
                 }
             };
             COMPOSITOR_WAKE.wake_all();
-            if removed.is_some() { Ok(0) } else { Err(ERR_INVALID) }
+            if removed.is_some() {
+                Ok(0)
+            } else {
+                Err(ERR_INVALID)
+            }
         }
         WIN_SET_TITLE => usr::read_struct::<TitleRequest>(address, length).and_then(|request| {
             let mut wm = WM.lock();
@@ -412,7 +416,8 @@ pub unsafe fn syscall(ctx_ptr: *mut crate::objects::CpuContext) {
             if WM.lock().compositor != pid {
                 Err(ERR_PERM)
             } else {
-                let capacity = (length as usize / core::mem::size_of::<crate::events::InputEvent>()).min(128);
+                let capacity =
+                    (length as usize / core::mem::size_of::<crate::events::InputEvent>()).min(128);
                 let mut events = [crate::events::InputEvent::default(); 128];
                 crate::driver::virtio_input::poll();
                 let count = crate::events::drain(&mut events[..capacity]);

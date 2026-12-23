@@ -41,7 +41,11 @@ pub const SPAWN_REQUEST_VERSION: u16 = 3;
 /// Rights on the ark capability a spawn delegates.
 fn ark_rights(flags: u16) -> u64 {
     crate::ark::ARK_REQUEST_RIGHT
-        | if flags & SPAWN_FLAG_TRACE != 0 { crate::ark::TRACE_READ_RIGHT } else { 0 }
+        | if flags & SPAWN_FLAG_TRACE != 0 {
+            crate::ark::TRACE_READ_RIGHT
+        } else {
+            0
+        }
 }
 pub const SPAWN_EXT_BYTES: usize = 1536;
 /// Terminates a process named by a process-control capability (or, through
@@ -119,7 +123,9 @@ pub struct AppBootstrap {
 impl AppBootstrap {
     /// A bootstrap carrying only the console; callers add capabilities.
     pub fn new(created: &crate::process::CreatedProcess, parent_pid: u64) -> Box<Self> {
-        let (width, height) = crate::display::info().map(|d| (d.width, d.height)).unwrap_or((0, 0));
+        let (width, height) = crate::display::info()
+            .map(|d| (d.width, d.height))
+            .unwrap_or((0, 0));
         Box::new(Self {
             magic: APP_BOOT_MAGIC,
             principal: created.principal.get(),

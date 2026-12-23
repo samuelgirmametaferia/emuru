@@ -159,13 +159,12 @@ pub unsafe fn open(
         return Err("file: invalid open flags");
     }
     init();
-    let object =
-        crate::storage::runtime::open(
-            path,
-            flags & OPEN_CREATE != 0,
-            flags & OPEN_TRUNCATE != 0,
-            flags & OPEN_WRITE != 0,
-        )?;
+    let object = crate::storage::runtime::open(
+        path,
+        flags & OPEN_CREATE != 0,
+        flags & OPEN_TRUNCATE != 0,
+        flags & OPEN_WRITE != 0,
+    )?;
     let handle = FILES
         .lock()
         .as_mut()

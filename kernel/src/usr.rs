@@ -138,9 +138,10 @@ impl SharedBuffer {
             let address = allocate_va(caller.pid, bytes).ok_or(ERR_NOMEM)?;
             let shared: &'static SharedMemoryObject =
                 unsafe { &*(buffer.object.as_ref() as *const SharedMemoryObject) };
-            let mapped = crate::process::with_address_space_mut(caller.address_space, |space| unsafe {
-                space.map_shared_memory(shared, address, writable)
-            });
+            let mapped =
+                crate::process::with_address_space_mut(caller.address_space, |space| unsafe {
+                    space.map_shared_memory(shared, address, writable)
+                });
             if !matches!(mapped, Some(Ok(()))) {
                 return Err(ERR_NOMEM);
             }
@@ -183,8 +184,8 @@ impl SharedBuffer {
             let bytes = extent.bytes();
             if offset < base + bytes {
                 let within = offset - base;
-                let pointer = (crate::memory::vmm::get_hhdm_offset() + extent.physical + within)
-                    as *mut u8;
+                let pointer =
+                    (crate::memory::vmm::get_hhdm_offset() + extent.physical + within) as *mut u8;
                 return Some((pointer, bytes - within));
             }
             base += bytes;

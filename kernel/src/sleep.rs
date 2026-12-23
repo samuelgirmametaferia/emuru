@@ -93,7 +93,12 @@ pub unsafe fn block(ctx_ptr: *mut CpuContext, queue: Option<&EventQueue>, timeou
 ///
 /// # Safety
 /// As for [`block`].
-pub unsafe fn block_unless(ctx_ptr: *mut CpuContext, queue: &EventQueue, timeout_us: u64, ready: impl FnOnce() -> bool) {
+pub unsafe fn block_unless(
+    ctx_ptr: *mut CpuContext,
+    queue: &EventQueue,
+    timeout_us: u64,
+    ready: impl FnOnce() -> bool,
+) {
     park(ctx_ptr, Some(queue), timeout_us, 0, ready);
 }
 
@@ -102,7 +107,12 @@ pub unsafe fn block_unless(ctx_ptr: *mut CpuContext, queue: &EventQueue, timeout
 ///
 /// # Safety
 /// As for [`block`], and `ctx_ptr` must not have been written to yet.
-pub unsafe fn block_and_restart(ctx_ptr: *mut CpuContext, queue: &EventQueue, timeout_us: u64, ready: impl FnOnce() -> bool) {
+pub unsafe fn block_and_restart(
+    ctx_ptr: *mut CpuContext,
+    queue: &EventQueue,
+    timeout_us: u64,
+    ready: impl FnOnce() -> bool,
+) {
     const SYSCALL_INSTRUCTION: u64 = 2;
     let number = (*ctx_ptr).rax;
     (*ctx_ptr).rip -= SYSCALL_INSTRUCTION;
@@ -113,7 +123,10 @@ pub unsafe fn block_and_restart(ctx_ptr: *mut CpuContext, queue: &EventQueue, ti
 /// lock just before parking: a waker removes the token first and only then
 /// takes that lock, so one side always sees the other.
 pub fn still_waiting(task: EmuruHandle, token: u64) -> bool {
-    ACTIVE.lock().get(&task.as_u64()).is_some_and(|wait| wait.0 == token)
+    ACTIVE
+        .lock()
+        .get(&task.as_u64())
+        .is_some_and(|wait| wait.0 == token)
 }
 
 unsafe fn park(

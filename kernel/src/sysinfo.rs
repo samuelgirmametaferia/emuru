@@ -119,7 +119,9 @@ pub fn note_exit(pid: u64) {
 pub fn syscall(operation: u64, _argument: u64, address: u64, length: u64) -> u64 {
     // The log and the device list describe other people's activity and the
     // machine; an agent was not granted either.
-    if !matches!(operation, INFO_SYSTEM | INFO_CPU | INFO_RANDOM) && crate::process::current_agent().is_some() {
+    if !matches!(operation, INFO_SYSTEM | INFO_CPU | INFO_RANDOM)
+        && crate::process::current_agent().is_some()
+    {
         return usr::ERR_PERM;
     }
     match operation {
@@ -251,7 +253,11 @@ pub fn syscall(operation: u64, _argument: u64, address: u64, length: u64) -> u64
                 let base_family = (leaf1.eax >> 8) & 0xf;
                 let base_model = (leaf1.eax >> 4) & 0xf;
                 info.stepping = leaf1.eax & 0xf;
-                info.family = if base_family == 0xf { base_family + ((leaf1.eax >> 20) & 0xff) } else { base_family };
+                info.family = if base_family == 0xf {
+                    base_family + ((leaf1.eax >> 20) & 0xff)
+                } else {
+                    base_family
+                };
                 info.model = if base_family == 0x6 || base_family == 0xf {
                     base_model | (((leaf1.eax >> 16) & 0xf) << 4)
                 } else {
@@ -259,14 +265,28 @@ pub fn syscall(operation: u64, _argument: u64, address: u64, length: u64) -> u64
                 };
                 // bit0 sse4.2, bit1 avx, bit2 aes, bit3 popcnt, bit4 x2apic, bit5 rdrand
                 let mut features = 0u32;
-                if leaf1.ecx & (1 << 20) != 0 { features |= 1; }
-                if leaf1.ecx & (1 << 28) != 0 { features |= 2; }
-                if leaf1.ecx & (1 << 25) != 0 { features |= 4; }
-                if leaf1.ecx & (1 << 23) != 0 { features |= 8; }
-                if leaf1.ecx & (1 << 21) != 0 { features |= 16; }
-                if leaf1.ecx & (1 << 30) != 0 { features |= 32; }
+                if leaf1.ecx & (1 << 20) != 0 {
+                    features |= 1;
+                }
+                if leaf1.ecx & (1 << 28) != 0 {
+                    features |= 2;
+                }
+                if leaf1.ecx & (1 << 25) != 0 {
+                    features |= 4;
+                }
+                if leaf1.ecx & (1 << 23) != 0 {
+                    features |= 8;
+                }
+                if leaf1.ecx & (1 << 21) != 0 {
+                    features |= 16;
+                }
+                if leaf1.ecx & (1 << 30) != 0 {
+                    features |= 32;
+                }
                 let max_ext = __cpuid(0x8000_0000).eax;
-                if leaf0.eax >= 7 && __cpuid(7).ebx & (1 << 5) != 0 { features |= 64; } // avx2
+                if leaf0.eax >= 7 && __cpuid(7).ebx & (1 << 5) != 0 {
+                    features |= 64;
+                } // avx2
                 info.features = features;
                 if max_ext >= 0x8000_0004 {
                     for (index, leaf) in (0x8000_0002u32..=0x8000_0004).enumerate() {
@@ -287,7 +307,8 @@ pub fn syscall(operation: u64, _argument: u64, address: u64, length: u64) -> u64
         }
         INFO_TRACE => {
             // Newest records of one CPU's ring (argument = cpu), 32 bytes each.
-            let capacity = (length as usize / core::mem::size_of::<crate::trace::Record>()).min(512);
+            let capacity =
+                (length as usize / core::mem::size_of::<crate::trace::Record>()).min(512);
             let mut records = alloc::vec![crate::trace::Record::default(); capacity];
             let written = crate::trace::snapshot(_argument as usize, &mut records);
             let bytes = unsafe {

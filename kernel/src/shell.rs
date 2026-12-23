@@ -67,22 +67,26 @@ unsafe fn libc_smoke_test() -> Result<(), &'static str> {
 }
 
 unsafe fn media_smoke_test() -> Result<(), &'static str> {
-    run_smoke_program("/system/bin/media", b"--test=/data/emuru-demo.mp4", |created, boot| {
-        boot.gpu_capability = gpu_grant(created)?;
-        boot.filesystem_capability = crate::process::issue_object_capability(
-            created.process,
-            crate::objects::Rights::from_bits(crate::fs_service::ROOT_OPEN_RIGHT),
-            crate::fs_service::root_authority(),
-        )?
-        .raw();
-        boot.input_capability = crate::process::issue_object_capability(
-            created.process,
-            crate::objects::Rights::from_bits(crate::input::INPUT_READ_RIGHT),
-            crate::input::authority(),
-        )?
-        .raw();
-        Ok(())
-    })?;
+    run_smoke_program(
+        "/system/bin/media",
+        b"--test=/data/emuru-demo.mp4",
+        |created, boot| {
+            boot.gpu_capability = gpu_grant(created)?;
+            boot.filesystem_capability = crate::process::issue_object_capability(
+                created.process,
+                crate::objects::Rights::from_bits(crate::fs_service::ROOT_OPEN_RIGHT),
+                crate::fs_service::root_authority(),
+            )?
+            .raw();
+            boot.input_capability = crate::process::issue_object_capability(
+                created.process,
+                crate::objects::Rights::from_bits(crate::input::INPUT_READ_RIGHT),
+                crate::input::authority(),
+            )?
+            .raw();
+            Ok(())
+        },
+    )?;
     crate::serial_log!("PERF_REPORT media first-frame decode/present PASS");
     Ok(())
 }
@@ -168,13 +172,11 @@ pub unsafe fn smoke_test() -> Result<(), &'static str> {
     {
         return Err("shell: ELF smoke process failed");
     }
-    if !crate::display::wait_for_completion(queue_before.completed.saturating_add(1), 45_000_000)
-    {
+    if !crate::display::wait_for_completion(queue_before.completed.saturating_add(1), 45_000_000) {
         return Err("shell: asynchronous presentation worker timed out");
     }
     let queue_after = crate::display::presentation_queue_stats();
-    if (1..crate::scheduler::percpu::MAX_CPUS)
-        .any(crate::scheduler::percpu::is_cpu_online)
+    if (1..crate::scheduler::percpu::MAX_CPUS).any(crate::scheduler::percpu::is_cpu_online)
         && (!queue_after.asynchronous
             || queue_after.completed <= queue_before.completed
             || queue_after.high_water == 0)
@@ -207,8 +209,12 @@ pub unsafe fn smoke_test() -> Result<(), &'static str> {
     media_smoke_test()?;
     libc_smoke_test()?;
     let cycles_per_us = crate::scheduler::cycles_per_us().max(1);
-    let completed_delta = queue_after.completed.saturating_sub(queue_before.completed).max(1);
-    let render_cycles = queue_after.total_render_cycles
+    let completed_delta = queue_after
+        .completed
+        .saturating_sub(queue_before.completed)
+        .max(1);
+    let render_cycles = queue_after
+        .total_render_cycles
         .saturating_sub(queue_before.total_render_cycles);
     crate::serial_log!(
         "PERF_REPORT display avg={}us last={}us max={}us completed={} queue-high={} VirGL-fills={} fill-batches={}",
@@ -271,7 +277,11 @@ pub unsafe fn launch() -> ! {
         Ok((_created, loaded, _display_lease)) => match crate::loader::spawn(loaded, 32) {
             Ok(spawned) => {
                 crate::process::set_adopter(spawned.created.process);
-                crate::sysinfo::note_spawn(spawned.created.pid, 0, path.rsplit('/').next().unwrap_or(path));
+                crate::sysinfo::note_spawn(
+                    spawned.created.pid,
+                    0,
+                    path.rsplit('/').next().unwrap_or(path),
+                );
                 crate::serial_log!(
                     "system shell scheduled: pid={} tid={}",
                     spawned.created.pid,

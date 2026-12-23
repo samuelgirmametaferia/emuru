@@ -5,9 +5,11 @@
 //! bounded interpretation, capability checks, and typed device objects.
 
 pub mod dma;
+pub mod e1000;
 pub mod iommu;
 pub mod irq;
 pub mod kit;
+pub mod nic;
 pub mod pci;
 pub mod svga;
 mod tests;
@@ -15,8 +17,6 @@ pub mod virtio_gpu;
 pub mod virtio_input;
 pub mod virtio_iommu;
 pub mod virtio_net;
-pub mod e1000;
-pub mod nic;
 pub mod wasm;
 
 pub use tests::run as run_self_tests;
@@ -127,7 +127,12 @@ fn clock_authority() -> &'static AuthorityRecord {
     let object = EmuruHandle::new(0, TYPE_ID_SYSTEM_CLOCK, 1);
     let policy = PolicyId::new(0x4452_5643_4c4f_434b).unwrap();
     let candidate = Box::into_raw(Box::new(AuthorityRecord::new(object, policy, 1).unwrap()));
-    match CLOCK_AUTHORITY.compare_exchange(core::ptr::null_mut(), candidate, Ordering::AcqRel, Ordering::Acquire) {
+    match CLOCK_AUTHORITY.compare_exchange(
+        core::ptr::null_mut(),
+        candidate,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
         Ok(_) => unsafe { &*candidate },
         Err(winner) => {
             unsafe { drop(Box::from_raw(candidate)) };
@@ -156,14 +161,21 @@ fn parse_number(text: &str) -> Option<u32> {
 }
 
 fn parse_grants(words: core::str::SplitAsciiWhitespace<'_>) -> Result<DriverGrants, &'static str> {
-    let mut grants = DriverGrants { ports: None, clock: false };
+    let mut grants = DriverGrants {
+        ports: None,
+        clock: false,
+    };
     for word in words {
         if word == "clock" {
             grants.clock = true;
         } else if let Some(spec) = word.strip_prefix("ports=") {
             let (base, count) = spec.split_once(':').ok_or("driver: ports=BASE:COUNT")?;
-            let base = parse_number(base).filter(|v| *v <= 0xffff).ok_or("driver: bad port base")?;
-            let count = parse_number(count).filter(|v| *v >= 1 && *v <= 16).ok_or("driver: 1-16 ports")?;
+            let base = parse_number(base)
+                .filter(|v| *v <= 0xffff)
+                .ok_or("driver: bad port base")?;
+            let count = parse_number(count)
+                .filter(|v| *v >= 1 && *v <= 16)
+                .ok_or("driver: 1-16 ports")?;
             grants.ports = Some((base as u16, count as u16));
         } else {
             return Err("driver: unknown grant in index");
@@ -217,11 +229,7 @@ pub unsafe fn load_system_driver(line: &str) -> Result<i32, &'static str> {
     let path = words.next().ok_or("driver: empty index line")?;
     let grants = parse_grants(words)?;
     let wasm = crate::storage::runtime::read(path).map_err(|_| "driver: protected read failed")?;
-    let created = match create(
-        &wasm,
-        DEFAULT_DRIVER_MEMORY_PAGES,
-        DEFAULT_DRIVER_CAPACITY,
-    ) {
+    let created = match create(&wasm, DEFAULT_DRIVER_MEMORY_PAGES, DEFAULT_DRIVER_CAPACITY) {
         Ok(created) => created,
         Err(error) => {
             crate::serial_log!("driver: {} validation error {:?}", path, error);
@@ -241,9 +249,13 @@ pub unsafe fn load_system_driver(line: &str) -> Result<i32, &'static str> {
         None => 0,
     };
     let clock = if grants.clock {
-        issue_embedded_capability(created.handle, clock_authority(), Rights::from_bits(kit::RIGHT_CLOCK_SET))
-            .map_err(|_| "driver: clock grant failed")?
-            .raw()
+        issue_embedded_capability(
+            created.handle,
+            clock_authority(),
+            Rights::from_bits(kit::RIGHT_CLOCK_SET),
+        )
+        .map_err(|_| "driver: clock grant failed")?
+        .raw()
     } else {
         0
     };
@@ -253,7 +265,8 @@ pub unsafe fn load_system_driver(line: &str) -> Result<i32, &'static str> {
     block[8..16].copy_from_slice(&created.console.raw().to_le_bytes());
     block[16..24].copy_from_slice(&ports.to_le_bytes());
     block[24..32].copy_from_slice(&clock.to_le_bytes());
-    write_local_memory(created.handle, DRIVER_GRANTS_ADDRESS, &block).map_err(|_| "driver: grant block")?;
+    write_local_memory(created.handle, DRIVER_GRANTS_ADDRESS, &block)
+        .map_err(|_| "driver: grant block")?;
     let result = run(created.handle, DEFAULT_DRIVER_FUEL)
         .map_err(|_| "driver: protected invocation trapped")?;
     crate::serial_log!(
@@ -273,7 +286,11 @@ pub unsafe fn load_system_driver_index(index_path: &str) {
     let bytes = match crate::storage::runtime::read(index_path) {
         Ok(bytes) => bytes,
         Err(error) => {
-            crate::serial_log!("driver: index unavailable path={} error={}", index_path, error);
+            crate::serial_log!(
+                "driver: index unavailable path={} error={}",
+                index_path,
+                error
+            );
             return;
         }
     };

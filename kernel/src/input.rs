@@ -5,9 +5,9 @@
 //! a typed input capability.
 
 use crate::objects::{AuthorityRecord, EmuruHandle, PolicyId, TYPE_ID_KEYBOARD_INPUT};
+use crate::sync::IrqSafeSpinlock;
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
-use crate::sync::IrqSafeSpinlock;
 
 static WAITERS: IrqSafeSpinlock<crate::scheduler::waitqueue::WaitQueue> =
     IrqSafeSpinlock::new(crate::scheduler::waitqueue::WaitQueue::new());
@@ -345,7 +345,9 @@ fn push(byte: u8) {
 fn wake_waiters() {
     let mut waiters = WAITERS.lock();
     while let Some(task) = unsafe { waiters.dequeue() } {
-        unsafe { crate::scheduler::wake_input_task(task); }
+        unsafe {
+            crate::scheduler::wake_input_task(task);
+        }
     }
 }
 
@@ -354,7 +356,9 @@ fn wake_waiters() {
 /// copy the now-available bytes without holding process or capability locks.
 pub unsafe fn park_current(ctx_ptr: *mut crate::objects::CpuContext) -> bool {
     let cpu = crate::scheduler::percpu::cpu_id();
-    let Some(task) = crate::scheduler::percpu::current_task(cpu) else { return false; };
+    let Some(task) = crate::scheduler::percpu::current_task(cpu) else {
+        return false;
+    };
     let mut waiters = WAITERS.lock();
     // Close read-empty versus waiter-enqueue. Producers publish the byte before
     // taking this same lock to wake tasks.

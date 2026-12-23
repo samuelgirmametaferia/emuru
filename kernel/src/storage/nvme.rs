@@ -230,8 +230,8 @@ unsafe impl Send for NvmeController {}
 
 impl NvmeController {
     unsafe fn initialize() -> Result<(Self, u32, u32, u32, u64), NvmeError> {
-        let function = pci::find_class(NVME_CLASS, NVME_SUBCLASS, NVME_PROGIF)
-            .ok_or(NvmeError::NotFound)?;
+        let function =
+            pci::find_class(NVME_CLASS, NVME_SUBCLASS, NVME_PROGIF).ok_or(NvmeError::NotFound)?;
         let bar = function.memory_bar(0).ok_or(NvmeError::InvalidBar)?;
         if bar.size < 0x2000 || bar.size > 16 * 1024 * 1024 {
             return Err(NvmeError::InvalidBar);
@@ -285,9 +285,7 @@ impl NvmeController {
         let controller_limit = if mdts == 0 {
             BOUNCE_SIZE
         } else {
-            1usize
-                .checked_shl(12 + mdts as u32)
-                .unwrap_or(usize::MAX)
+            1usize.checked_shl(12 + mdts as u32).unwrap_or(usize::MAX)
         };
         let transfer_bytes = core::cmp::min(BOUNCE_SIZE, controller_limit);
         let max_transfer_blocks = transfer_bytes / logical_block_size as usize;
@@ -321,12 +319,8 @@ impl NvmeController {
         let mut command = NvmeCommand::new(ADMIN_IDENTIFY);
         command.prp1 = self.bounce.physical();
         command.cdw10 = 1;
-        self.admin.submit(
-            self.mmio,
-            self.doorbell_stride,
-            self.timeout_loops,
-            command,
-        )?;
+        self.admin
+            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
         Ok(read_volatile(self.bounce.pointer.add(77)))
     }
 
@@ -335,12 +329,8 @@ impl NvmeController {
         let mut command = NvmeCommand::new(ADMIN_IDENTIFY);
         command.prp1 = self.bounce.physical();
         command.cdw10 = 2;
-        self.admin.submit(
-            self.mmio,
-            self.doorbell_stride,
-            self.timeout_loops,
-            command,
-        )?;
+        self.admin
+            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
         let namespace_id = read_volatile(self.bounce.pointer as *const u32);
         if namespace_id == 0 {
             Err(NvmeError::InvalidNamespace)
@@ -355,12 +345,8 @@ impl NvmeController {
         command.nsid = namespace_id;
         command.prp1 = self.bounce.physical();
         command.cdw10 = 0;
-        self.admin.submit(
-            self.mmio,
-            self.doorbell_stride,
-            self.timeout_loops,
-            command,
-        )?;
+        self.admin
+            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
         let block_count = read_volatile(self.bounce.pointer as *const u64);
         let flbas = read_volatile(self.bounce.pointer.add(26));
         let format = (flbas & 0x0f) as usize;
@@ -455,12 +441,8 @@ impl NvmeController {
         command.cdw10 = lba as u32;
         command.cdw11 = (lba >> 32) as u32;
         command.cdw12 = blocks as u32 - 1;
-        self.io.submit(
-            self.mmio,
-            self.doorbell_stride,
-            self.timeout_loops,
-            command,
-        )?;
+        self.io
+            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
         if !write {
             fence(Ordering::Acquire);
             core::ptr::copy_nonoverlapping(self.bounce.pointer, buffer, length);
@@ -471,12 +453,8 @@ impl NvmeController {
     unsafe fn flush(&mut self, namespace_id: u32) -> Result<(), NvmeError> {
         let mut command = NvmeCommand::new(NVM_FLUSH);
         command.nsid = namespace_id;
-        self.io.submit(
-            self.mmio,
-            self.doorbell_stride,
-            self.timeout_loops,
-            command,
-        )?;
+        self.io
+            .submit(self.mmio, self.doorbell_stride, self.timeout_loops, command)?;
         Ok(())
     }
 }
@@ -496,11 +474,7 @@ struct NvmeNamespace {
     logical_block_size: u32,
 }
 
-unsafe fn provider_read(
-    context: *mut (),
-    lba: u64,
-    output: &mut [u8],
-) -> Result<(), BlockError> {
+unsafe fn provider_read(context: *mut (), lba: u64, output: &mut [u8]) -> Result<(), BlockError> {
     let namespace = &mut *(context as *mut NvmeNamespace);
     namespace
         .controller
@@ -515,11 +489,7 @@ unsafe fn provider_read(
         .map_err(map_block_error)
 }
 
-unsafe fn provider_write(
-    context: *mut (),
-    lba: u64,
-    input: &[u8],
-) -> Result<(), BlockError> {
+unsafe fn provider_write(context: *mut (), lba: u64, input: &[u8]) -> Result<(), BlockError> {
     let namespace = &mut *(context as *mut NvmeNamespace);
     namespace
         .controller
@@ -542,11 +512,7 @@ unsafe fn provider_flush(context: *mut ()) -> Result<(), BlockError> {
         .map_err(map_block_error)
 }
 
-unsafe fn provider_discard(
-    _context: *mut (),
-    _lba: u64,
-    _blocks: u64,
-) -> Result<(), BlockError> {
+unsafe fn provider_discard(_context: *mut (), _lba: u64, _blocks: u64) -> Result<(), BlockError> {
     Err(BlockError::Unsupported)
 }
 

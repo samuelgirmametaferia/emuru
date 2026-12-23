@@ -69,7 +69,11 @@ pub fn parse(bytes: &[u8]) -> Option<Request<'_>> {
     if u16_at(0) != VERSION {
         return None;
     }
-    let (la, lb, lc) = (u16_at(16) as usize, u16_at(18) as usize, u16_at(20) as usize);
+    let (la, lb, lc) = (
+        u16_at(16) as usize,
+        u16_at(18) as usize,
+        u16_at(20) as usize,
+    );
     let end = HEADER.checked_add(la)?.checked_add(lb)?.checked_add(lc)?;
     if end > bytes.len() {
         return None;
@@ -95,7 +99,10 @@ fn ok(text: String) -> Outcome {
 }
 
 fn fail(status: i32, text: &str) -> Outcome {
-    Outcome { status, text: String::from(text) }
+    Outcome {
+        status,
+        text: String::from(text),
+    }
 }
 
 fn text_arg(bytes: &[u8]) -> &str {
@@ -152,8 +159,18 @@ pub fn execute(
     // An agent asks about itself and acts on its own processes. Everything
     // else in this broker changes the machine or reads about other people.
     if let Some(agent) = crate::agent::get(caller.session) {
-        if !matches!(request.op, OP_WHOAMI | OP_GUARD_CHECK | OP_TERMINATE | OP_INSPECT_PROCESS | OP_AGENT_SHOW | OP_AGENT_ASK) {
-            agent.denied.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if !matches!(
+            request.op,
+            OP_WHOAMI
+                | OP_GUARD_CHECK
+                | OP_TERMINATE
+                | OP_INSPECT_PROCESS
+                | OP_AGENT_SHOW
+                | OP_AGENT_ASK
+        ) {
+            agent
+                .denied
+                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             audit(false, &format!("ark operation {}", request.op));
             return fail(ERR_PERM, "ark: agents do not administer the machine");
         }
@@ -571,9 +588,14 @@ pub fn execute(
 
 /// `ark lock`: b = "ops=write,delete;rule=any|all|N;with=alice,bob!"
 fn guard_set(path: &str, spec: &str, caller: &Identity) -> Outcome {
-    let Some(key) = id::normalize(path) else { return fail(ERR_INVALID, "ark: guard paths are absolute") };
+    let Some(key) = id::normalize(path) else {
+        return fail(ERR_INVALID, "ark: guard paths are absolute");
+    };
     if key == "/" || key.starts_with("/system") {
-        return fail(ERR_PERM, "ark: /system is package-owned and immutable; guard paths outside it");
+        return fail(
+            ERR_PERM,
+            "ark: /system is package-owned and immutable; guard paths outside it",
+        );
     }
     if id::kind_of(caller.session) != id::KIND_HUMAN {
         return fail(ERR_PERM, "ark: guards are set by human sessions");
@@ -587,7 +609,10 @@ fn guard_set(path: &str, spec: &str, caller: &Identity) -> Outcome {
     };
     if !allowed {
         id::audit(caller.session, caller.pid, false, &format!("lock {}", key));
-        return fail(ERR_PERM, "ark: the current guard does not approve you (elevate?)");
+        return fail(
+            ERR_PERM,
+            "ark: the current guard does not approve you (elevate?)",
+        );
     }
     let mut ops = id::OP_WRITE | id::OP_CREATE | id::OP_DELETE;
     let mut kind = id::RuleKind::Any;

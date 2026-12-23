@@ -24,7 +24,9 @@ struct Header {
 
 fn header() -> Option<(Header, &'static str)> {
     let (first, rest) = FRAMES.split_once('\n')?;
-    let mut parts = first.split_ascii_whitespace().map(|v| v.parse::<usize>().ok());
+    let mut parts = first
+        .split_ascii_whitespace()
+        .map(|v| v.parse::<usize>().ok());
     let cols = parts.next()??;
     let rows = parts.next()??;
     let count = parts.next()??;
@@ -41,7 +43,16 @@ fn blend(dst: u32, src: u32, coverage: u32) -> u32 {
 }
 
 /// Draws one character cell, scaled down by `shrink` (1 = native 16x32).
-fn glyph(buf: &mut [u32], stride: usize, height: usize, x: usize, y: usize, shrink: usize, ch: u8, color: u32) {
+fn glyph(
+    buf: &mut [u32],
+    stride: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    shrink: usize,
+    ch: u8,
+    color: u32,
+) {
     let rows = &FONT_COVERAGE[0][ch as usize];
     let cell_w = TERMINAL_FONT_WIDTH / shrink;
     let cell_h = TERMINAL_FONT_HEIGHT / shrink;
@@ -62,7 +73,16 @@ fn glyph(buf: &mut [u32], stride: usize, height: usize, x: usize, y: usize, shri
     }
 }
 
-fn text(buf: &mut [u32], stride: usize, height: usize, x: usize, y: usize, shrink: usize, s: &str, color: u32) {
+fn text(
+    buf: &mut [u32],
+    stride: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    shrink: usize,
+    s: &str,
+    color: u32,
+) {
     let cell_w = TERMINAL_FONT_WIDTH / shrink;
     for (i, ch) in s.bytes().enumerate() {
         if ch != b' ' {
@@ -75,7 +95,11 @@ fn text(buf: &mut [u32], stride: usize, height: usize, x: usize, y: usize, shrin
 fn paint(frame: usize, progress: u32, full: bool) {
     let Some((head, body)) = header() else { return };
     crate::display::splash_paint(full, |buf, width, height| {
-        let shrink = if width >= head.cols * TERMINAL_FONT_WIDTH + 64 { 1 } else { 2 };
+        let shrink = if width >= head.cols * TERMINAL_FONT_WIDTH + 64 {
+            1
+        } else {
+            2
+        };
         let cell_w = TERMINAL_FONT_WIDTH / shrink;
         let cell_h = TERMINAL_FONT_HEIGHT / shrink;
         let art_w = head.cols * cell_w;
@@ -90,12 +114,23 @@ fn paint(frame: usize, progress: u32, full: bool) {
         }
         let lines = body.lines().skip(frame * head.rows).take(head.rows);
         for (row, line) in lines.enumerate() {
-            text(buf, width, height, left, top + row * cell_h, shrink, line, WOLF);
+            text(
+                buf,
+                width,
+                height,
+                left,
+                top + row * cell_h,
+                shrink,
+                line,
+                WOLF,
+            );
         }
         let caption_y = top + art_h + cell_h;
         let title = "E M U R U";
         let title_x = width.saturating_sub(title.len() * cell_w) / 2;
-        text(buf, width, height, title_x, caption_y, shrink, title, ACCENT);
+        text(
+            buf, width, height, title_x, caption_y, shrink, title, ACCENT,
+        );
         // Progress bar.
         let bar_w = art_w.min(width) / 2;
         let bar_x = (width - bar_w) / 2;
@@ -124,6 +159,10 @@ pub fn tick(done: usize, total: usize) {
     }
     let Some((head, _)) = header() else { return };
     let frame = (n / TICKS_PER_FRAME) as usize % head.count;
-    let progress = if total == 0 { 0 } else { (done * 1000 / total) as u32 };
+    let progress = if total == 0 {
+        0
+    } else {
+        (done * 1000 / total) as u32
+    };
     paint(frame, progress, false);
 }

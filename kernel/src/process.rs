@@ -346,7 +346,10 @@ pub fn set_current(cpu: usize, process: Option<TypedHandle<ProcessObject>>) {
         // the previous call on this CPU belongs to the process leaving it.
         let now = crate::scheduler::executor::read_tsc();
         let last = LAST_SWITCH_TSC[cpu].swap(now, Ordering::AcqRel);
-        let leaving = slot.swap(process.map_or(NO_PROCESS, TypedHandle::as_u64), Ordering::AcqRel);
+        let leaving = slot.swap(
+            process.map_or(NO_PROCESS, TypedHandle::as_u64),
+            Ordering::AcqRel,
+        );
         if last != 0 && leaving != NO_PROCESS {
             charge_cpu(leaving, now.saturating_sub(last));
         }
@@ -408,15 +411,21 @@ fn cpu_time_of(handle: TypedHandle<ProcessObject>) -> u64 {
 pub fn held_authority(pid: u64) -> u32 {
     const FILES_READ: u32 = 1 << 3;
     const FILES_WRITE: u32 = 1 << 6;
-    let Some(handle) = handle_of_pid(pid) else { return 0 };
+    let Some(handle) = handle_of_pid(pid) else {
+        return 0;
+    };
     let processes = PROCESSES.lock();
-    let Some(process) = processes.as_ref().and_then(|arena| arena.get(handle)) else { return 0 };
+    let Some(process) = processes.as_ref().and_then(|arena| arena.get(handle)) else {
+        return 0;
+    };
     let mut held = 0;
     process.capabilities.for_each_active(|capability| {
         let rights = capability.rights.bits();
         held |= match capability.object.type_id() {
             crate::objects::TYPE_ID_GPU_ADAPTER => 1 << 2,
-            crate::objects::TYPE_ID_ROOT_NAMESPACE if rights & crate::fs_service::ROOT_CREATE_RIGHT != 0 => {
+            crate::objects::TYPE_ID_ROOT_NAMESPACE
+                if rights & crate::fs_service::ROOT_CREATE_RIGHT != 0 =>
+            {
                 FILES_READ | FILES_WRITE
             }
             crate::objects::TYPE_ID_ROOT_NAMESPACE => FILES_READ,
@@ -455,12 +464,14 @@ static PIN_CACHE: [PinCache; crate::scheduler::percpu::MAX_CPUS] = [const {
         process: AtomicPtr::new(core::ptr::null_mut()),
         space: AtomicPtr::new(core::ptr::null_mut()),
     }
-}; crate::scheduler::percpu::MAX_CPUS];
+};
+    crate::scheduler::percpu::MAX_CPUS];
 
 /// The agent the current process acts as; `None` for everybody else.
 #[inline]
 pub fn current_agent() -> Option<&'static crate::agent::Agent> {
-    with_current_access(|process, _| unsafe { process.agent.load(Ordering::Acquire).as_ref() }).flatten()
+    with_current_access(|process, _| unsafe { process.agent.load(Ordering::Acquire).as_ref() })
+        .flatten()
 }
 
 pub fn current_pid() -> u64 {
@@ -515,7 +526,10 @@ pub fn pin_current() -> Option<CurrentProcessPin> {
         unsafe {
             if (*process).pin_locked() {
                 if (*address_space).pin_locked() {
-                    return Some(CurrentProcessPin { process, address_space });
+                    return Some(CurrentProcessPin {
+                        process,
+                        address_space,
+                    });
                 }
                 (*process).unpin();
             }
@@ -549,8 +563,12 @@ pub fn pin_current() -> Option<CurrentProcessPin> {
         space as *const AddressSpaceObject
     };
     cache.key.store(0, Ordering::Release);
-    cache.process.store(process_pointer as *mut _, Ordering::Relaxed);
-    cache.space.store(address_pointer as *mut _, Ordering::Relaxed);
+    cache
+        .process
+        .store(process_pointer as *mut _, Ordering::Relaxed);
+    cache
+        .space
+        .store(address_pointer as *mut _, Ordering::Relaxed);
     cache.key.store(handle.as_u64(), Ordering::Release);
     Some(CurrentProcessPin {
         process: process_pointer,
@@ -902,7 +920,10 @@ pub unsafe fn reap_child(
         || crate::scheduler::pcid::root_in_use(root)
     {
         if crate::sleep::now_us() > deadline {
-            crate::serial_log!("process: pid {} still leaving a CPU; reap deferred", child_pid);
+            crate::serial_log!(
+                "process: pid {} still leaving a CPU; reap deferred",
+                child_pid
+            );
             return Err("process: child still leaving a CPU");
         }
         core::hint::spin_loop();
@@ -1052,7 +1073,11 @@ fn identity_of_object(process: &ProcessObject) -> Identity {
 }
 
 pub fn identity(handle: TypedHandle<ProcessObject>) -> Option<Identity> {
-    PROCESSES.lock().as_ref()?.get(handle).map(identity_of_object)
+    PROCESSES
+        .lock()
+        .as_ref()?
+        .get(handle)
+        .map(identity_of_object)
 }
 
 pub fn current_identity() -> Option<Identity> {
@@ -1070,11 +1095,17 @@ pub fn identity_of_pid(pid: u64) -> Option<Identity> {
 /// Changes the ark session of a process. Only the broker calls this, after
 /// authenticating the principal (login) or for a freshly created child.
 pub fn set_session(handle: TypedHandle<ProcessObject>, session: u64, origin: u64) {
-    if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(handle)) {
+    if let Some(process) = PROCESSES
+        .lock()
+        .as_ref()
+        .and_then(|arena| arena.get(handle))
+    {
         process.session.store(session, Ordering::Release);
         process.session_origin.store(origin, Ordering::Release);
         process.lease_until.store(0, Ordering::Release);
-        process.agent.store(agent_pointer(session), Ordering::Release);
+        process
+            .agent
+            .store(agent_pointer(session), Ordering::Release);
     }
 }
 
@@ -1083,13 +1114,21 @@ fn agent_pointer(session: u64) -> *mut crate::agent::Agent {
 }
 
 pub fn set_lease(handle: TypedHandle<ProcessObject>, until: u64) {
-    if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(handle)) {
+    if let Some(process) = PROCESSES
+        .lock()
+        .as_ref()
+        .and_then(|arena| arena.get(handle))
+    {
         process.lease_until.store(until, Ordering::Release);
     }
 }
 
 pub fn set_spawn_session(handle: TypedHandle<ProcessObject>, session: u64) {
-    if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(handle)) {
+    if let Some(process) = PROCESSES
+        .lock()
+        .as_ref()
+        .and_then(|arena| arena.get(handle))
+    {
         process.spawn_session.store(session, Ordering::Release);
     }
 }
@@ -1097,7 +1136,11 @@ pub fn set_spawn_session(handle: TypedHandle<ProcessObject>, session: u64) {
 /// Spawn-time inheritance: the child acts for the parent's session (or the
 /// session the parent was explicitly told to start), and receives the
 /// parent's elevation lease only when the spawn asks for it.
-pub fn inherit_identity(parent: TypedHandle<ProcessObject>, child: TypedHandle<ProcessObject>, pass_lease: bool) {
+pub fn inherit_identity(
+    parent: TypedHandle<ProcessObject>,
+    child: TypedHandle<ProcessObject>,
+    pass_lease: bool,
+) {
     let Some(p) = identity(parent) else { return };
     let (session, origin) = if p.spawn_session != 0 {
         (p.spawn_session, p.session)
@@ -1107,8 +1150,14 @@ pub fn inherit_identity(parent: TypedHandle<ProcessObject>, child: TypedHandle<P
     if let Some(process) = PROCESSES.lock().as_ref().and_then(|arena| arena.get(child)) {
         process.session.store(session, Ordering::Release);
         process.session_origin.store(origin, Ordering::Release);
-        process.agent.store(agent_pointer(session), Ordering::Release);
-        let lease = if pass_lease && p.spawn_session == 0 && p.elevated() { p.lease_until } else { 0 };
+        process
+            .agent
+            .store(agent_pointer(session), Ordering::Release);
+        let lease = if pass_lease && p.spawn_session == 0 && p.elevated() {
+            p.lease_until
+        } else {
+            0
+        };
         process.lease_until.store(lease, Ordering::Release);
     }
 }
@@ -1121,8 +1170,14 @@ pub fn identities() -> alloc::vec::Vec<Identity> {
         .map(|index| index.values().copied().collect())
         .unwrap_or_default();
     let processes = PROCESSES.lock();
-    let Some(arena) = processes.as_ref() else { return alloc::vec::Vec::new() };
-    handles.into_iter().filter_map(|h| arena.get(h)).map(identity_of_object).collect()
+    let Some(arena) = processes.as_ref() else {
+        return alloc::vec::Vec::new();
+    };
+    handles
+        .into_iter()
+        .filter_map(|h| arena.get(h))
+        .map(identity_of_object)
+        .collect()
 }
 
 /// Queues `pid` for termination. Running threads observe it at their next
@@ -1131,11 +1186,17 @@ pub fn request_termination(pid: u64) -> Result<(), &'static str> {
     if pid == 0 {
         return Err("process: invalid pid");
     }
-    if KILL_PENDING.iter().any(|slot| slot.load(Ordering::Acquire) == pid) {
+    if KILL_PENDING
+        .iter()
+        .any(|slot| slot.load(Ordering::Acquire) == pid)
+    {
         return Ok(());
     }
     for slot in KILL_PENDING.iter() {
-        if slot.compare_exchange(0, pid, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        if slot
+            .compare_exchange(0, pid, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
             KILL_COUNT.fetch_add(1, Ordering::AcqRel);
             return Ok(());
         }
@@ -1150,10 +1211,17 @@ pub fn take_current_termination() -> bool {
     if KILL_COUNT.load(Ordering::Acquire) == 0 {
         return false;
     }
-    let Some(handle) = current_handle() else { return false };
-    let Some(pid) = pid_of(handle) else { return false };
+    let Some(handle) = current_handle() else {
+        return false;
+    };
+    let Some(pid) = pid_of(handle) else {
+        return false;
+    };
     for slot in KILL_PENDING.iter() {
-        if slot.compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        if slot
+            .compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
             KILL_COUNT.fetch_sub(1, Ordering::AcqRel);
             return true;
         }
@@ -1174,7 +1242,10 @@ pub fn set_adopter(handle: TypedHandle<ProcessObject>) {
 /// dead process to be reaped.
 fn release_at_death(pid: u64) {
     let adopter = ADOPTER.load(Ordering::Acquire);
-    let handle = PROCESS_INDEX.lock().as_ref().and_then(|index| index.get(&pid).copied());
+    let handle = PROCESS_INDEX
+        .lock()
+        .as_ref()
+        .and_then(|index| index.get(&pid).copied());
     let Some(handle) = handle else { return };
     if adopter != 0 && adopter != handle.as_u64() {
         let handles: alloc::vec::Vec<TypedHandle<ProcessObject>> = PROCESS_INDEX
@@ -1201,7 +1272,10 @@ fn release_at_death(pid: u64) {
         };
         // Teardown is deferred; act only on a process that is still dead
         // (the in-kernel test harness re-runs programs in one process).
-        if !matches!(process.state, ProcessState::Exited(_) | ProcessState::Faulted { .. }) {
+        if !matches!(
+            process.state,
+            ProcessState::Exited(_) | ProcessState::Faulted { .. }
+        ) {
             return;
         }
         process
@@ -1218,13 +1292,18 @@ fn release_at_death(pid: u64) {
 }
 
 pub fn pid_of(handle: TypedHandle<ProcessObject>) -> Option<u64> {
-    PROCESSES.lock().as_ref()?.get(handle).map(|process| process.pid)
+    PROCESSES
+        .lock()
+        .as_ref()?
+        .get(handle)
+        .map(|process| process.pid)
 }
 
 const TEARDOWN_SLOTS: usize = 64;
 static TEARDOWN_QUEUE: [core::sync::atomic::AtomicU64; TEARDOWN_SLOTS] =
     [const { core::sync::atomic::AtomicU64::new(0) }; TEARDOWN_SLOTS];
-static TEARDOWN_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static TEARDOWN_PENDING: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 fn queue_teardown(pid: u64) {
     for slot in TEARDOWN_QUEUE.iter() {

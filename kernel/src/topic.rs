@@ -26,7 +26,10 @@
 //! a reader can tell that a slot was overwritten under it.
 
 use crate::agent::{Agent, Envelope, Mode, MAX_AXES};
-use crate::objects::{AuthorityRecord, CapabilityToken, EmuruHandle, PolicyId, Rights, TYPE_ID_TOPIC, TYPE_ID_TOPIC_SPACE};
+use crate::objects::{
+    AuthorityRecord, CapabilityToken, EmuruHandle, PolicyId, Rights, TYPE_ID_TOPIC,
+    TYPE_ID_TOPIC_SPACE,
+};
 use crate::sleep::EventQueue;
 use crate::sync::IrqSafeSpinlock;
 use crate::usr::{self, SharedBuffer, ERR_AGAIN, ERR_INVALID, ERR_NOENT, ERR_NOMEM, ERR_PERM};
@@ -143,7 +146,8 @@ unsafe impl Sync for Topic {}
 /// stays put is what lets a crashed node come back to the same ring.
 static TOPICS: IrqSafeSpinlock<Vec<&'static Topic>> = IrqSafeSpinlock::new(Vec::new());
 /// Lock-free index for the publish path.
-static TABLE: [AtomicPtr<Topic>; MAX_TOPICS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_TOPICS];
+static TABLE: [AtomicPtr<Topic>; MAX_TOPICS] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_TOPICS];
 static NEXT_LEASE: AtomicU64 = AtomicU64::new(u64::MAX);
 static SPACE: AtomicPtr<AuthorityRecord> = AtomicPtr::new(core::ptr::null_mut());
 
@@ -156,7 +160,12 @@ pub fn space_authority() -> &'static AuthorityRecord {
     let fresh = Box::into_raw(Box::new(
         AuthorityRecord::new(object, PolicyId::new(0x544f_5049_4353).unwrap(), 1).unwrap(),
     ));
-    match SPACE.compare_exchange(core::ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire) {
+    match SPACE.compare_exchange(
+        core::ptr::null_mut(),
+        fresh,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
         Ok(_) => unsafe { &*fresh },
         Err(winner) => unsafe {
             drop(Box::from_raw(fresh));
@@ -197,7 +206,9 @@ impl Topic {
 
     fn slot(&self, number: u64) -> *mut Slot {
         let offset = HEADER_BYTES + (number - 1) % self.slots as u64 * self.stride as u64;
-        self.buffer.kernel_ptr(offset).map_or(core::ptr::null_mut(), |(pointer, _)| pointer as *mut Slot)
+        self.buffer
+            .kernel_ptr(offset)
+            .map_or(core::ptr::null_mut(), |(pointer, _)| pointer as *mut Slot)
     }
 
     /// Appends a command record. The caller holds the state lock, so there is
@@ -247,7 +258,11 @@ impl Topic {
     fn command(&self, pid: u64, wanted: &[i64]) -> Result<u64, u64> {
         let now = crate::sleep::now_us();
         let mut state = self.state.lock();
-        let Some(index) = state.mappings.iter().position(|m| m.pid == pid && m.publisher) else {
+        let Some(index) = state
+            .mappings
+            .iter()
+            .position(|m| m.pid == pid && m.publisher)
+        else {
             return Err(ERR_PERM);
         };
         let (agent, envelope, mode) = {
@@ -272,7 +287,8 @@ impl Topic {
         let mut outside = false;
         for (axis, &want) in wanted.iter().enumerate() {
             let last = state.last[axis];
-            let step = (envelope.rate[axis] as i128 * slew_us / 1_000_000).min(i64::MAX as i128) as i64;
+            let step =
+                (envelope.rate[axis] as i128 * slew_us / 1_000_000).min(i64::MAX as i128) as i64;
             // Position first, then slew: coming back into range from outside
             // is still not allowed to jump.
             let value = want
@@ -285,12 +301,21 @@ impl Topic {
             drop(state);
             if let Some(agent) = agent {
                 if agent.refused.fetch_add(1, Ordering::Relaxed) == 0 {
-                    crate::ark::identity::audit(agent.id, pid, false, &alloc::format!("command outside envelope {}", self.name));
+                    crate::ark::identity::audit(
+                        agent.id,
+                        pid,
+                        false,
+                        &alloc::format!("command outside envelope {}", self.name),
+                    );
                 }
             }
             return Err(ERR_PERM);
         }
-        let lease = if envelope.lease_us == 0 { DEFAULT_LEASE_US } else { envelope.lease_us };
+        let lease = if envelope.lease_us == 0 {
+            DEFAULT_LEASE_US
+        } else {
+            envelope.lease_us
+        };
         state.holder = pid;
         state.holder_is_agent = agent.is_some();
         state.holder_agent = agent.map_or(0, |a| a.id);
@@ -298,13 +323,24 @@ impl Topic {
         state.last_us = now;
         self.lease_until.store(now + lease, Ordering::Release);
         let publisher = agent.map_or(pid, |a| a.id);
-        unsafe { self.append(publisher, &accepted[..wanted.len()], if outside { RECORD_CLAMPED } else { 0 }) };
+        unsafe {
+            self.append(
+                publisher,
+                &accepted[..wanted.len()],
+                if outside { RECORD_CLAMPED } else { 0 },
+            )
+        };
         drop(state);
         NEXT_LEASE.fetch_min(now + lease, Ordering::AcqRel);
         if let Some(agent) = agent {
             agent.commands.fetch_add(1, Ordering::Relaxed);
             if outside && agent.clamped.fetch_add(1, Ordering::Relaxed) == 0 {
-                crate::ark::identity::audit(agent.id, pid, true, &alloc::format!("command clamped {}", self.name));
+                crate::ark::identity::audit(
+                    agent.id,
+                    pid,
+                    true,
+                    &alloc::format!("command clamped {}", self.name),
+                );
             }
         }
         self.signal();
@@ -316,7 +352,9 @@ fn valid_name(name: &str) -> bool {
     name.len() > 1
         && name.starts_with('/')
         && !name.ends_with('/')
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
 }
 
 fn find(name: &str) -> Option<&'static Topic> {
@@ -326,14 +364,19 @@ fn find(name: &str) -> Option<&'static Topic> {
 fn build(name: &str, request: &OpenRequest) -> Result<&'static Topic, u64> {
     let command = request.kind == KIND_COMMAND;
     let axes = if command { request.axes } else { 0 };
-    let message_bytes = if command { axes * 8 } else { request.message_bytes };
+    let message_bytes = if command {
+        axes * 8
+    } else {
+        request.message_bytes
+    };
     if !command && request.kind != KIND_STREAM
         || command && (axes == 0 || axes as usize > MAX_AXES)
         || message_bytes == 0
         || message_bytes > 16 << 20
         || request.slots < 2
         || request.slots > 4096
-        || command && (0..axes as usize).any(|a| request.min[a] > request.max[a] || request.rate[a] < 0)
+        || command
+            && (0..axes as usize).any(|a| request.min[a] > request.max[a] || request.rate[a] < 0)
     {
         return Err(ERR_INVALID);
     }
@@ -385,8 +428,12 @@ fn build(name: &str, request: &OpenRequest) -> Result<&'static Topic, u64> {
             min_interval_us: request.min_interval_us,
             lease_us: request.lease_us,
         },
-        authority: AuthorityRecord::new(EmuruHandle::new(id, TYPE_ID_TOPIC, 1), PolicyId::new(0x544f_5049_43).unwrap(), 1)
-            .map_err(|_| ERR_INVALID)?,
+        authority: AuthorityRecord::new(
+            EmuruHandle::new(id, TYPE_ID_TOPIC, 1),
+            PolicyId::new(0x544f_5049_43).unwrap(),
+            1,
+        )
+        .map_err(|_| ERR_INVALID)?,
         wake: EventQueue::new(),
         lease_until: AtomicU64::new(u64::MAX),
         state: IrqSafeSpinlock::new(State {
@@ -413,11 +460,19 @@ fn open(space_rights: Rights, address: u64, length: u64) -> Result<u64, u64> {
     if request.version != 1 || publish == subscribe || request.mode & !7 != 0 {
         return Err(ERR_INVALID);
     }
-    let needed = if publish { PUBLISH_RIGHT } else { SUBSCRIBE_RIGHT };
+    let needed = if publish {
+        PUBLISH_RIGHT
+    } else {
+        SUBSCRIBE_RIGHT
+    };
     if !space_rights.contains(Rights::from_bits(needed)) {
         return Err(ERR_PERM);
     }
-    let end = request.name.iter().position(|b| *b == 0).ok_or(ERR_INVALID)?;
+    let end = request
+        .name
+        .iter()
+        .position(|b| *b == 0)
+        .ok_or(ERR_INVALID)?;
     let name = core::str::from_utf8(&request.name[..end]).map_err(|_| ERR_INVALID)?;
     if !valid_name(name) {
         return Err(ERR_INVALID);
@@ -478,7 +533,11 @@ fn open(space_rights: Rights, address: u64, length: u64) -> Result<u64, u64> {
     }
     {
         let state = topic.state.lock();
-        if state.mappings.iter().any(|m| m.pid == caller.pid && m.publisher == publish) {
+        if state
+            .mappings
+            .iter()
+            .any(|m| m.pid == caller.pid && m.publisher == publish)
+        {
             return Err(ERR_EXISTS);
         }
         if writable && state.mappings.iter().any(|m| m.publisher) {
@@ -491,9 +550,15 @@ fn open(space_rights: Rights, address: u64, length: u64) -> Result<u64, u64> {
         Err(error)
     };
     let issued = unsafe {
-        crate::process::issue_object_capability(process, Rights::from_bits(needed), &topic.authority)
+        crate::process::issue_object_capability(
+            process,
+            Rights::from_bits(needed),
+            &topic.authority,
+        )
     };
-    let Ok(token) = issued else { return refuse(ERR_NOMEM) };
+    let Ok(token) = issued else {
+        return refuse(ERR_NOMEM);
+    };
     {
         let mut state = topic.state.lock();
         if writable && state.mappings.iter().any(|m| m.publisher) {
@@ -543,9 +608,10 @@ pub unsafe fn syscall(ctx_ptr: *mut crate::objects::CpuContext) {
             return;
         }
     };
-    let (Some(token), Some(subject)) =
-        (CapabilityToken::from_raw(ctx.rdi), crate::objects::PrincipalId::new(ctx.r9))
-    else {
+    let (Some(token), Some(subject)) = (
+        CapabilityToken::from_raw(ctx.rdi),
+        crate::objects::PrincipalId::new(ctx.r9),
+    ) else {
         ctx.rax = ERR_PERM;
         return;
     };
@@ -568,7 +634,8 @@ pub unsafe fn syscall(ctx_ptr: *mut crate::objects::CpuContext) {
                 return Err(ERR_INVALID);
             }
             if count != 0 {
-                let bytes = core::slice::from_raw_parts_mut(wanted.as_mut_ptr() as *mut u8, count * 8);
+                let bytes =
+                    core::slice::from_raw_parts_mut(wanted.as_mut_ptr() as *mut u8, count * 8);
                 crate::memory::copy_from_user(space, bytes, address).map_err(|_| usr::ERR_FAULT)?;
             }
         }
@@ -586,14 +653,17 @@ pub unsafe fn syscall(ctx_ptr: *mut crate::objects::CpuContext) {
         }
     };
     if operation == OP_OPEN {
-        let rights = crate::process::with_current_access(|process, _| process.capabilities.inspect(token).ok().map(|d| d.rights))
-            .flatten()
-            .unwrap_or(Rights::from_bits(0));
+        let rights = crate::process::with_current_access(|process, _| {
+            process.capabilities.inspect(token).ok().map(|d| d.rights)
+        })
+        .flatten()
+        .unwrap_or(Rights::from_bits(0));
         ctx.rax = open(rights, address, length).unwrap_or_else(|e| e);
         return;
     }
     if operation == OP_LIST {
-        ctx.rax = usr::copy_out(address, clip(&describe(), length)).map_or_else(|e| e, |()| clip(&describe(), length).len() as u64);
+        ctx.rax = usr::copy_out(address, clip(&describe(), length))
+            .map_or_else(|e| e, |()| clip(&describe(), length).len() as u64);
         return;
     }
     let Some(topic) = by_handle(object) else {
@@ -650,7 +720,9 @@ pub fn on_tick() {
     if NEXT_LEASE.load(Ordering::Acquire) > now {
         return;
     }
-    let Some(topics) = TOPICS.try_lock() else { return };
+    let Some(topics) = TOPICS.try_lock() else {
+        return;
+    };
     // An exchange, not a store: a command that lowers this right now must
     // either be seen in the scan below or lower it again afterwards.
     NEXT_LEASE.swap(u64::MAX, Ordering::SeqCst);
@@ -666,7 +738,11 @@ pub fn on_tick() {
         }
         let mut state = topic.state.lock();
         if topic.lease_until.load(Ordering::Acquire) <= now {
-            let who = if state.holder_is_agent { state.holder_agent } else { state.holder };
+            let who = if state.holder_is_agent {
+                state.holder_agent
+            } else {
+                state.holder
+            };
             if topic.hold(&mut state) {
                 stopped.push((topic, who));
             }
@@ -675,7 +751,12 @@ pub fn on_tick() {
     drop(topics);
     for (topic, who) in stopped {
         topic.signal();
-        crate::ark::identity::audit(who, 0, true, &alloc::format!("lease ran out, holding {}", topic.name));
+        crate::ark::identity::audit(
+            who,
+            0,
+            true,
+            &alloc::format!("lease ran out, holding {}", topic.name),
+        );
     }
 }
 
@@ -711,12 +792,17 @@ fn release_if(matches: impl Fn(&State) -> bool) -> usize {
 
 /// Closing the capability unmaps the ring.
 pub fn close(object: EmuruHandle, pid: u64, rights: Rights) {
-    let Some(topic) = by_handle(object) else { return };
+    let Some(topic) = by_handle(object) else {
+        return;
+    };
     let publisher = rights.contains(Rights::from_bits(PUBLISH_RIGHT));
     let (mapping, held) = {
         let mut state = topic.state.lock();
         let held = publisher && state.holder == pid && topic.hold(&mut state);
-        let index = state.mappings.iter().position(|m| m.pid == pid && m.publisher == publisher);
+        let index = state
+            .mappings
+            .iter()
+            .position(|m| m.pid == pid && m.publisher == publisher);
         (index.map(|i| state.mappings.swap_remove(i)), held)
     };
     if held {
@@ -732,7 +818,11 @@ pub fn release_pid(pid: u64) {
     for entry in &TABLE[..count] {
         let topic = unsafe { &*entry.load(Ordering::Acquire) };
         for right in [PUBLISH_RIGHT, SUBSCRIBE_RIGHT] {
-            close(EmuruHandle::new(topic.id, TYPE_ID_TOPIC, 1), pid, Rights::from_bits(right));
+            close(
+                EmuruHandle::new(topic.id, TYPE_ID_TOPIC, 1),
+                pid,
+                Rights::from_bits(right),
+            );
         }
     }
 }
@@ -758,7 +848,11 @@ pub fn describe() -> String {
             out,
             "{}\t{}\t{}\t{}\t{}\t{}\t{}",
             topic.name,
-            if topic.kind == KIND_COMMAND { "command" } else { "stream" },
+            if topic.kind == KIND_COMMAND {
+                "command"
+            } else {
+                "stream"
+            },
             topic.message_bytes,
             topic.header().head.load(Ordering::Relaxed),
             publishers,

@@ -17,8 +17,11 @@ struct Backlog {
     tail: usize,
 }
 const BACKLOG: usize = 64 * 1024;
-static QUEUE: crate::sync::IrqSafeSpinlock<Backlog> =
-    crate::sync::IrqSafeSpinlock::new(Backlog { bytes: [0; BACKLOG], head: 0, tail: 0 });
+static QUEUE: crate::sync::IrqSafeSpinlock<Backlog> = crate::sync::IrqSafeSpinlock::new(Backlog {
+    bytes: [0; BACKLOG],
+    head: 0,
+    tail: 0,
+});
 static PORT: crate::sync::IrqSafeSpinlock<()> = crate::sync::IrqSafeSpinlock::new(());
 static DEFERRED: AtomicBool = AtomicBool::new(false);
 static WAITING: AtomicUsize = AtomicUsize::new(0);
@@ -32,7 +35,9 @@ pub fn drain(limit: usize) -> bool {
     if WAITING.load(Ordering::Acquire) == 0 {
         return false;
     }
-    let Some(_port) = PORT.try_lock() else { return false };
+    let Some(_port) = PORT.try_lock() else {
+        return false;
+    };
     let mut sent = 0;
     while sent < limit {
         let mut burst = [0u8; 16];

@@ -19,7 +19,9 @@ pub mod soft;
 
 use crate::driver::virtio_gpu::{self as vgpu, RlBacking, RlBox, RlResourceDesc};
 use crate::sync::Spinlock;
-use crate::usr::{self, Caller, SharedBuffer, ERR_FAULT, ERR_INVALID, ERR_NOMEM, ERR_NOSYS, ERR_PERM};
+use crate::usr::{
+    self, Caller, SharedBuffer, ERR_FAULT, ERR_INVALID, ERR_NOMEM, ERR_NOSYS, ERR_PERM,
+};
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -476,7 +478,10 @@ impl State {
     }
 
     fn object(&mut self, pid: u64) -> u32 {
-        let context = self.contexts.get_mut(&host_key(pid)).expect("rayleigh: context exists");
+        let context = self
+            .contexts
+            .get_mut(&host_key(pid))
+            .expect("rayleigh: context exists");
         let id = context.next_object;
         context.next_object += 1;
         id
@@ -492,7 +497,11 @@ static STATE: Spinlock<State> = Spinlock::new(State::new());
 const SHARED_HOST_CONTEXT: bool = true;
 
 fn host_key(pid: u64) -> u64 {
-    if SHARED_HOST_CONTEXT { 0 } else { pid }
+    if SHARED_HOST_CONTEXT {
+        0
+    } else {
+        pid
+    }
 }
 static LAST_OPCODE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static REJECTIONS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -599,7 +608,9 @@ pub fn init() {
                 }
                 return;
             }
-            Err(error) => crate::serial_log!("rayleigh: VirGL init failed ({:#x}); using software", error),
+            Err(error) => {
+                crate::serial_log!("rayleigh: VirGL init failed ({:#x}); using software", error)
+            }
         }
     }
     state.backend = BACKEND_SOFTWARE;
@@ -731,7 +742,14 @@ fn create_image(state: &mut State, caller: Caller, request: &mut ImageRequest) -
             if state.backend != BACKEND_VIRGL || request.usage & USAGE_CPU != 0 {
                 return Err(ERR_INVALID);
             }
-            (if request.format == FORMAT_RGBA16F { 8 } else { 16 }, 0)
+            (
+                if request.format == FORMAT_RGBA16F {
+                    8
+                } else {
+                    16
+                },
+                0,
+            )
         }
         _ => return Err(ERR_INVALID),
     };
@@ -767,9 +785,21 @@ fn create_image(state: &mut State, caller: Caller, request: &mut ImageRequest) -
         if request.usage & USAGE_RENDER != 0 && request.format != FORMAT_DEPTH {
             bind |= BIND_RENDER_TARGET;
         }
-        virgl_create_image(state, caller.pid, &mut image, image_virgl_format(request.format), bind)?;
+        virgl_create_image(
+            state,
+            caller.pid,
+            &mut image,
+            image_virgl_format(request.format),
+            bind,
+        )?;
     } else {
-        soft::prepare_image(&mut image.pixels, image.usage, image.format, request.width, request.height)?;
+        soft::prepare_image(
+            &mut image.pixels,
+            image.usage,
+            image.format,
+            request.width,
+            request.height,
+        )?;
     }
     let handle = state.handle();
     request.handle = handle;
@@ -787,10 +817,24 @@ fn sampler_view_words(view: u32, resource: u32, format: u32) -> [u32; 7] {
     } else {
         (1 << 3) | (2 << 6) | (3 << 9)
     };
-    [cmd0(CCMD_CREATE_OBJECT, OBJ_SAMPLER_VIEW, 6), view, resource, format, 0, 0, swizzle]
+    [
+        cmd0(CCMD_CREATE_OBJECT, OBJ_SAMPLER_VIEW, 6),
+        view,
+        resource,
+        format,
+        0,
+        0,
+        swizzle,
+    ]
 }
 
-fn virgl_create_image(state: &mut State, pid: u64, image: &mut Image, format: u32, bind: u32) -> Result<(), u64> {
+fn virgl_create_image(
+    state: &mut State,
+    pid: u64,
+    image: &mut Image,
+    format: u32,
+    bind: u32,
+) -> Result<(), u64> {
     let context = state.context_id(pid);
     let resource = state.resource();
     vgpu::rl_create_resource(
@@ -823,7 +867,14 @@ fn virgl_create_image(state: &mut State, pid: u64, image: &mut Image, format: u3
     let mut encoder = Encoder::new(context);
     if bind & (BIND_RENDER_TARGET | BIND_DEPTH_STENCIL) != 0 {
         let surface = state.object(pid);
-        encoder.push(&[cmd0(CCMD_CREATE_OBJECT, OBJ_SURFACE, 5), surface, resource, format, 0, 0])?;
+        encoder.push(&[
+            cmd0(CCMD_CREATE_OBJECT, OBJ_SURFACE, 5),
+            surface,
+            resource,
+            format,
+            0,
+            0,
+        ])?;
         image.surface = surface;
     }
     if bind & BIND_SAMPLER_VIEW != 0 {
@@ -851,7 +902,8 @@ fn view_for(state: &mut State, pid: u64, handle: u32) -> Result<u32, u64> {
     let (resource, format) = (image.resource, image_virgl_format(image.format));
     vgpu::rl_attach_to_context(context, resource).map_err(|_| ERR_FAULT)?;
     let view = state.object(pid);
-    vgpu::rl_submit(context, &sampler_view_words(view, resource, format), false).map_err(|_| ERR_FAULT)?;
+    vgpu::rl_submit(context, &sampler_view_words(view, resource, format), false)
+        .map_err(|_| ERR_FAULT)?;
     state
         .images
         .get_mut(&handle)
@@ -861,7 +913,11 @@ fn view_for(state: &mut State, pid: u64, handle: u32) -> Result<u32, u64> {
     Ok(view)
 }
 
-fn create_buffer(state: &mut State, caller: Caller, request: &mut BufferRequest) -> Result<(), u64> {
+fn create_buffer(
+    state: &mut State,
+    caller: Caller,
+    request: &mut BufferRequest,
+) -> Result<(), u64> {
     if request.size == 0 || request.size > 64 * 1024 * 1024 || request.usage == 0 {
         return Err(ERR_INVALID);
     }
@@ -878,7 +934,11 @@ fn create_buffer(state: &mut State, caller: Caller, request: &mut BufferRequest)
             RlResourceDesc {
                 target: PIPE_BUFFER,
                 format: VFMT_R8_UNORM,
-                bind: if request.usage == BUFFER_INDEX { BIND_INDEX_BUFFER } else { BIND_VERTEX_BUFFER },
+                bind: if request.usage == BUFFER_INDEX {
+                    BIND_INDEX_BUFFER
+                } else {
+                    BIND_VERTEX_BUFFER
+                },
                 width: request.size,
                 height: 1,
                 depth: 1,
@@ -912,7 +972,11 @@ fn create_buffer(state: &mut State, caller: Caller, request: &mut BufferRequest)
     Ok(())
 }
 
-fn create_shader(state: &mut State, caller: Caller, request: &mut ShaderRequest) -> Result<(), u64> {
+fn create_shader(
+    state: &mut State,
+    caller: Caller,
+    request: &mut ShaderRequest,
+) -> Result<(), u64> {
     if state.backend != BACKEND_VIRGL {
         // Custom programs need a real shader compiler; the software backend
         // only executes the documented built-in set.
@@ -922,7 +986,10 @@ fn create_shader(state: &mut State, caller: Caller, request: &mut ShaderRequest)
         return Err(ERR_INVALID);
     }
     let text = usr::copy_in(request.text, request.length as usize)?;
-    if text.iter().any(|&byte| byte == 0 || byte > 0x7e && byte != b'\n') {
+    if text
+        .iter()
+        .any(|&byte| byte == 0 || byte > 0x7e && byte != b'\n')
+    {
         return Err(ERR_INVALID);
     }
     let object = state.object(caller.pid);
@@ -943,8 +1010,15 @@ fn create_shader(state: &mut State, caller: Caller, request: &mut ShaderRequest)
 }
 
 fn resolve_shader(state: &State, pid: u64, handle: u32, stage: u32) -> Result<(u32, u32), u64> {
-    if let Some(index) = BUILTIN_SHADERS.iter().position(|(id, s, _)| *id == handle && *s == stage) {
-        let object = state.contexts.get(&host_key(pid)).map(|c| c.builtin_objects[index]).unwrap_or(0);
+    if let Some(index) = BUILTIN_SHADERS
+        .iter()
+        .position(|(id, s, _)| *id == handle && *s == stage)
+    {
+        let object = state
+            .contexts
+            .get(&host_key(pid))
+            .map(|c| c.builtin_objects[index])
+            .unwrap_or(0);
         return Ok((object, handle));
     }
     let shader = state.shaders.get(&handle).ok_or(ERR_INVALID)?;
@@ -954,7 +1028,11 @@ fn resolve_shader(state: &State, pid: u64, handle: u32, stage: u32) -> Result<(u
     Ok((shader.object, 0))
 }
 
-fn create_pipeline(state: &mut State, caller: Caller, request: &mut PipelineRequest) -> Result<(), u64> {
+fn create_pipeline(
+    state: &mut State,
+    caller: Caller,
+    request: &mut PipelineRequest,
+) -> Result<(), u64> {
     if request.attribute_count as usize > MAX_ATTRIBUTES
         || request.attribute_count == 0
         || request.stride == 0
@@ -975,7 +1053,8 @@ fn create_pipeline(state: &mut State, caller: Caller, request: &mut PipelineRequ
     if state.owned_count(caller.pid) >= MAX_OBJECTS_PER_PROCESS {
         return Err(ERR_NOMEM);
     }
-    let (vs_object, builtin_vs) = resolve_shader(state, caller.pid, request.vertex_shader, STAGE_VERTEX)?;
+    let (vs_object, builtin_vs) =
+        resolve_shader(state, caller.pid, request.vertex_shader, STAGE_VERTEX)?;
     let (fs_object, builtin_fs) =
         resolve_shader(state, caller.pid, request.fragment_shader, STAGE_FRAGMENT)?;
     if state.backend == BACKEND_SOFTWARE && (builtin_vs == 0 || builtin_fs == 0) {
@@ -1003,11 +1082,20 @@ fn create_pipeline(state: &mut State, caller: Caller, request: &mut PipelineRequ
         let mut encoder = Encoder::new(state.context_id(caller.pid));
         let ve = state.object(caller.pid);
         let mut words = alloc::vec![
-            cmd0(CCMD_CREATE_OBJECT, OBJ_VERTEX_ELEMENTS, request.attribute_count * 4 + 1),
+            cmd0(
+                CCMD_CREATE_OBJECT,
+                OBJ_VERTEX_ELEMENTS,
+                request.attribute_count * 4 + 1
+            ),
             ve
         ];
         for attribute in &request.attributes[..request.attribute_count as usize] {
-            words.extend_from_slice(&[attribute.offset, 0, 0, attribute_format(attribute.format).unwrap()]);
+            words.extend_from_slice(&[
+                attribute.offset,
+                0,
+                0,
+                attribute_format(attribute.format).unwrap(),
+            ]);
         }
         encoder.push(&words)?;
         pipeline.vertex_elements = ve;
@@ -1017,13 +1105,30 @@ fn create_pipeline(state: &mut State, caller: Caller, request: &mut PipelineRequ
         const SRC_ALPHA: u32 = 3;
         const INV_SRC_ALPHA: u32 = 0x13;
         let rt = match request.blend {
-            BLEND_ALPHA => 1 | (SRC_ALPHA << 4) | (INV_SRC_ALPHA << 9) | (ONE << 17) | (INV_SRC_ALPHA << 22),
+            BLEND_ALPHA => {
+                1 | (SRC_ALPHA << 4) | (INV_SRC_ALPHA << 9) | (ONE << 17) | (INV_SRC_ALPHA << 22)
+            }
             BLEND_ADDITIVE => 1 | (SRC_ALPHA << 4) | (ONE << 9) | (ONE << 17) | (ONE << 22),
-            BLEND_PREMULTIPLIED => 1 | (ONE << 4) | (INV_SRC_ALPHA << 9) | (ONE << 17) | (INV_SRC_ALPHA << 22),
+            BLEND_PREMULTIPLIED => {
+                1 | (ONE << 4) | (INV_SRC_ALPHA << 9) | (ONE << 17) | (INV_SRC_ALPHA << 22)
+            }
             _ => 0,
         } | (0xf << 27);
         let blend = state.object(caller.pid);
-        encoder.push(&[cmd0(CCMD_CREATE_OBJECT, OBJ_BLEND, 11), blend, 0, 0, rt, 0, 0, 0, 0, 0, 0, 0])?;
+        encoder.push(&[
+            cmd0(CCMD_CREATE_OBJECT, OBJ_BLEND, 11),
+            blend,
+            0,
+            0,
+            rt,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ])?;
         pipeline.blend_object = blend;
 
         let dsa = state.object(caller.pid);
@@ -1122,7 +1227,11 @@ fn release_image(state: &mut State, image: Image) {
             let _ = vgpu::rl_submit(image.context, &words, false);
         }
         for (context, view) in &image.foreign_views {
-            let _ = vgpu::rl_submit(*context, &[cmd0(CCMD_DESTROY_OBJECT, OBJ_SAMPLER_VIEW, 1), *view], false);
+            let _ = vgpu::rl_submit(
+                *context,
+                &[cmd0(CCMD_DESTROY_OBJECT, OBJ_SAMPLER_VIEW, 1), *view],
+                false,
+            );
             let _ = vgpu::rl_detach_from_context(*context, image.resource);
         }
         let _ = vgpu::rl_destroy_resource(image.context, image.resource);
@@ -1204,7 +1313,11 @@ pub fn release_pid(pid: u64) {
     for handle in shaders {
         if let Some(shader) = state.shaders.remove(&handle) {
             if state.backend == BACKEND_VIRGL {
-                let _ = vgpu::rl_submit(context, &[cmd0(CCMD_DESTROY_OBJECT, OBJ_SHADER, 1), shader.object], false);
+                let _ = vgpu::rl_submit(
+                    context,
+                    &[cmd0(CCMD_DESTROY_OBJECT, OBJ_SHADER, 1), shader.object],
+                    false,
+                );
             }
         }
     }
@@ -1242,7 +1355,11 @@ pub fn share_image(owner: u64, handle: u32, with_pid: u64) -> bool {
 }
 
 pub fn image_size(handle: u32) -> Option<(u32, u32)> {
-    STATE.lock().images.get(&handle).map(|image| (image.width, image.height))
+    STATE
+        .lock()
+        .images
+        .get(&handle)
+        .map(|image| (image.width, image.height))
 }
 
 // ---------------------------------------------------------------------------
@@ -1268,7 +1385,14 @@ fn upload(state: &mut State, pid: u64, request: &UploadRequest) -> Result<(), u6
             vgpu::rl_transfer_to_host(
                 context,
                 image.resource,
-                RlBox { x, y, z: 0, w, h, d: 1 },
+                RlBox {
+                    x,
+                    y,
+                    z: 0,
+                    w,
+                    h,
+                    d: 1,
+                },
                 y as u64 * image.stride as u64 + x as u64 * texel as u64,
                 image.stride,
             )
@@ -1292,7 +1416,14 @@ fn upload(state: &mut State, pid: u64, request: &UploadRequest) -> Result<(), u6
             vgpu::rl_transfer_to_host(
                 context,
                 buffer.resource,
-                RlBox { x: offset, y: 0, z: 0, w: length, h: 1, d: 1 },
+                RlBox {
+                    x: offset,
+                    y: 0,
+                    z: 0,
+                    w: length,
+                    h: 1,
+                    d: 1,
+                },
                 offset as u64,
                 0,
             )
@@ -1324,7 +1455,14 @@ fn download(state: &mut State, pid: u64, request: &UploadRequest) -> Result<(), 
         vgpu::rl_transfer_from_host(
             context,
             image.resource,
-            RlBox { x, y, z: 0, w, h, d: 1 },
+            RlBox {
+                x,
+                y,
+                z: 0,
+                w,
+                h,
+                d: 1,
+            },
             y as u64 * image.stride as u64 + x as u64 * texel as u64,
             image.stride,
         )
@@ -1350,7 +1488,16 @@ fn read_word(words: &[u32], index: usize) -> u32 {
     words.get(index).copied().unwrap_or(0)
 }
 
-fn virgl_viewport(encoder: &mut Encoder, rec: &Recorder, x: f32, y: f32, w: f32, h: f32, near: f32, far: f32) -> Result<(), u64> {
+fn virgl_viewport(
+    encoder: &mut Encoder,
+    rec: &Recorder,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    near: f32,
+    far: f32,
+) -> Result<(), u64> {
     let half_depth = (far - near) * 0.5;
     let (scale_y, translate_y) = if rec.flip {
         (-h * 0.5, rec.target_height as f32 - (y + h * 0.5))
@@ -1369,7 +1516,14 @@ fn virgl_viewport(encoder: &mut Encoder, rec: &Recorder, x: f32, y: f32, w: f32,
     ])
 }
 
-fn virgl_scissor(encoder: &mut Encoder, rec: &Recorder, x: u32, y: u32, w: u32, h: u32) -> Result<(), u64> {
+fn virgl_scissor(
+    encoder: &mut Encoder,
+    rec: &Recorder,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> Result<(), u64> {
     let x0 = x.min(rec.target_width);
     let x1 = x.saturating_add(w).min(rec.target_width);
     let y0 = y.min(rec.target_height);
@@ -1387,7 +1541,11 @@ fn virgl_scissor(encoder: &mut Encoder, rec: &Recorder, x: u32, y: u32, w: u32, 
     ])
 }
 
-fn virgl_bind_pipeline(encoder: &mut Encoder, rec: &Recorder, pipeline: &Pipeline) -> Result<(), u64> {
+fn virgl_bind_pipeline(
+    encoder: &mut Encoder,
+    rec: &Recorder,
+    pipeline: &Pipeline,
+) -> Result<(), u64> {
     encoder.push(&[
         cmd0(CCMD_BIND_SHADER, 0, 2),
         pipeline.vertex_shader,
@@ -1432,7 +1590,14 @@ fn primitive(topology: u32) -> u32 {
     }
 }
 
-fn draw_vbo(encoder: &mut Encoder, mode: u32, start: u32, count: u32, indexed: bool, bias: i32) -> Result<(), u64> {
+fn draw_vbo(
+    encoder: &mut Encoder,
+    mode: u32,
+    start: u32,
+    count: u32,
+    indexed: bool,
+    bias: i32,
+) -> Result<(), u64> {
     encoder.push(&[
         cmd0(CCMD_DRAW_VBO, 0, 12),
         start,
@@ -1445,7 +1610,11 @@ fn draw_vbo(encoder: &mut Encoder, mode: u32, start: u32, count: u32, indexed: b
         0,
         0,
         if indexed { 0 } else { start },
-        if indexed { 0x00ff_ffff } else { start + count.saturating_sub(1) },
+        if indexed {
+            0x00ff_ffff
+        } else {
+            start + count.saturating_sub(1)
+        },
         0,
     ])
 }
@@ -1471,7 +1640,10 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
         }
         let args = &words[index + 1..index + length];
         commands += 1;
-        LAST_OPCODE.store(opcode | ((commands as u32) << 16), core::sync::atomic::Ordering::Relaxed);
+        LAST_OPCODE.store(
+            opcode | ((commands as u32) << 16),
+            core::sync::atomic::Ordering::Relaxed,
+        );
         match opcode {
             CMD_BEGIN_PASS => {
                 if args.len() < 8 {
@@ -1503,8 +1675,22 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
                 // so no render-time flip is required.
                 rec.flip = flip && SCANOUT_FLIP;
                 rec.in_pass = true;
-                encoder.push(&[cmd0(CCMD_SET_FRAMEBUFFER_STATE, 0, 3), 1, depth_surface, color_surface])?;
-                virgl_viewport(&mut encoder, &rec, 0.0, 0.0, target_width as f32, target_height as f32, 0.0, 1.0)?;
+                encoder.push(&[
+                    cmd0(CCMD_SET_FRAMEBUFFER_STATE, 0, 3),
+                    1,
+                    depth_surface,
+                    color_surface,
+                ])?;
+                virgl_viewport(
+                    &mut encoder,
+                    &rec,
+                    0.0,
+                    0.0,
+                    target_width as f32,
+                    target_height as f32,
+                    0.0,
+                    1.0,
+                )?;
                 virgl_scissor(&mut encoder, &rec, 0, 0, target_width, target_height)?;
                 let flags = args[2];
                 let mut buffers = 0;
@@ -1553,13 +1739,23 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
                     return Err(ERR_INVALID);
                 }
                 if args[2] == 0 || args[3] == 0 {
-                    virgl_scissor(&mut encoder, &rec, 0, 0, rec.target_width, rec.target_height)?;
+                    virgl_scissor(
+                        &mut encoder,
+                        &rec,
+                        0,
+                        0,
+                        rec.target_width,
+                        rec.target_height,
+                    )?;
                 } else {
                     virgl_scissor(&mut encoder, &rec, args[0], args[1], args[2], args[3])?;
                 }
             }
             CMD_PIPELINE => {
-                let pipeline = *state.pipelines.get(&read_word(args, 0)).ok_or(ERR_INVALID)?;
+                let pipeline = *state
+                    .pipelines
+                    .get(&read_word(args, 0))
+                    .ok_or(ERR_INVALID)?;
                 if pipeline.owner != pid {
                     return Err(ERR_PERM);
                 }
@@ -1582,10 +1778,18 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
             CMD_INDEX_BUFFER => {
                 let buffer = state.buffers.get(&read_word(args, 0)).ok_or(ERR_INVALID)?;
                 let size = read_word(args, 2);
-                if buffer.owner != pid || read_word(args, 1) >= buffer.size || !(size == 2 || size == 4) {
+                if buffer.owner != pid
+                    || read_word(args, 1) >= buffer.size
+                    || !(size == 2 || size == 4)
+                {
                     return Err(ERR_PERM);
                 }
-                encoder.push(&[cmd0(CCMD_SET_INDEX_BUFFER, 0, 3), buffer.resource, size, read_word(args, 1)])?;
+                encoder.push(&[
+                    cmd0(CCMD_SET_INDEX_BUFFER, 0, 3),
+                    buffer.resource,
+                    size,
+                    read_word(args, 1),
+                ])?;
             }
             CMD_TEXTURE => {
                 let slot = read_word(args, 0);
@@ -1612,7 +1816,11 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
             CMD_CONSTANTS => {
                 let stage = read_word(args, 0);
                 let count = read_word(args, 1) as usize;
-                if stage > STAGE_FRAGMENT || count == 0 || count > MAX_CONSTANTS || args.len() < 2 + count * 4 {
+                if stage > STAGE_FRAGMENT
+                    || count == 0
+                    || count > MAX_CONSTANTS
+                    || args.len() < 2 + count * 4
+                {
                     return Err(ERR_INVALID);
                 }
                 let mut words = Vec::with_capacity(3 + count * 4);
@@ -1628,7 +1836,14 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
                     return Err(ERR_INVALID);
                 }
                 let count = read_word(args, 1);
-                draw_vbo(&mut encoder, primitive(pipeline.topology), read_word(args, 0), count, false, 0)?;
+                draw_vbo(
+                    &mut encoder,
+                    primitive(pipeline.topology),
+                    read_word(args, 0),
+                    count,
+                    false,
+                    0,
+                )?;
                 state.stats.draws += 1;
                 state.stats.vertices += count as u64;
             }
@@ -1653,7 +1868,11 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
                 let pipeline = rec.pipeline.ok_or(ERR_INVALID)?;
                 let count = read_word(args, 0);
                 let bytes = count as usize * pipeline.stride as usize;
-                if !rec.in_pass || count == 0 || bytes > MAX_INLINE_BYTES || args.len() < 1 + bytes.div_ceil(4) {
+                if !rec.in_pass
+                    || count == 0
+                    || bytes > MAX_INLINE_BYTES
+                    || args.len() < 1 + bytes.div_ceil(4)
+                {
                     return Err(ERR_INVALID);
                 }
                 let dwords = bytes.div_ceil(4);
@@ -1682,8 +1901,20 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
                 ]);
                 words.extend_from_slice(&args[1..1 + dwords]);
                 encoder.push(&words)?;
-                encoder.push(&[cmd0(CCMD_SET_VERTEX_BUFFERS, 0, 3), pipeline.stride, offset, stream])?;
-                draw_vbo(&mut encoder, primitive(pipeline.topology), 0, count, false, 0)?;
+                encoder.push(&[
+                    cmd0(CCMD_SET_VERTEX_BUFFERS, 0, 3),
+                    pipeline.stride,
+                    offset,
+                    stream,
+                ])?;
+                draw_vbo(
+                    &mut encoder,
+                    primitive(pipeline.topology),
+                    0,
+                    count,
+                    false,
+                    0,
+                )?;
                 state.stats.draws += 1;
                 state.stats.vertices += count as u64;
                 state.stats.bytes_streamed += bytes as u64;
@@ -1698,7 +1929,9 @@ fn translate_virgl(state: &mut State, pid: u64, words: &[u32]) -> Result<u64, u6
                     return Err(ERR_PERM);
                 }
                 let (sx, sy, w, h, dx, dy) = (args[2], args[3], args[4], args[5], args[6], args[7]);
-                if sx + w > source.width || sy + h > source.height || dx + w > destination.width
+                if sx + w > source.width
+                    || sy + h > source.height
+                    || dx + w > destination.width
                     || dy + h > destination.height
                 {
                     return Err(ERR_INVALID);
@@ -1775,7 +2008,11 @@ fn submit(state: &mut State, pid: u64, request: &SubmitRequest) -> Result<u64, u
 // Display
 // ---------------------------------------------------------------------------
 
-fn display_acquire(state: &mut State, caller: Caller, request: &mut DisplayRequest) -> Result<(), u64> {
+fn display_acquire(
+    state: &mut State,
+    caller: Caller,
+    request: &mut DisplayRequest,
+) -> Result<(), u64> {
     if state.display_owner != 0 && state.display_owner != caller.pid {
         return Err(ERR_PERM);
     }
@@ -1820,7 +2057,13 @@ fn display_acquire(state: &mut State, caller: Caller, request: &mut DisplayReque
                 BIND_RENDER_TARGET | BIND_SAMPLER_VIEW | BIND_SCANOUT,
             )?;
         } else {
-            soft::prepare_image(&mut image.pixels, image.usage, image.format, image.width, image.height)?;
+            soft::prepare_image(
+                &mut image.pixels,
+                image.usage,
+                image.format,
+                image.width,
+                image.height,
+            )?;
             image.scanout = false; // software frames are already top-down
         }
         let handle = state.handle();
@@ -1844,17 +2087,30 @@ fn display_present(state: &mut State, pid: u64) -> Result<(), u64> {
     let (width, height) = (state.display_width, state.display_height);
     match state.backend {
         BACKEND_VIRGL => {
-            let resource = state.images.get(&state.display_image).map(|i| i.resource).unwrap_or(0);
+            let resource = state
+                .images
+                .get(&state.display_image)
+                .map(|i| i.resource)
+                .unwrap_or(0);
             if !state.scanout_bound {
                 vgpu::rl_set_scanout(resource, width, height).map_err(|_| ERR_FAULT)?;
                 state.scanout_bound = true;
             }
-            vgpu::rl_flush(resource, vgpu::VirtioGpuRect { x: 0, y: 0, width, height })
-                .map_err(|_| ERR_FAULT)?;
+            vgpu::rl_flush(
+                resource,
+                vgpu::VirtioGpuRect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+            )
+            .map_err(|_| ERR_FAULT)?;
             // A fenced no-op: QEMU only drives VirGL fence processing (and
             // with it timely GL flushing) when fences are outstanding.
             if PRESENT_FENCE {
-                vgpu::rl_submit(state.context_id(pid), &[cmd0(0, 0, 0)], true).map_err(|_| ERR_FAULT)?;
+                vgpu::rl_submit(state.context_id(pid), &[cmd0(0, 0, 0)], true)
+                    .map_err(|_| ERR_FAULT)?;
             }
             // Frame telemetry (fps, Settings) counts GPU presents too.
             crate::gpu::note_frame_presented();
@@ -1875,8 +2131,10 @@ fn display_present(state: &mut State, pid: u64) -> Result<(), u64> {
 // Syscall entry
 // ---------------------------------------------------------------------------
 
-static OP_CYCLES: [core::sync::atomic::AtomicU64; 12] = [const { core::sync::atomic::AtomicU64::new(0) }; 12];
-static OP_COUNT: [core::sync::atomic::AtomicU64; 12] = [const { core::sync::atomic::AtomicU64::new(0) }; 12];
+static OP_CYCLES: [core::sync::atomic::AtomicU64; 12] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; 12];
+static OP_COUNT: [core::sync::atomic::AtomicU64; 12] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; 12];
 static LOCK_CYCLES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static LAST_REPORT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
@@ -1890,7 +2148,11 @@ pub fn syscall(operation: u64, address: u64, length: u64) -> u64 {
     OP_COUNT[slot].fetch_add(1, Relaxed);
     let now = crate::sleep::now_us();
     let last = LAST_REPORT.load(Relaxed);
-    if now - last > 3_000_000 && LAST_REPORT.compare_exchange(last, now, Relaxed, Relaxed).is_ok() {
+    if now - last > 3_000_000
+        && LAST_REPORT
+            .compare_exchange(last, now, Relaxed, Relaxed)
+            .is_ok()
+    {
         let cpu = crate::scheduler::cycles_per_us().max(1);
         let report = |i: usize| {
             let n = OP_COUNT[i].swap(0, Relaxed);
@@ -1917,7 +2179,10 @@ fn syscall_inner(operation: u64, address: u64, length: u64, start: u64) -> u64 {
         return ERR_PERM;
     }
     let mut state = STATE.lock();
-    LOCK_CYCLES.fetch_add(crate::scheduler::executor::read_tsc() - start, core::sync::atomic::Ordering::Relaxed);
+    LOCK_CYCLES.fetch_add(
+        crate::scheduler::executor::read_tsc() - start,
+        core::sync::atomic::Ordering::Relaxed,
+    );
     if state.backend == BACKEND_NONE && operation != OP_QUERY {
         return ERR_NOSYS;
     }
@@ -1943,33 +2208,43 @@ fn syscall_inner(operation: u64, address: u64, length: u64, start: u64) -> u64 {
                 Err(error) => error,
             };
         }
-        OP_CREATE_IMAGE => usr::read_struct::<ImageRequest>(address, length).and_then(|mut request| {
-            create_image(&mut state, caller, &mut request)?;
-            usr::write_struct(address, &request).map(|_| request.handle as u64)
-        }),
-        OP_CREATE_BUFFER => usr::read_struct::<BufferRequest>(address, length).and_then(|mut request| {
-            create_buffer(&mut state, caller, &mut request)?;
-            usr::write_struct(address, &request).map(|_| request.handle as u64)
-        }),
+        OP_CREATE_IMAGE => {
+            usr::read_struct::<ImageRequest>(address, length).and_then(|mut request| {
+                create_image(&mut state, caller, &mut request)?;
+                usr::write_struct(address, &request).map(|_| request.handle as u64)
+            })
+        }
+        OP_CREATE_BUFFER => {
+            usr::read_struct::<BufferRequest>(address, length).and_then(|mut request| {
+                create_buffer(&mut state, caller, &mut request)?;
+                usr::write_struct(address, &request).map(|_| request.handle as u64)
+            })
+        }
         OP_DESTROY => destroy(&mut state, caller.pid, address as u32).map(|_| 0),
         OP_DOWNLOAD => usr::read_struct::<UploadRequest>(address, length)
             .and_then(|request| download(&mut state, caller.pid, &request).map(|_| 0)),
         OP_UPLOAD => usr::read_struct::<UploadRequest>(address, length)
             .and_then(|request| upload(&mut state, caller.pid, &request).map(|_| 0)),
-        OP_CREATE_SHADER => usr::read_struct::<ShaderRequest>(address, length).and_then(|mut request| {
-            create_shader(&mut state, caller, &mut request)?;
-            usr::write_struct(address, &request).map(|_| request.handle as u64)
-        }),
-        OP_CREATE_PIPELINE => usr::read_struct::<PipelineRequest>(address, length).and_then(|mut request| {
-            create_pipeline(&mut state, caller, &mut request)?;
-            usr::write_struct(address, &request).map(|_| request.handle as u64)
-        }),
+        OP_CREATE_SHADER => {
+            usr::read_struct::<ShaderRequest>(address, length).and_then(|mut request| {
+                create_shader(&mut state, caller, &mut request)?;
+                usr::write_struct(address, &request).map(|_| request.handle as u64)
+            })
+        }
+        OP_CREATE_PIPELINE => {
+            usr::read_struct::<PipelineRequest>(address, length).and_then(|mut request| {
+                create_pipeline(&mut state, caller, &mut request)?;
+                usr::write_struct(address, &request).map(|_| request.handle as u64)
+            })
+        }
         OP_SUBMIT => usr::read_struct::<SubmitRequest>(address, length)
             .and_then(|request| submit(&mut state, caller.pid, &request)),
-        OP_DISPLAY_ACQUIRE => usr::read_struct::<DisplayRequest>(address, length).and_then(|mut request| {
-            display_acquire(&mut state, caller, &mut request)?;
-            usr::write_struct(address, &request).map(|_| request.image as u64)
-        }),
+        OP_DISPLAY_ACQUIRE => {
+            usr::read_struct::<DisplayRequest>(address, length).and_then(|mut request| {
+                display_acquire(&mut state, caller, &mut request)?;
+                usr::write_struct(address, &request).map(|_| request.image as u64)
+            })
+        }
         OP_DISPLAY_PRESENT => display_present(&mut state, caller.pid).map(|_| 0),
         OP_STATS => {
             let stats = state.stats;
@@ -1994,11 +2269,31 @@ fn syscall_inner(operation: u64, address: u64, length: u64, start: u64) -> u64 {
 
 fn vertex_2d(out: &mut Vec<u32>, x: f32, y: f32, u: f32, v: f32, color: u32, params: [f32; 4]) {
     // color is 0xAARRGGBB; the attribute is R8G8B8A8 in memory order.
-    let rgba = ((color >> 16) & 0xff) | (color & 0xff00) | ((color & 0xff) << 16) | (color & 0xff00_0000);
-    out.extend_from_slice(&[f(x), f(y), f(u), f(v), rgba, f(params[0]), f(params[1]), f(params[2]), f(params[3])]);
+    let rgba =
+        ((color >> 16) & 0xff) | (color & 0xff00) | ((color & 0xff) << 16) | (color & 0xff00_0000);
+    out.extend_from_slice(&[
+        f(x),
+        f(y),
+        f(u),
+        f(v),
+        rgba,
+        f(params[0]),
+        f(params[1]),
+        f(params[2]),
+        f(params[3]),
+    ]);
 }
 
-fn sdf_rect(out: &mut Vec<u32>, x: f32, y: f32, w: f32, h: f32, radius: f32, soft: f32, color: u32) {
+fn sdf_rect(
+    out: &mut Vec<u32>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    soft: f32,
+    color: u32,
+) {
     let pad = soft;
     let (x0, y0, x1, y1) = (x - pad, y - pad, x + w + pad, y + h + pad);
     let (cx, cy) = (x + w * 0.5, y + h * 0.5);
@@ -2012,7 +2307,9 @@ fn sdf_rect(out: &mut Vec<u32>, x: f32, y: f32, w: f32, h: f32, radius: f32, sof
 fn boot_frame(state: &mut State) -> Result<(), u64> {
     let kernel = Caller {
         pid: 0,
-        address_space: crate::objects::TypedHandle::from_raw_handle(crate::objects::EmuruHandle::new(0, 0, 0)),
+        address_space: crate::objects::TypedHandle::from_raw_handle(
+            crate::objects::EmuruHandle::new(0, 0, 0),
+        ),
     };
     let mut display = DisplayRequest::default();
     display_acquire(state, kernel, &mut display)?;
@@ -2025,10 +2322,22 @@ fn boot_frame(state: &mut State) -> Result<(), u64> {
         blend: BLEND_ALPHA,
         ..Default::default()
     };
-    pipeline.attributes[0] = VertexAttribute { format: ATTR_FLOAT2, offset: 0 };
-    pipeline.attributes[1] = VertexAttribute { format: ATTR_FLOAT2, offset: 8 };
-    pipeline.attributes[2] = VertexAttribute { format: ATTR_UNORM8X4, offset: 16 };
-    pipeline.attributes[3] = VertexAttribute { format: ATTR_FLOAT4, offset: 20 };
+    pipeline.attributes[0] = VertexAttribute {
+        format: ATTR_FLOAT2,
+        offset: 0,
+    };
+    pipeline.attributes[1] = VertexAttribute {
+        format: ATTR_FLOAT2,
+        offset: 8,
+    };
+    pipeline.attributes[2] = VertexAttribute {
+        format: ATTR_UNORM8X4,
+        offset: 16,
+    };
+    pipeline.attributes[3] = VertexAttribute {
+        format: ATTR_FLOAT4,
+        offset: 20,
+    };
     create_pipeline(state, kernel, &mut pipeline)?;
     let (w, h) = (display.width as f32, display.height as f32);
     let mut vertices = Vec::new();
@@ -2036,12 +2345,39 @@ fn boot_frame(state: &mut State) -> Result<(), u64> {
     // single amber progress mark (no vendor logo).
     sdf_rect(&mut vertices, 0.0, 0.0, w, h, 0.0, 1.0, 0xff0b0d10);
     let bar_w = (w * 0.32).max(160.0);
-    sdf_rect(&mut vertices, (w - bar_w) * 0.5, h * 0.62, bar_w, 3.0, 1.0, 1.0, 0xff636b73);
-    sdf_rect(&mut vertices, (w - bar_w) * 0.5, h * 0.62, bar_w * 0.62, 3.0, 1.0, 1.0, 0xffd8a657);
+    sdf_rect(
+        &mut vertices,
+        (w - bar_w) * 0.5,
+        h * 0.62,
+        bar_w,
+        3.0,
+        1.0,
+        1.0,
+        0xff636b73,
+    );
+    sdf_rect(
+        &mut vertices,
+        (w - bar_w) * 0.5,
+        h * 0.62,
+        bar_w * 0.62,
+        3.0,
+        1.0,
+        1.0,
+        0xffd8a657,
+    );
     let count = (vertices.len() / 9) as u32;
     let mut words = alloc::vec![
-        CMD_BEGIN_PASS | (9 << 16), display.image, 0, PASS_CLEAR_COLOR, f(0.043), f(0.051), f(0.063), f(1.0), f(1.0),
-        CMD_PIPELINE | (2 << 16), pipeline.handle,
+        CMD_BEGIN_PASS | (9 << 16),
+        display.image,
+        0,
+        PASS_CLEAR_COLOR,
+        f(0.043),
+        f(0.051),
+        f(0.063),
+        f(1.0),
+        f(1.0),
+        CMD_PIPELINE | (2 << 16),
+        pipeline.handle,
     ];
     words.push(CMD_DRAW_INLINE | ((2 + vertices.len() as u32) << 16));
     words.push(count);

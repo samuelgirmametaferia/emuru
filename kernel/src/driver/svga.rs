@@ -87,11 +87,7 @@ static DEVICE: IrqSafeSpinlock<Option<SvgaDevice>> = IrqSafeSpinlock::new(None);
 /// Activates accelerated commands only when the primary firmware framebuffer
 /// is the SVGA device's own BAR. A secondary adapter must never be allowed to
 /// render into an unrelated scanout merely because its PCI ID is familiar.
-pub unsafe fn probe(
-    width: u32,
-    height: u32,
-    framebuffer_address: u64,
-) -> Result<bool, SvgaError> {
+pub unsafe fn probe(width: u32, height: u32, framebuffer_address: u64) -> Result<bool, SvgaError> {
     if DEVICE.lock().is_some() {
         return Ok(true);
     }
@@ -102,9 +98,7 @@ pub unsafe fn probe(
     let framebuffer = function
         .memory_bar(1)
         .ok_or(SvgaError::MissingFramebufferBar)?;
-    let fifo_bar = function
-        .memory_bar(2)
-        .ok_or(SvgaError::MissingFifoBar)?;
+    let fifo_bar = function.memory_bar(2).ok_or(SvgaError::MissingFifoBar)?;
     if io.size < 8 || width == 0 || height == 0 {
         return Err(SvgaError::UnsupportedMode);
     }
@@ -150,9 +144,7 @@ pub unsafe fn probe(
     let scanout_address = (read_register(io.base_port, SVGA_REG_FB_START) as u64)
         .checked_add(read_register(io.base_port, SVGA_REG_FB_OFFSET) as u64)
         .ok_or(SvgaError::UnsupportedMode)?;
-    if scanout_address != framebuffer.physical_address
-        || framebuffer_address != scanout_address
-    {
+    if scanout_address != framebuffer.physical_address || framebuffer_address != scanout_address {
         return Err(SvgaError::UnsupportedMode);
     }
 
@@ -201,8 +193,10 @@ pub fn fill_rect(x: u32, y: u32, width: u32, height: u32, color: u32) -> bool {
     if device.faulted
         || width == 0
         || height == 0
-        || x.checked_add(width).is_none_or(|right| right > device.width)
-        || y.checked_add(height).is_none_or(|bottom| bottom > device.height)
+        || x.checked_add(width)
+            .is_none_or(|right| right > device.width)
+        || y.checked_add(height)
+            .is_none_or(|bottom| bottom > device.height)
     {
         return false;
     }
@@ -212,9 +206,7 @@ pub fn fill_rect(x: u32, y: u32, width: u32, height: u32, color: u32) -> bool {
         return false;
     }
     device.commands = device.commands.saturating_add(1);
-    device.pixels = device
-        .pixels
-        .saturating_add(width as u64 * height as u64);
+    device.pixels = device.pixels.saturating_add(width as u64 * height as u64);
     true
 }
 
@@ -232,10 +224,7 @@ pub fn stats() -> SvgaStats {
 }
 
 pub fn ready() -> bool {
-    DEVICE
-        .lock()
-        .as_ref()
-        .is_some_and(|device| !device.faulted)
+    DEVICE.lock().as_ref().is_some_and(|device| !device.faulted)
 }
 
 /// QEMU and physical SVGA implementations may publish the new register mode

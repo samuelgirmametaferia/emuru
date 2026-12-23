@@ -147,7 +147,9 @@ pub fn drain(cpu_id: usize, consume: impl FnMut(EmuruHandle)) -> usize {
 /// Something was sent to this CPU that it has not picked up yet.
 #[inline]
 pub fn pending(cpu_id: usize) -> bool {
-    QUEUES.get(cpu_id).is_some_and(|queue| queue.pending.load(Ordering::Acquire))
+    QUEUES
+        .get(cpu_id)
+        .is_some_and(|queue| queue.pending.load(Ordering::Acquire))
 }
 
 pub fn overflow_count() -> u64 {

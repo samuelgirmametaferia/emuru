@@ -82,10 +82,18 @@ enum Instruction {
     LocalGet(u32),
     LocalSet(u32),
     LocalTee(u32),
-    I32Load { offset: u32 },
-    I64Load { offset: u32 },
-    I32Store { offset: u32 },
-    I64Store { offset: u32 },
+    I32Load {
+        offset: u32,
+    },
+    I64Load {
+        offset: u32,
+    },
+    I32Store {
+        offset: u32,
+    },
+    I64Store {
+        offset: u32,
+    },
     I32Eqz,
     I32Eq,
     I32Ne,
@@ -677,7 +685,11 @@ fn decode_instructions(
             0xac | 0xad => {
                 pop_type(&mut stack, ValueType::I32)?;
                 push_type(&mut stack, ValueType::I64)?;
-                if opcode == 0xac { Instruction::I64ExtendI32S } else { Instruction::I64ExtendI32U }
+                if opcode == 0xac {
+                    Instruction::I64ExtendI32S
+                } else {
+                    Instruction::I64ExtendI32U
+                }
             }
             _ => return Err(WasmError::InvalidOpcode),
         };

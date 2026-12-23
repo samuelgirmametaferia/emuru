@@ -32,7 +32,15 @@ unsafe fn read_once() -> u64 {
     while cmos(0x0a) & 0x80 != 0 {
         core::hint::spin_loop();
     }
-    let raw = [cmos(0x00), cmos(0x02), cmos(0x04), cmos(0x07), cmos(0x08), cmos(0x09), cmos(0x0b)];
+    let raw = [
+        cmos(0x00),
+        cmos(0x02),
+        cmos(0x04),
+        cmos(0x07),
+        cmos(0x08),
+        cmos(0x09),
+        cmos(0x0b),
+    ];
     decode(raw)
 }
 
@@ -70,17 +78,31 @@ fn decode(raw: [u8; 7]) -> u64 {
 pub fn set_from_driver(packed: u64, driver_id: u64) -> bool {
     let raw: [u8; 7] = core::array::from_fn(|i| (packed >> (8 * i)) as u8);
     let bcd = raw[6] & 0x04 == 0;
-    let field = |v: u8| if bcd { (v & 0x0f) as u32 + (v >> 4) as u32 * 10 } else { v as u32 };
+    let field = |v: u8| {
+        if bcd {
+            (v & 0x0f) as u32 + (v >> 4) as u32 * 10
+        } else {
+            v as u32
+        }
+    };
     let (second, minute, day, month) = (field(raw[0]), field(raw[1]), field(raw[3]), field(raw[4]));
     if second > 59 || minute > 59 || !(1..=31).contains(&day) || !(1..=12).contains(&month) {
-        crate::serial_log!("rtc: driver {} sent implausible registers {:#x}; ignored", driver_id, packed);
+        crate::serial_log!(
+            "rtc: driver {} sent implausible registers {:#x}; ignored",
+            driver_id,
+            packed
+        );
         return false;
     }
     let seconds = decode(raw);
     const YEAR_2000: u64 = 946_684_800;
     const YEAR_2200: u64 = 7_258_118_400;
     if !(YEAR_2000..YEAR_2200).contains(&seconds) {
-        crate::serial_log!("rtc: driver {} offered an implausible time {}; ignored", driver_id, seconds);
+        crate::serial_log!(
+            "rtc: driver {} offered an implausible time {}; ignored",
+            driver_id,
+            seconds
+        );
         return false;
     }
     if BOOT_UNIX.load(Ordering::Acquire) != 0 {
@@ -88,7 +110,11 @@ pub fn set_from_driver(packed: u64, driver_id: u64) -> bool {
     }
     BOOT_US.store(crate::sleep::now_us(), Ordering::Release);
     BOOT_UNIX.store(seconds, Ordering::Release);
-    crate::serial_log!("rtc: wall clock set by driver {} ({} s since 1970)", driver_id, seconds);
+    crate::serial_log!(
+        "rtc: wall clock set by driver {} ({} s since 1970)",
+        driver_id,
+        seconds
+    );
     true
 }
 

@@ -192,15 +192,27 @@ impl Agent {
             return Err("agent: ask for one grant, and give a short reason");
         }
         // One printable line, so what the sponsor reads is all there is.
-        if !grant.bytes().chain(reason.bytes()).all(|b| (b' '..=b'~').contains(&b)) || grant.contains([';', '#']) {
+        if !grant
+            .bytes()
+            .chain(reason.bytes())
+            .all(|b| (b' '..=b'~').contains(&b))
+            || grant.contains([';', '#'])
+        {
             return Err("agent: a request is one line of plain text");
         }
         parse_amendment(grant)?;
         let mut request = self.request.lock();
-        if request.as_ref().is_some_and(|r| r.answer == Answer::Waiting) {
+        if request
+            .as_ref()
+            .is_some_and(|r| r.answer == Answer::Waiting)
+        {
             return Err("agent: a request is already waiting for an answer");
         }
-        *request = Some(Request { grant: String::from(grant), reason: String::from(reason), answer: Answer::Waiting });
+        *request = Some(Request {
+            grant: String::from(grant),
+            reason: String::from(reason),
+            answer: Answer::Waiting,
+        });
         Ok(())
     }
 
@@ -217,7 +229,10 @@ impl Agent {
     /// agent cannot swap the request while a person is reading it.
     pub fn answer(&self, grant: &str, allow: bool) -> Result<(), &'static str> {
         let mut request = self.request.lock();
-        let Some(pending) = request.as_mut().filter(|r| r.answer == Answer::Waiting && r.grant == grant) else {
+        let Some(pending) = request
+            .as_mut()
+            .filter(|r| r.answer == Answer::Waiting && r.grant == grant)
+        else {
             return Err("agent: that request is no longer waiting");
         };
         if allow {
@@ -230,9 +245,14 @@ impl Agent {
             let mut added = parse_amendment(&pending.grant)?;
             // The request lock serialises writers; readers see old or new.
             added.older = unsafe { self.grants.load(Ordering::Acquire).as_ref() };
-            self.grants.store(Box::into_raw(Box::new(added)), Ordering::Release);
+            self.grants
+                .store(Box::into_raw(Box::new(added)), Ordering::Release);
         }
-        pending.answer = if allow { Answer::Allowed } else { Answer::Refused };
+        pending.answer = if allow {
+            Answer::Allowed
+        } else {
+            Answer::Refused
+        };
         Ok(())
     }
 
@@ -257,7 +277,9 @@ impl Agent {
             ops & !g.ops == 0
                 && (key == g.path
                     || g.path == "/"
-                    || key.strip_prefix(g.path.as_str()).is_some_and(|rest| rest.starts_with('/')))
+                    || key
+                        .strip_prefix(g.path.as_str())
+                        .is_some_and(|rest| rest.starts_with('/')))
         });
         if !allowed {
             self.deny(&format!("file {} {}", ops_text(ops), path));
@@ -288,7 +310,11 @@ impl Agent {
     }
 
     pub fn permits_connect(&self, address: [u8; 4], port: u16) -> bool {
-        let ok = self.active() && self.grants().flat_map(|g| &g.connect).any(|(a, p)| *a == address && *p == port);
+        let ok = self.active()
+            && self
+                .grants()
+                .flat_map(|g| &g.connect)
+                .any(|(a, p)| *a == address && *p == port);
         if !ok {
             let [a, b, c, d] = address;
             self.deny(&format!("connect {}.{}.{}.{}:{}", a, b, c, d, port));
@@ -317,17 +343,27 @@ impl Agent {
     pub fn release_memory(&self, bytes: u64) {
         let _ = self
             .memory
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| Some(used.saturating_sub(bytes)));
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                Some(used.saturating_sub(bytes))
+            });
     }
 
     /// The grant that lets this agent open `topic` in the given direction.
     pub fn topic_grant(&'static self, topic: &str, publish: bool) -> Option<&'static TopicGrant> {
         let found = self
             .active()
-            .then(|| self.grants().flat_map(|g| &g.topics).find(|g| (g.publish || !publish) && matches(&g.pattern, topic)))
+            .then(|| {
+                self.grants()
+                    .flat_map(|g| &g.topics)
+                    .find(|g| (g.publish || !publish) && matches(&g.pattern, topic))
+            })
             .flatten();
         if found.is_none() {
-            self.deny(&format!("{} {}", if publish { "publish" } else { "subscribe" }, topic));
+            self.deny(&format!(
+                "{} {}",
+                if publish { "publish" } else { "subscribe" },
+                topic
+            ));
         }
         found
     }
@@ -342,7 +378,12 @@ fn matches(pattern: &str, name: &str) -> bool {
 
 fn ops_text(ops: u32) -> String {
     let mut out = String::new();
-    for (bit, name) in [(id::OP_READ, "read"), (id::OP_WRITE, "write"), (id::OP_CREATE, "create"), (id::OP_DELETE, "delete")] {
+    for (bit, name) in [
+        (id::OP_READ, "read"),
+        (id::OP_WRITE, "write"),
+        (id::OP_CREATE, "create"),
+        (id::OP_DELETE, "delete"),
+    ] {
         if ops & bit != 0 {
             if !out.is_empty() {
                 out.push(',');
@@ -361,7 +402,10 @@ pub fn parse_micro(text: &str) -> Option<i64> {
         None => (false, text),
     };
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-    if whole.is_empty() || fraction.len() > 6 || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+    if whole.is_empty()
+        || fraction.len() > 6
+        || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    {
         return None;
     }
     let mut value = whole.parse::<i64>().ok()?.checked_mul(1_000_000)?;
@@ -400,7 +444,8 @@ fn parse_axes(text: &str, out: &mut [i64; MAX_AXES]) -> Result<(), &'static str>
         if count == MAX_AXES {
             return Err("agent: at most 8 axes");
         }
-        last = parse_micro(part).ok_or("agent: limits are decimal numbers with at most 6 decimals")?;
+        last =
+            parse_micro(part).ok_or("agent: limits are decimal numbers with at most 6 decimals")?;
         out[count] = last;
         count += 1;
     }
@@ -426,7 +471,10 @@ fn parse_host(text: &str) -> Option<([u8; 4], u16)> {
 /// A request may name what may be used, never how much or for how long.
 fn parse_amendment(line: &str) -> Result<Grants, &'static str> {
     let verb = line.split_ascii_whitespace().next().unwrap_or("");
-    if !matches!(verb, "files" | "run" | "connect" | "listen" | "subscribe" | "publish") {
+    if !matches!(
+        verb,
+        "files" | "run" | "connect" | "listen" | "subscribe" | "publish"
+    ) {
         return Err("agent: ask for files, run, connect, listen, subscribe or publish");
     }
     parse("request", 0, line).map(|(_, grants)| grants)
@@ -535,7 +583,12 @@ fn parse(name: &str, sponsor: u64, text: &str) -> Result<(Agent, Grants), &'stat
 }
 
 pub fn create(name: &str, sponsor: u64, text: &str) -> Result<&'static Agent, &'static str> {
-    if name.is_empty() || name.len() > 32 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+    if name.is_empty()
+        || name.len() > 32
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
         return Err("agent: names are 1-32 letters, digits, - and _");
     }
     if name == "system" || id::find(name).is_some() {
@@ -552,7 +605,9 @@ pub fn create(name: &str, sponsor: u64, text: &str) -> Result<&'static Agent, &'
     // Records are never freed: processes and publishers keep plain pointers
     // to them, and the audit trail must be able to name an agent for as long
     // as the machine is up. MAX_AGENTS bounds the cost.
-    agent.grants.store(Box::into_raw(Box::new(grants)), Ordering::Release);
+    agent
+        .grants
+        .store(Box::into_raw(Box::new(grants)), Ordering::Release);
     let agent: &'static Agent = Box::leak(Box::new(agent));
     agents.push(agent);
     LIVE.fetch_add(1, Ordering::AcqRel);
@@ -577,7 +632,11 @@ pub fn find(name: &str) -> Option<&'static Agent> {
 /// actuators that were stopped.
 pub fn end(agent: &'static Agent, state: u32) -> Result<usize, &'static str> {
     let started = crate::scheduler::executor::read_tsc();
-    if agent.state.compare_exchange(ACTIVE, state, Ordering::AcqRel, Ordering::Acquire).is_err() {
+    if agent
+        .state
+        .compare_exchange(ACTIVE, state, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
         return Err("agent: already ended");
     }
     LIVE.fetch_sub(1, Ordering::AcqRel);
@@ -604,7 +663,10 @@ pub fn sweep() {
     if LIVE.load(Ordering::Acquire) == 0 {
         return;
     }
-    let Some(agents) = AGENTS.try_lock().map(|a| a.iter().copied().filter(|a| a.active()).collect::<Vec<_>>()) else {
+    let Some(agents) = AGENTS
+        .try_lock()
+        .map(|a| a.iter().copied().filter(|a| a.active()).collect::<Vec<_>>())
+    else {
         return;
     };
     let now = crate::sleep::now_us();
@@ -614,7 +676,10 @@ pub fn sweep() {
         for process in processes.iter().filter(|p| p.session == agent.id) {
             running += crate::process::cpu_time_us(process.pid);
         }
-        let used = agent.cpu_us.fetch_max(running, Ordering::AcqRel).max(running);
+        let used = agent
+            .cpu_us
+            .fetch_max(running, Ordering::AcqRel)
+            .max(running);
         let reason = if used > agent.cpu_limit_us {
             "agent ended: cpu budget spent"
         } else if agent.expires_us != 0 && now > agent.expires_us {
@@ -667,7 +732,12 @@ pub fn describe(a: &Agent) -> String {
             _ => "revoked",
         }
     );
-    if let Some(r) = a.request.lock().as_ref().filter(|r| r.answer == Answer::Waiting) {
+    if let Some(r) = a
+        .request
+        .lock()
+        .as_ref()
+        .filter(|r| r.answer == Answer::Waiting)
+    {
         let _ = write!(out, "asks={}\nreason={}\n", r.grant, r.reason);
     }
     for g in a.grants() {
@@ -684,13 +754,26 @@ pub fn describe(a: &Agent) -> String {
             let _ = writeln!(out, "listen {}", p);
         }
         for t in &g.topics {
-            let _ = write!(out, "{} {}", if t.publish { "publish" } else { "subscribe" }, t.pattern);
+            let _ = write!(
+                out,
+                "{} {}",
+                if t.publish { "publish" } else { "subscribe" },
+                t.pattern
+            );
             if t.publish {
-                for (key, values, open) in [("min", &t.envelope.min, -UNLIMITED), ("max", &t.envelope.max, UNLIMITED), ("rate", &t.envelope.rate, UNLIMITED)] {
+                for (key, values, open) in [
+                    ("min", &t.envelope.min, -UNLIMITED),
+                    ("max", &t.envelope.max, UNLIMITED),
+                    ("rate", &t.envelope.rate, UNLIMITED),
+                ] {
                     if values.iter().any(|v| *v != open) {
                         let _ = write!(out, " {}=", key);
                         let n = values.iter().rposition(|v| *v != open).map_or(0, |i| i + 1);
-                        let n = if values[..n].iter().all(|v| *v == values[0]) { 1 } else { n };
+                        let n = if values[..n].iter().all(|v| *v == values[0]) {
+                            1
+                        } else {
+                            n
+                        };
                         for (i, v) in values[..n].iter().enumerate() {
                             if i > 0 {
                                 out.push(',');
@@ -705,7 +788,15 @@ pub fn describe(a: &Agent) -> String {
                 if t.envelope.lease_us != 0 {
                     let _ = write!(out, " lease={}", t.envelope.lease_us / 1000);
                 }
-                let _ = write!(out, " mode={}", match t.mode { Mode::Clamp => "clamp", Mode::Refuse => "refuse", Mode::Shadow => "shadow" });
+                let _ = write!(
+                    out,
+                    " mode={}",
+                    match t.mode {
+                        Mode::Clamp => "clamp",
+                        Mode::Refuse => "refuse",
+                        Mode::Shadow => "shadow",
+                    }
+                );
             }
             out.push('\n');
         }

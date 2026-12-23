@@ -60,8 +60,8 @@ impl<'a> SystemPackage<'a> {
         if entry_count > MAX_ENTRIES {
             return Err(PackageError::TooLarge);
         }
-        let payload_size = usize::try_from(read_u64(bytes, 32)?)
-            .map_err(|_| PackageError::TooLarge)?;
+        let payload_size =
+            usize::try_from(read_u64(bytes, 32)?).map_err(|_| PackageError::TooLarge)?;
         if payload_size != bytes.len() - HEADER_SIZE {
             return Err(PackageError::InvalidHeader);
         }
@@ -177,10 +177,7 @@ fn decode_entry<'a>(
     if crc32c(data) != data_crc {
         return Err(PackageError::InvalidChecksum);
     }
-    let next = data_end
-        .checked_add(7)
-        .ok_or(PackageError::InvalidEntry)?
-        & !7;
+    let next = data_end.checked_add(7).ok_or(PackageError::InvalidEntry)? & !7;
     if next > payload.len() || payload[data_end..next].iter().any(|byte| *byte != 0) {
         return Err(PackageError::InvalidEntry);
     }
@@ -231,4 +228,3 @@ fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, PackageError> {
             .unwrap(),
     ))
 }
-

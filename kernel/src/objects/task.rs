@@ -356,14 +356,12 @@ impl Task {
 
     #[inline(always)]
     pub fn install_budget(&self, budget: u64) {
-        self.sched_budget_remaining
-            .store(budget, Ordering::Release);
+        self.sched_budget_remaining.store(budget, Ordering::Release);
     }
 
     #[inline(always)]
     pub fn budget_available(&self) -> bool {
-        self.sched_ctx.is_none()
-            || self.sched_budget_remaining.load(Ordering::Acquire) != 0
+        self.sched_ctx.is_none() || self.sched_budget_remaining.load(Ordering::Acquire) != 0
     }
 
     /// Saturating budget consumption by the CPU currently running this task.

@@ -69,5 +69,9 @@ pub fn nonzero_u64() -> u64 {
 pub fn aligned_offset(span: u64, alignment: u64) -> u64 {
     debug_assert!(alignment.is_power_of_two());
     let slots = span / alignment;
-    if slots == 0 { 0 } else { (u64() % slots) * alignment }
+    if slots == 0 {
+        0
+    } else {
+        (u64() % slots) * alignment
+    }
 }

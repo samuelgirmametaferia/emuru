@@ -19,13 +19,19 @@ pub unsafe fn route(route: LegacyIrqRoute, vector: u8, apic_id: u8) -> bool {
     let base = mapped as u64;
     let entries = ((read(base, 1) >> 16) & 0xff) + 1;
     let index = route.gsi - route.gsi_base;
-    if index >= entries || vector < 32 { return false; }
+    if index >= entries || vector < 32 {
+        return false;
+    }
     let low_register = 0x10 + index * 2;
     write(base, low_register, 1 << 16); // mask during destination update
     write(base, low_register + 1, (apic_id as u32) << 24);
     let mut low = vector as u32;
-    if route.active_low { low |= 1 << 13; }
-    if route.level_triggered { low |= 1 << 15; }
+    if route.active_low {
+        low |= 1 << 13;
+    }
+    if route.level_triggered {
+        low |= 1 << 15;
+    }
     write(base, low_register, low);
     true
 }

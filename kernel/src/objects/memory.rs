@@ -420,9 +420,7 @@ impl SharedMemoryObject {
     /// the userspace mapping executable or trusting a userspace pointer.
     pub(crate) fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<(), &'static str> {
         let length = u64::try_from(output.len()).map_err(|_| "shared memory: read overflow")?;
-        if !self.is_active()
-            || offset.checked_add(length).is_none_or(|end| end > self.size)
-        {
+        if !self.is_active() || offset.checked_add(length).is_none_or(|end| end > self.size) {
             return Err("shared memory: read outside object");
         }
         let hhdm = crate::memory::vmm::get_hhdm_offset();

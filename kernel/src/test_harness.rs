@@ -91,14 +91,7 @@ unsafe fn draw_pixel_runner(
     }
 }
 
-unsafe fn draw_pixel_world(
-    fb_ptr: *mut u32,
-    stride: u32,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-) {
+unsafe fn draw_pixel_world(fb_ptr: *mut u32, stride: u32, x: u32, y: u32, width: u32, height: u32) {
     draw_rect(fb_ptr, stride, x, y, width, height, 0x00191724);
     let ground_y = y + height.saturating_sub(22);
     draw_rect(fb_ptr, stride, x, ground_y, width, 4, 0x009ccfd8);
@@ -578,9 +571,18 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
     crate::ark::crypto::self_test().expect("ark crypto known-answer tests");
     {
         let start = crate::scheduler::executor::read_tsc();
-        let _ = crate::ark::crypto::pbkdf2_sha256(b"benchmark", b"emuru-salt-16byt", crate::ark::identity::PBKDF2_ITERATIONS);
-        let us = (crate::scheduler::executor::read_tsc() - start) / crate::scheduler::cycles_per_us().max(1);
-        serial_log!("ark: crypto KAT PASS; PBKDF2-SHA256 x{} = {} us", crate::ark::identity::PBKDF2_ITERATIONS, us);
+        let _ = crate::ark::crypto::pbkdf2_sha256(
+            b"benchmark",
+            b"emuru-salt-16byt",
+            crate::ark::identity::PBKDF2_ITERATIONS,
+        );
+        let us = (crate::scheduler::executor::read_tsc() - start)
+            / crate::scheduler::cycles_per_us().max(1);
+        serial_log!(
+            "ark: crypto KAT PASS; PBKDF2-SHA256 x{} = {} us",
+            crate::ark::identity::PBKDF2_ITERATIONS,
+            us
+        );
     }
     serial_log!("test step 4/8: PASS");
 
@@ -1061,7 +1063,14 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
 
         let run_xmm = {
             let guard = crate::scheduler::THREAD_SLAB.lock();
-            guard.as_ref().unwrap().get(run_h).unwrap().fpu_state.as_ptr().add(160)
+            guard
+                .as_ref()
+                .unwrap()
+                .get(run_h)
+                .unwrap()
+                .fpu_state
+                .as_ptr()
+                .add(160)
         };
         crate::scheduler::enqueue(peer_h.as_raw());
         crate::scheduler::enqueue(run_h.as_raw());
@@ -1122,8 +1131,24 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
 
     // Plant a small completion flag at the end of the run.
     let ground_y = bar_y + bar_h.saturating_sub(22);
-    draw_rect(fb_ptr, stride, bar_x + bar_w - 28, ground_y - 86, 4, 86, 0x00e0def4);
-    draw_rect(fb_ptr, stride, bar_x + bar_w - 24, ground_y - 82, 26, 18, 0x009ccfd8);
+    draw_rect(
+        fb_ptr,
+        stride,
+        bar_x + bar_w - 28,
+        ground_y - 86,
+        4,
+        86,
+        0x00e0def4,
+    );
+    draw_rect(
+        fb_ptr,
+        stride,
+        bar_x + bar_w - 24,
+        ground_y - 82,
+        26,
+        18,
+        0x009ccfd8,
+    );
 
     // Boot the actual interactive shell ELF in bounded smoke mode. Normal boot
     // launches the same image persistently after this suite reports success.

@@ -5,13 +5,11 @@
 
 extern crate alloc;
 
-pub mod net;
 pub mod agent;
-pub mod topic;
 pub mod ark;
 pub mod display;
-pub mod events;
 pub mod driver;
+pub mod events;
 pub mod fs_service;
 pub mod gpu;
 pub mod init;
@@ -20,6 +18,7 @@ pub mod interrupts;
 pub mod ipc;
 pub mod loader;
 pub mod memory;
+pub mod net;
 pub mod objects;
 pub mod panic;
 pub mod platform;
@@ -32,9 +31,10 @@ pub mod shell;
 pub mod sleep;
 pub mod splash;
 pub mod storage;
-pub mod sysinfo;
 pub mod sync;
+pub mod sysinfo;
 pub mod test_harness;
+pub mod topic;
 pub mod trace;
 pub mod user;
 pub mod usr;
@@ -77,7 +77,10 @@ pub struct BootInfoT {
 #[no_mangle]
 pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
     trace::record(trace::Event::KernelEntry, 0);
-    serial_log!("kernel_main: entry at {:#x}", kernel_main as *const () as usize);
+    serial_log!(
+        "kernel_main: entry at {:#x}",
+        kernel_main as *const () as usize
+    );
 
     if !boot_info.is_null() && (*boot_info).magic == 0x53544C42 {
         serial_log!("kernel_main: boot_info valid");
@@ -149,9 +152,15 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
                 ),
             }
             match driver::virtio_gpu::probe() {
-                Ok(Some(info)) => gpu::register_virtio_display(info.width, info.height, driver::virtio_gpu::presentation_stats().accelerated_3d)
-                    .expect("virtio-gpu catalog registration failed"),
-                Ok(None) => serial_log!("virtio-gpu: no compatible device; software adapter active"),
+                Ok(Some(info)) => gpu::register_virtio_display(
+                    info.width,
+                    info.height,
+                    driver::virtio_gpu::presentation_stats().accelerated_3d,
+                )
+                .expect("virtio-gpu catalog registration failed"),
+                Ok(None) => {
+                    serial_log!("virtio-gpu: no compatible device; software adapter active")
+                }
                 Err(error) => serial_log!(
                     "virtio-gpu: probe failed ({:?}); software adapter remains active",
                     error
@@ -200,10 +209,7 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
                 trace::record(trace::Event::SchedulerReady, 0);
                 trace::phase_end(trace::BootPhase::Scheduler);
                 trace::phase_begin(trace::BootPhase::Smp);
-                let topology = platform::acpi::cpu_topology(
-                    (*boot_info).acpi_rsdp,
-                    hhdm_offset,
-                );
+                let topology = platform::acpi::cpu_topology((*boot_info).acpi_rsdp, hhdm_offset);
                 scheduler::smp::boot_aps(hhdm_offset, &topology)
                     .expect("production SMP initialization failed");
                 trace::record(
@@ -217,9 +223,9 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
             // 4. Run In-OS Visual Test Suite (Progress Bar & Allocator Tests)
             #[cfg(feature = "boot-tests")]
             {
-            serial_log!("kernel_main: test_harness begin");
-            test_harness::run_memory_tests(fb, hhdm_offset);
-            serial_log!("kernel_main: test_harness done");
+                serial_log!("kernel_main: test_harness begin");
+                test_harness::run_memory_tests(fb, hhdm_offset);
+                serial_log!("kernel_main: test_harness done");
             }
             rayleigh::init();
             trace::phase_begin(trace::BootPhase::Userspace);

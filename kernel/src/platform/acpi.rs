@@ -23,7 +23,11 @@ pub struct LegacyIrqRoute {
 
 impl CpuTopology {
     pub const fn empty() -> Self {
-        Self { apic_ids: [0; MAX_CPUS], len: 0, from_madt: false }
+        Self {
+            apic_ids: [0; MAX_CPUS],
+            len: 0,
+            from_madt: false,
+        }
     }
 
     fn push(&mut self, apic_id: u32) {
@@ -35,7 +39,9 @@ impl CpuTopology {
 
     pub fn legacy_contiguous(count: usize) -> Self {
         let mut topology = Self::empty();
-        for id in 0..core::cmp::min(count, MAX_CPUS) { topology.push(id as u32); }
+        for id in 0..core::cmp::min(count, MAX_CPUS) {
+            topology.push(id as u32);
+        }
         topology
     }
 }
@@ -49,38 +55,54 @@ fn checksum(bytes: &[u8]) -> bool {
 }
 
 fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(offset..offset + 4)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        bytes.get(offset..offset + 4)?.try_into().ok()?,
+    ))
 }
 
 fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(bytes.get(offset..offset + 8)?.try_into().ok()?))
+    Some(u64::from_le_bytes(
+        bytes.get(offset..offset + 8)?.try_into().ok()?,
+    ))
 }
 
 unsafe fn sdt(hhdm: u64, physical: u64) -> Option<&'static [u8]> {
     let header = bytes_at(hhdm, physical, 36);
     let length = u32_at(header, 4)? as usize;
-    if !(36..=1024 * 1024).contains(&length) { return None; }
+    if !(36..=1024 * 1024).contains(&length) {
+        return None;
+    }
     let table = bytes_at(hhdm, physical, length);
     checksum(table).then_some(table)
 }
 
 unsafe fn parse_madt(hhdm: u64, physical: u64, topology: &mut CpuTopology) -> bool {
-    let Some(table) = sdt(hhdm, physical) else { return false; };
-    if table.get(0..4) != Some(b"APIC") || table.len() < 44 { return false; }
+    let Some(table) = sdt(hhdm, physical) else {
+        return false;
+    };
+    if table.get(0..4) != Some(b"APIC") || table.len() < 44 {
+        return false;
+    }
     let mut offset = 44usize;
     while offset + 2 <= table.len() {
         let kind = table[offset];
         let length = table[offset + 1] as usize;
-        if length < 2 || offset + length > table.len() { return false; }
+        if length < 2 || offset + length > table.len() {
+            return false;
+        }
         match kind {
             0 if length >= 8 => {
                 let flags = u32_at(table, offset + 4).unwrap_or(0);
-                if flags & 3 != 0 { topology.push(table[offset + 3] as u32); }
+                if flags & 3 != 0 {
+                    topology.push(table[offset + 3] as u32);
+                }
             }
             9 if length >= 16 => {
                 let apic_id = u32_at(table, offset + 4).unwrap_or(u32::MAX);
                 let flags = u32_at(table, offset + 8).unwrap_or(0);
-                if flags & 3 != 0 && apic_id != u32::MAX { topology.push(apic_id); }
+                if flags & 3 != 0 && apic_id != u32::MAX {
+                    topology.push(apic_id);
+                }
             }
             _ => {}
         }
@@ -91,25 +113,32 @@ unsafe fn parse_madt(hhdm: u64, physical: u64, topology: &mut CpuTopology) -> bo
 }
 
 unsafe fn find_madt(rsdp_physical: u64, hhdm: u64) -> Option<&'static [u8]> {
-    if rsdp_physical == 0 { return None; }
+    if rsdp_physical == 0 {
+        return None;
+    }
     let rsdp20 = bytes_at(hhdm, rsdp_physical, 36);
-    if rsdp20.get(0..8) != Some(b"RSD PTR ") || !checksum(&rsdp20[..20]) { return None; }
+    if rsdp20.get(0..8) != Some(b"RSD PTR ") || !checksum(&rsdp20[..20]) {
+        return None;
+    }
     let revision = rsdp20[15];
-    let (root, entry_size) = if revision >= 2
-        && u32_at(rsdp20, 20).is_some_and(|n| n >= 36)
-        && checksum(rsdp20)
-    {
-        (u64_at(rsdp20, 24)?, 8usize)
-    } else {
-        (u32_at(rsdp20, 16)? as u64, 4usize)
-    };
+    let (root, entry_size) =
+        if revision >= 2 && u32_at(rsdp20, 20).is_some_and(|n| n >= 36) && checksum(rsdp20) {
+            (u64_at(rsdp20, 24)?, 8usize)
+        } else {
+            (u32_at(rsdp20, 16)? as u64, 4usize)
+        };
     let root_table = sdt(hhdm, root)?;
     let mut offset = 36usize;
     while offset + entry_size <= root_table.len() {
-        let address = if entry_size == 8 { u64_at(root_table, offset)? }
-                      else { u32_at(root_table, offset)? as u64 };
+        let address = if entry_size == 8 {
+            u64_at(root_table, offset)?
+        } else {
+            u32_at(root_table, offset)? as u64
+        };
         if let Some(table) = sdt(hhdm, address) {
-            if table.get(0..4) == Some(b"APIC") && table.len() >= 44 { return Some(table); }
+            if table.get(0..4) == Some(b"APIC") && table.len() >= 44 {
+                return Some(table);
+            }
         }
         offset += entry_size;
     }
@@ -128,19 +157,21 @@ pub unsafe fn legacy_irq_route(rsdp_physical: u64, hhdm: u64, irq: u8) -> Option
     while offset + 2 <= table.len() {
         let kind = table[offset];
         let length = table[offset + 1] as usize;
-        if length < 2 || offset + length > table.len() { return None; }
+        if length < 2 || offset + length > table.len() {
+            return None;
+        }
         if kind == 1 && length >= 12 && ioapic_address == 0 {
             ioapic_address = u32_at(table, offset + 4)? as u64;
             gsi_base = u32_at(table, offset + 8)?;
-        } else if kind == 2 && length >= 10 && table[offset + 2] == 0
-            && table[offset + 3] == irq
-        {
+        } else if kind == 2 && length >= 10 && table[offset + 2] == 0 && table[offset + 3] == irq {
             gsi = u32_at(table, offset + 4)?;
             flags = u16::from_le_bytes(table.get(offset + 8..offset + 10)?.try_into().ok()?);
         }
         offset += length;
     }
-    if ioapic_address == 0 || gsi < gsi_base { return None; }
+    if ioapic_address == 0 || gsi < gsi_base {
+        return None;
+    }
     Some(LegacyIrqRoute {
         ioapic_address,
         gsi_base,
@@ -158,14 +189,13 @@ pub unsafe fn cpu_topology(rsdp_physical: u64, hhdm: u64) -> CpuTopology {
         let rsdp20 = bytes_at(hhdm, rsdp_physical, 36);
         if rsdp20.get(0..8) == Some(b"RSD PTR ") && checksum(&rsdp20[..20]) {
             let revision = rsdp20[15];
-            let (root, entry_size) = if revision >= 2
-                && u32_at(rsdp20, 20).is_some_and(|n| n >= 36)
-                && checksum(rsdp20)
-            {
-                (u64_at(rsdp20, 24).unwrap_or(0), 8usize)
-            } else {
-                (u32_at(rsdp20, 16).unwrap_or(0) as u64, 4usize)
-            };
+            let (root, entry_size) =
+                if revision >= 2 && u32_at(rsdp20, 20).is_some_and(|n| n >= 36) && checksum(rsdp20)
+                {
+                    (u64_at(rsdp20, 24).unwrap_or(0), 8usize)
+                } else {
+                    (u32_at(rsdp20, 16).unwrap_or(0) as u64, 4usize)
+                };
             if let Some(root_table) = sdt(hhdm, root) {
                 let mut offset = 36usize;
                 while offset + entry_size <= root_table.len() {
@@ -174,7 +204,9 @@ pub unsafe fn cpu_topology(rsdp_physical: u64, hhdm: u64) -> CpuTopology {
                     } else {
                         u32_at(root_table, offset).unwrap_or(0) as u64
                     };
-                    if address != 0 && parse_madt(hhdm, address, &mut topology) { break; }
+                    if address != 0 && parse_madt(hhdm, address, &mut topology) {
+                        break;
+                    }
                     offset += entry_size;
                 }
             }
@@ -183,11 +215,17 @@ pub unsafe fn cpu_topology(rsdp_physical: u64, hhdm: u64) -> CpuTopology {
     if topology.len == 0 {
         let cpuid = core::arch::x86_64::__cpuid(1);
         let count = core::cmp::max(1, ((cpuid.ebx >> 16) & 0xff) as usize);
-        for id in 0..core::cmp::min(count, MAX_CPUS) { topology.push(id as u32); }
+        for id in 0..core::cmp::min(count, MAX_CPUS) {
+            topology.push(id as u32);
+        }
     }
     crate::serial_log!(
         "ACPI: CPU topology source={} count={}",
-        if topology.from_madt { "MADT" } else { "CPUID fallback" },
+        if topology.from_madt {
+            "MADT"
+        } else {
+            "CPUID fallback"
+        },
         topology.len
     );
     topology

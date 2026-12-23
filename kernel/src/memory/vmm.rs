@@ -880,10 +880,8 @@ pub unsafe fn map_mmio(physical_address: u64, size: usize) -> Result<*mut u8, &'
         hhdm_offset: HHDM_OFFSET,
         use_identity: false,
     };
-    let mmio_flags = flags::WRITABLE
-        | flags::WRITE_THROUGH
-        | flags::CACHE_DISABLE
-        | flags::NO_EXECUTE;
+    let mmio_flags =
+        flags::WRITABLE | flags::WRITE_THROUGH | flags::CACHE_DISABLE | flags::NO_EXECUTE;
     let pages = mapped_size / PAGE_SIZE;
     for page in 0..pages {
         manager.map_page(

@@ -541,9 +541,10 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             };
             // The broker runs outside the process pin: password derivation
             // takes a few hundred milliseconds and must not hold any lock.
-            let (Some(handle), Some(caller)) =
-                (crate::process::current_handle(), crate::process::current_identity())
-            else {
+            let (Some(handle), Some(caller)) = (
+                crate::process::current_handle(),
+                crate::process::current_identity(),
+            ) else {
                 ctx.rax = ERR_PERMISSION;
                 return;
             };
@@ -551,7 +552,9 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 Some(parsed) => crate::ark::broker::execute(&parsed, caller, handle),
                 None => crate::ark::broker::Outcome {
                     status: crate::ark::broker::ERR_INVALID,
-                    text: alloc::string::String::from("ark: malformed request (version 2 expected)"),
+                    text: alloc::string::String::from(
+                        "ark: malformed request (version 2 expected)",
+                    ),
                 },
             };
             let mut reply = alloc::vec![0u8; length];
@@ -586,34 +589,49 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             }
             let required_bits = match operation {
                 crate::waitset::WAIT_OPERATION | crate::waitset::POLL_OPERATION
-                    if ctx.rdx == crate::waitset::WAIT_RIGHT => crate::waitset::WAIT_RIGHT,
-                crate::waitset::SIGNAL_OPERATION
-                    if ctx.rdx == crate::waitset::SIGNAL_RIGHT => crate::waitset::SIGNAL_RIGHT,
+                    if ctx.rdx == crate::waitset::WAIT_RIGHT =>
+                {
+                    crate::waitset::WAIT_RIGHT
+                }
+                crate::waitset::SIGNAL_OPERATION if ctx.rdx == crate::waitset::SIGNAL_RIGHT => {
+                    crate::waitset::SIGNAL_RIGHT
+                }
                 _ => {
                     ctx.rax = ERR_INVALID_ARGUMENT;
                     return;
                 }
             };
             let authorized = crate::process::with_current_access(|process, _space| {
-                process.capabilities.authorize(crate::objects::AccessRequest {
-                    token,
-                    subject,
-                    required_rights: crate::objects::Rights::from_bits(required_bits),
-                    expected_object_type: crate::objects::TYPE_ID_WAIT_SET,
-                    context: process.pid,
-                }).map(|grant| grant.object).map_err(|_| ERR_PERMISSION)
+                process
+                    .capabilities
+                    .authorize(crate::objects::AccessRequest {
+                        token,
+                        subject,
+                        required_rights: crate::objects::Rights::from_bits(required_bits),
+                        expected_object_type: crate::objects::TYPE_ID_WAIT_SET,
+                        context: process.pid,
+                    })
+                    .map(|grant| grant.object)
+                    .map_err(|_| ERR_PERMISSION)
             });
             let handle = match authorized {
                 Some(Ok(handle)) => handle,
-                Some(Err(error)) => { ctx.rax = error; return; }
-                None => { ctx.rax = ERR_PERMISSION; return; }
+                Some(Err(error)) => {
+                    ctx.rax = error;
+                    return;
+                }
+                None => {
+                    ctx.rax = ERR_PERMISSION;
+                    return;
+                }
             };
             match operation {
                 crate::waitset::SIGNAL_OPERATION => {
                     ctx.rax = crate::waitset::signal(handle, mask).unwrap_or(ERR_INVALID_ARGUMENT);
                 }
                 crate::waitset::POLL_OPERATION => {
-                    ctx.rax = crate::waitset::poll(handle, mask, true).unwrap_or(ERR_INVALID_ARGUMENT);
+                    ctx.rax =
+                        crate::waitset::poll(handle, mask, true).unwrap_or(ERR_INVALID_ARGUMENT);
                 }
                 crate::waitset::WAIT_OPERATION => {
                     let ready = crate::waitset::poll(handle, mask, true).unwrap_or(0);
@@ -645,7 +663,10 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 crate::trace::EXPORT_MARK_BEGIN | crate::trace::EXPORT_MARK_END => {
                     crate::ark::TRACE_MARK_RIGHT
                 }
-                _ => { ctx.rax = ERR_INVALID_ARGUMENT; return; }
+                _ => {
+                    ctx.rax = ERR_INVALID_ARGUMENT;
+                    return;
+                }
             };
             if ctx.rdx != required {
                 ctx.rax = ERR_INVALID_ARGUMENT;
@@ -653,9 +674,13 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             }
             let authorized = crate::process::with_current_access(|process, _| {
                 crate::process::authorize_ark(
-                    process, token, subject, operation,
+                    process,
+                    token,
+                    subject,
+                    operation,
                     crate::objects::Rights::from_bits(required),
-                ).map_err(|_| ERR_PERMISSION)
+                )
+                .map_err(|_| ERR_PERMISSION)
             });
             if !matches!(authorized, Some(Ok(()))) {
                 ctx.rax = ERR_PERMISSION;
@@ -669,7 +694,9 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 }
                 return;
             }
-            if operation == crate::trace::EXPORT_MARK_BEGIN || operation == crate::trace::EXPORT_MARK_END {
+            if operation == crate::trace::EXPORT_MARK_BEGIN
+                || operation == crate::trace::EXPORT_MARK_END
+            {
                 if ctx.r8 != 0 {
                     ctx.rax = ERR_INVALID_ARGUMENT;
                     return;
@@ -687,7 +714,10 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             }
             let header_bytes = core::mem::size_of::<crate::trace::ExportHeader>();
             let record_bytes = core::mem::size_of::<crate::trace::Record>();
-            let Ok(length) = usize::try_from(ctx.r8) else { ctx.rax = ERR_INVALID_ARGUMENT; return; };
+            let Ok(length) = usize::try_from(ctx.r8) else {
+                ctx.rax = ERR_INVALID_ARGUMENT;
+                return;
+            };
             if length < header_bytes || length > MAX_SYSCALL_BUFFER {
                 ctx.rax = ERR_INVALID_ARGUMENT;
                 return;
@@ -695,35 +725,40 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             let mut header = crate::trace::ExportHeader::default();
             let mut records = [crate::trace::Record::default(); crate::trace::MAX_EXPORT_RECORDS];
             let result = crate::process::with_current_access(|_, space| {
-                let header_input = core::slice::from_raw_parts_mut(
-                    &mut header as *mut _ as *mut u8, header_bytes,
-                );
+                let header_input =
+                    core::slice::from_raw_parts_mut(&mut header as *mut _ as *mut u8, header_bytes);
                 crate::memory::copy_from_user(space, header_input, ctx.r10)
                     .map_err(|_| ERR_BAD_ADDRESS)?;
                 if header.version != crate::trace::EXPORT_VERSION
                     || header.record_size as usize != record_bytes
                     || header.cpu as usize >= crate::trace::CPUS
-                { return Err(ERR_INVALID_ARGUMENT); }
-                let capacity = ((length - header_bytes) / record_bytes)
-                    .min(crate::trace::MAX_EXPORT_RECORDS);
+                {
+                    return Err(ERR_INVALID_ARGUMENT);
+                }
+                let capacity =
+                    ((length - header_bytes) / record_bytes).min(crate::trace::MAX_EXPORT_RECORDS);
                 let after = if header.after_sequence == u64::MAX {
                     // The incremental helper's sentinel is one before sequence zero.
                     u64::MAX
-                } else { header.after_sequence };
+                } else {
+                    header.after_sequence
+                };
                 let (count, next, dropped) = crate::trace::snapshot_since(
-                    header.cpu as usize, after, &mut records[..capacity],
+                    header.cpu as usize,
+                    after,
+                    &mut records[..capacity],
                 );
                 header.next_sequence = next;
                 header.count = count as u32;
                 header.dropped = dropped.min(u32::MAX as u64) as u32;
-                let header_output = core::slice::from_raw_parts(
-                    &header as *const _ as *const u8, header_bytes,
-                );
+                let header_output =
+                    core::slice::from_raw_parts(&header as *const _ as *const u8, header_bytes);
                 crate::memory::copy_to_user(space, ctx.r10, header_output)
                     .map_err(|_| ERR_BAD_ADDRESS)?;
                 if count != 0 {
                     let output = core::slice::from_raw_parts(
-                        records.as_ptr() as *const u8, count * record_bytes,
+                        records.as_ptr() as *const u8,
+                        count * record_bytes,
                     );
                     crate::memory::copy_to_user(space, ctx.r10 + header_bytes as u64, output)
                         .map_err(|_| ERR_BAD_ADDRESS)?;
@@ -966,7 +1001,9 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                             context: process.pid,
                         })
                         .map_err(|_| ERR_PERMISSION)?;
-                    crate::ipc::readable(grant.object).map(|ready| (ready, grant.object)).map_err(|_| ERR_BROKEN_PIPE)
+                    crate::ipc::readable(grant.object)
+                        .map(|ready| (ready, grant.object))
+                        .map_err(|_| ERR_BROKEN_PIPE)
                 });
                 match ready {
                     Some(Ok((true, _))) => ctx.rax = 1,
@@ -1100,7 +1137,10 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 if request.flags & crate::fs_service::OPEN_READ != 0 {
                     guarded |= crate::ark::identity::OP_READ;
                 }
-                if request.flags & (crate::fs_service::OPEN_WRITE | crate::fs_service::OPEN_TRUNCATE) != 0 {
+                if request.flags
+                    & (crate::fs_service::OPEN_WRITE | crate::fs_service::OPEN_TRUNCATE)
+                    != 0
+                {
                     guarded |= crate::ark::identity::OP_WRITE;
                 }
                 if request.flags & crate::fs_service::OPEN_CREATE != 0
@@ -1172,7 +1212,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                         return;
                     }
                     let request = core::ptr::read_unaligned(
-                        request_bytes.as_ptr() as *const crate::fs_service::NamespaceRequest,
+                        request_bytes.as_ptr() as *const crate::fs_service::NamespaceRequest
                     );
                     if request.version != 1
                         || request.flags != 0
@@ -1183,9 +1223,9 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                         ctx.rax = ERR_INVALID_ARGUMENT;
                         return;
                     }
-                    let Ok(path) = core::str::from_utf8(
-                        &request.path[..request.path_length as usize],
-                    ) else {
+                    let Ok(path) =
+                        core::str::from_utf8(&request.path[..request.path_length as usize])
+                    else {
                         ctx.rax = ERR_INVALID_ARGUMENT;
                         return;
                     };
@@ -1203,7 +1243,9 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                             .map(|_| 0)
                             .unwrap_or(ERR_INVALID_ARGUMENT)
                     } else if operation == crate::fs_service::FS_DELETE_OPERATION {
-                        crate::fs_service::delete(path).map(|_| 0).unwrap_or(ERR_PERMISSION)
+                        crate::fs_service::delete(path)
+                            .map(|_| 0)
+                            .unwrap_or(ERR_PERMISSION)
                     } else if operation == crate::fs_service::FS_IS_DIRECTORY_OPERATION {
                         crate::fs_service::is_directory(path)
                             .map(|directory| directory as u64)
@@ -1324,20 +1366,31 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     let mut data = [0u8; MAX_SYSCALL_BUFFER];
                     if write {
                         crate::memory::validate_user_range(
-                            space, descriptor.buffer, length,
+                            space,
+                            descriptor.buffer,
+                            length,
                             crate::objects::UserAccess::Read,
-                        ).map_err(|_| ERR_BAD_ADDRESS)?;
+                        )
+                        .map_err(|_| ERR_BAD_ADDRESS)?;
                         let mut done = 0usize;
                         while done < length {
                             let chunk = core::cmp::min(MAX_SYSCALL_BUFFER, length - done);
                             crate::memory::copy_from_user(
-                                space, &mut data[..chunk], descriptor.buffer + done as u64,
-                            ).map_err(|_| ERR_BAD_ADDRESS)?;
+                                space,
+                                &mut data[..chunk],
+                                descriptor.buffer + done as u64,
+                            )
+                            .map_err(|_| ERR_BAD_ADDRESS)?;
                             let written = crate::fs_service::write(
-                                handle, descriptor.offset + done as u64, &data[..chunk],
-                            ).map_err(|_| ERR_INVALID_ARGUMENT)?;
+                                handle,
+                                descriptor.offset + done as u64,
+                                &data[..chunk],
+                            )
+                            .map_err(|_| ERR_INVALID_ARGUMENT)?;
                             done += written;
-                            if written < chunk { break; }
+                            if written < chunk {
+                                break;
+                            }
                         }
                         Ok(done)
                     } else {
@@ -1352,15 +1405,24 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                         while done < length {
                             let chunk = core::cmp::min(MAX_SYSCALL_BUFFER, length - done);
                             let count = crate::fs_service::read(
-                                handle, descriptor.offset + done as u64, &mut data[..chunk],
-                            ).map_err(|_| ERR_INVALID_ARGUMENT)?;
-                            if count == 0 { break; }
-                            crate::memory::copy_to_user(
-                                space, descriptor.buffer + done as u64, &data[..count],
+                                handle,
+                                descriptor.offset + done as u64,
+                                &mut data[..chunk],
                             )
-                                .map_err(|_| ERR_BAD_ADDRESS)?;
+                            .map_err(|_| ERR_INVALID_ARGUMENT)?;
+                            if count == 0 {
+                                break;
+                            }
+                            crate::memory::copy_to_user(
+                                space,
+                                descriptor.buffer + done as u64,
+                                &data[..count],
+                            )
+                            .map_err(|_| ERR_BAD_ADDRESS)?;
                             done += count;
-                            if count < chunk { break; }
+                            if count < chunk {
+                                break;
+                            }
                         }
                         Ok(done)
                     }
@@ -1423,8 +1485,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     core::mem::size_of::<crate::gpu::GpuFrameTelemetry>(),
                 );
                 ctx.rax = match crate::process::with_current_access(|_, space| {
-                    crate::memory::copy_to_user(space, ctx.r10, bytes)
-                        .map_err(|_| ERR_BAD_ADDRESS)
+                    crate::memory::copy_to_user(space, ctx.r10, bytes).map_err(|_| ERR_BAD_ADDRESS)
                 }) {
                     Some(Ok(())) => telemetry.completed_frames,
                     Some(Err(error)) => error,
@@ -1482,7 +1543,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     return;
                 };
                 let mut request = core::ptr::read_unaligned(
-                    bytes.as_ptr() as *const crate::gpu::SurfaceCreateRequest,
+                    bytes.as_ptr() as *const crate::gpu::SurfaceCreateRequest
                 );
                 let capability = match crate::gpu::create_surface(
                     process,
@@ -1503,8 +1564,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     request,
                 );
                 let copied = crate::process::with_current_access(|_, space| {
-                    crate::memory::copy_to_user(space, ctx.r10, &bytes)
-                        .map_err(|_| ERR_BAD_ADDRESS)
+                    crate::memory::copy_to_user(space, ctx.r10, &bytes).map_err(|_| ERR_BAD_ADDRESS)
                 });
                 ctx.rax = match copied {
                     Some(Ok(())) => capability.raw(),
@@ -1582,9 +1642,11 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 Ok::<_, u64>((
                     grant.object,
                     process.pid,
-                    grant.granted_rights.contains(crate::objects::Rights::from_bits(
-                        crate::gpu::SURFACE_RIGHT_FOCUS_ADMIN,
-                    )),
+                    grant
+                        .granted_rights
+                        .contains(crate::objects::Rights::from_bits(
+                            crate::gpu::SURFACE_RIGHT_FOCUS_ADMIN,
+                        )),
                 ))
             });
             let Some(Ok((handle, pid, can_manage_focus))) = grant else {
@@ -1604,8 +1666,7 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     expected_size,
                 );
                 ctx.rax = match crate::process::with_current_access(|_, space| {
-                    crate::memory::copy_to_user(space, ctx.r10, bytes)
-                        .map_err(|_| ERR_BAD_ADDRESS)
+                    crate::memory::copy_to_user(space, ctx.r10, bytes).map_err(|_| ERR_BAD_ADDRESS)
                 }) {
                     Some(Ok(())) => response.image_index as u64,
                     Some(Err(error)) => error,
@@ -1623,31 +1684,32 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                 }
                 if operation == crate::gpu::SURFACE_CONFIGURE_OPERATION {
                     let request = core::ptr::read_unaligned(
-                        bytes.as_ptr() as *const crate::gpu::SurfaceConfigureRequest,
+                        bytes.as_ptr() as *const crate::gpu::SurfaceConfigureRequest
                     );
-                    ctx.rax = match crate::gpu::configure_surface(
-                        handle,
-                        pid,
-                        can_manage_focus,
-                        request,
-                    ) {
-                        Ok(epoch) => epoch,
-                        Err(_) => ERR_INVALID_ARGUMENT,
-                    };
+                    ctx.rax =
+                        match crate::gpu::configure_surface(handle, pid, can_manage_focus, request)
+                        {
+                            Ok(epoch) => epoch,
+                            Err(_) => ERR_INVALID_ARGUMENT,
+                        };
                     return;
                 }
                 let result = if operation == crate::gpu::SURFACE_PRESENT_OPERATION {
                     let request = core::ptr::read_unaligned(
-                        bytes.as_ptr() as *const crate::gpu::SurfacePresentRequest,
+                        bytes.as_ptr() as *const crate::gpu::SurfacePresentRequest
                     );
                     crate::gpu::submit_surface(handle, pid, request)
                 } else {
                     let request = core::ptr::read_unaligned(
-                        bytes.as_ptr() as *const crate::gpu::SurfaceReleaseRequest,
+                        bytes.as_ptr() as *const crate::gpu::SurfaceReleaseRequest
                     );
                     crate::gpu::release_surface_image(handle, pid, request)
                 };
-                ctx.rax = if result.is_ok() { 0 } else { ERR_INVALID_ARGUMENT };
+                ctx.rax = if result.is_ok() {
+                    0
+                } else {
+                    ERR_INVALID_ARGUMENT
+                };
             }
         }
         SYSCALL_CAPABILITY_CLOSE => {
@@ -1682,7 +1744,8 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
         }
         SYSCALL_RAYLEIGH => {
             // Only query and stats never touch the device.
-            let touches = ctx.rdi != crate::rayleigh::OP_QUERY && ctx.rdi != crate::rayleigh::OP_STATS;
+            let touches =
+                ctx.rdi != crate::rayleigh::OP_QUERY && ctx.rdi != crate::rayleigh::OP_STATS;
             if touches && crate::driver::virtio_gpu::rl_wait(ctx_ptr) {
                 return;
             }
@@ -1721,13 +1784,34 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             // capability opens connections; a connection's own capability
             // is the only way to use it.
             let (object_type, right) = match operation {
-                NET_INFO_OPERATION => (crate::objects::TYPE_ID_NETWORK_STACK, crate::net::NETWORK_RECV_RIGHT),
-                NET_CONNECT_OPERATION => (crate::objects::TYPE_ID_NETWORK_STACK, crate::net::NETWORK_CONNECT_RIGHT),
-                NET_SEND_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_SEND_RIGHT),
-                NET_LISTEN_OPERATION => (crate::objects::TYPE_ID_NETWORK_STACK, crate::net::NETWORK_LISTEN_RIGHT),
-                NET_ACCEPT_OPERATION | NET_WAIT_ACCEPT_OPERATION => (crate::objects::TYPE_ID_TCP_LISTENER, crate::net::TCP_RECV_RIGHT),
-                NET_RECV_OPERATION | NET_STATUS_OPERATION | NET_WAIT_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_RECV_RIGHT),
-                NET_CLOSE_OPERATION => (crate::objects::TYPE_ID_TCP_CONNECTION, crate::net::TCP_CLOSE_RIGHT),
+                NET_INFO_OPERATION => (
+                    crate::objects::TYPE_ID_NETWORK_STACK,
+                    crate::net::NETWORK_RECV_RIGHT,
+                ),
+                NET_CONNECT_OPERATION => (
+                    crate::objects::TYPE_ID_NETWORK_STACK,
+                    crate::net::NETWORK_CONNECT_RIGHT,
+                ),
+                NET_SEND_OPERATION => (
+                    crate::objects::TYPE_ID_TCP_CONNECTION,
+                    crate::net::TCP_SEND_RIGHT,
+                ),
+                NET_LISTEN_OPERATION => (
+                    crate::objects::TYPE_ID_NETWORK_STACK,
+                    crate::net::NETWORK_LISTEN_RIGHT,
+                ),
+                NET_ACCEPT_OPERATION | NET_WAIT_ACCEPT_OPERATION => (
+                    crate::objects::TYPE_ID_TCP_LISTENER,
+                    crate::net::TCP_RECV_RIGHT,
+                ),
+                NET_RECV_OPERATION | NET_STATUS_OPERATION | NET_WAIT_OPERATION => (
+                    crate::objects::TYPE_ID_TCP_CONNECTION,
+                    crate::net::TCP_RECV_RIGHT,
+                ),
+                NET_CLOSE_OPERATION => (
+                    crate::objects::TYPE_ID_TCP_CONNECTION,
+                    crate::net::TCP_CLOSE_RIGHT,
+                ),
                 _ => {
                     ctx.rax = ERR_INVALID_ARGUMENT;
                     return;
@@ -1739,7 +1823,9 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             }
             let length = (ctx.r8 as usize).min(MAX_SYSCALL_BUFFER);
             let map_err = |error: crate::net::NetError| match error {
-                crate::net::NetError::WouldBlock | crate::net::NetError::ResolutionPending => ERR_WOULD_BLOCK,
+                crate::net::NetError::WouldBlock | crate::net::NetError::ResolutionPending => {
+                    ERR_WOULD_BLOCK
+                }
                 crate::net::NetError::Unavailable => ERR_NET_UNREACHABLE,
                 crate::net::NetError::LinkFailure => ERR_BROKEN_PIPE,
                 crate::net::NetError::NotBound => ERR_NOT_CONNECTED,
@@ -1761,10 +1847,14 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                     NET_INFO_OPERATION => {
                         let info = crate::net::info();
                         let bytes = unsafe {
-                            core::slice::from_raw_parts(&info as *const _ as *const u8, core::mem::size_of_val(&info))
+                            core::slice::from_raw_parts(
+                                &info as *const _ as *const u8,
+                                core::mem::size_of_val(&info),
+                            )
                         };
                         let n = bytes.len().min(length);
-                        crate::memory::copy_to_user(space, ctx.r10, &bytes[..n]).map_err(|_| ERR_BAD_ADDRESS)?;
+                        crate::memory::copy_to_user(space, ctx.r10, &bytes[..n])
+                            .map_err(|_| ERR_BAD_ADDRESS)?;
                         Ok(n as u64)
                     }
                     NET_CONNECT_OPERATION => {
@@ -1773,50 +1863,79 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
                         if length < 6 {
                             return Err(ERR_INVALID_ARGUMENT);
                         }
-                        crate::memory::copy_from_user(space, &mut target, ctx.r10).map_err(|_| ERR_BAD_ADDRESS)?;
+                        crate::memory::copy_from_user(space, &mut target, ctx.r10)
+                            .map_err(|_| ERR_BAD_ADDRESS)?;
                         let address = [target[0], target[1], target[2], target[3]];
                         let port = u16::from_be_bytes([target[4], target[5]]);
-                        if unsafe { process.agent.load(core::sync::atomic::Ordering::Acquire).as_ref() }
-                            .is_some_and(|agent| !agent.permits_connect(address, port))
+                        if unsafe {
+                            process
+                                .agent
+                                .load(core::sync::atomic::Ordering::Acquire)
+                                .as_ref()
+                        }
+                        .is_some_and(|agent| !agent.permits_connect(address, port))
                         {
                             return Err(ERR_PERMISSION);
                         }
                         // The new capability is issued after this closure
                         // (it needs the process arena); return the id.
-                        crate::net::tcp_connect(address, port).map(|id| (1u64 << 63) | id as u64).map_err(map_err)
+                        crate::net::tcp_connect(address, port)
+                            .map(|id| (1u64 << 63) | id as u64)
+                            .map_err(map_err)
                     }
                     NET_LISTEN_OPERATION => {
                         let mut port = [0u8; 2];
                         if length < 2 {
                             return Err(ERR_INVALID_ARGUMENT);
                         }
-                        crate::memory::copy_from_user(space, &mut port, ctx.r10).map_err(|_| ERR_BAD_ADDRESS)?;
+                        crate::memory::copy_from_user(space, &mut port, ctx.r10)
+                            .map_err(|_| ERR_BAD_ADDRESS)?;
                         let port = u16::from_be_bytes(port);
-                        if unsafe { process.agent.load(core::sync::atomic::Ordering::Acquire).as_ref() }
-                            .is_some_and(|agent| !agent.permits_listen(port))
+                        if unsafe {
+                            process
+                                .agent
+                                .load(core::sync::atomic::Ordering::Acquire)
+                                .as_ref()
+                        }
+                        .is_some_and(|agent| !agent.permits_listen(port))
                         {
                             return Err(ERR_PERMISSION);
                         }
-                        crate::net::tcp_listen(port).map(|id| id as u64).map_err(map_err)
+                        crate::net::tcp_listen(port)
+                            .map(|id| id as u64)
+                            .map_err(map_err)
                     }
-                    NET_ACCEPT_OPERATION => crate::net::tcp_accept(id).map(|id| id as u64).map_err(map_err),
+                    NET_ACCEPT_OPERATION => crate::net::tcp_accept(id)
+                        .map(|id| id as u64)
+                        .map_err(map_err),
                     NET_WAIT_OPERATION | NET_WAIT_ACCEPT_OPERATION => Ok(id as u64),
                     NET_SEND_OPERATION => {
                         let mut bytes = alloc::vec![0u8; length];
-                        crate::memory::copy_from_user(space, &mut bytes, ctx.r10).map_err(|_| ERR_BAD_ADDRESS)?;
-                        crate::net::tcp_send(id, &bytes).map(|n| n as u64).map_err(map_err)
+                        crate::memory::copy_from_user(space, &mut bytes, ctx.r10)
+                            .map_err(|_| ERR_BAD_ADDRESS)?;
+                        crate::net::tcp_send(id, &bytes)
+                            .map(|n| n as u64)
+                            .map_err(map_err)
                     }
                     NET_RECV_OPERATION => {
-                        crate::memory::validate_user_range(space, ctx.r10, length, crate::objects::UserAccess::Write)
-                            .map_err(|_| ERR_BAD_ADDRESS)?;
+                        crate::memory::validate_user_range(
+                            space,
+                            ctx.r10,
+                            length,
+                            crate::objects::UserAccess::Write,
+                        )
+                        .map_err(|_| ERR_BAD_ADDRESS)?;
                         let mut bytes = alloc::vec![0u8; length];
                         let n = crate::net::tcp_recv(id, &mut bytes).map_err(map_err)?;
                         if n > 0 {
-                            crate::memory::copy_to_user(space, ctx.r10, &bytes[..n]).map_err(|_| ERR_BAD_ADDRESS)?;
+                            crate::memory::copy_to_user(space, ctx.r10, &bytes[..n])
+                                .map_err(|_| ERR_BAD_ADDRESS)?;
                         }
                         Ok(n as u64)
                     }
-                    NET_STATUS_OPERATION => crate::net::tcp_state(id).map(|s| s as u64).map_err(map_err),
+                    NET_STATUS_OPERATION => {
+                        crate::net::tcp_state(id).map(|s| s as u64).map_err(map_err)
+                    }
                     _ => {
                         crate::net::tcp_close(id);
                         Ok(0)
@@ -1825,22 +1944,32 @@ pub unsafe extern "C" fn syscall_dispatcher_rust(ctx_ptr: *mut CpuContext) {
             });
             ctx.rax = match result {
                 // Parked outside the closure: it holds pins on this process.
-                Some(Ok(id)) if operation == NET_WAIT_OPERATION || operation == NET_WAIT_ACCEPT_OPERATION => {
+                Some(Ok(id))
+                    if operation == NET_WAIT_OPERATION
+                        || operation == NET_WAIT_ACCEPT_OPERATION =>
+                {
                     crate::net::wait(ctx_ptr, id as u32, ctx.r8);
                     return;
                 }
-                Some(Ok(value)) if matches!(operation, NET_CONNECT_OPERATION | NET_LISTEN_OPERATION | NET_ACCEPT_OPERATION) => {
+                Some(Ok(value))
+                    if matches!(
+                        operation,
+                        NET_CONNECT_OPERATION | NET_LISTEN_OPERATION | NET_ACCEPT_OPERATION
+                    ) =>
+                {
                     let id = (value & 0xffff_ffff) as u32;
                     let issued = crate::process::current_handle().and_then(|process| {
                         let authority = crate::net::tcp_authority(id)?;
                         unsafe {
                             crate::process::issue_object_capability(
                                 process,
-                                crate::objects::Rights::from_bits(if operation == NET_LISTEN_OPERATION {
-                                    crate::net::TCP_RECV_RIGHT
-                                } else {
-                                    crate::net::TCP_RIGHTS
-                                }),
+                                crate::objects::Rights::from_bits(
+                                    if operation == NET_LISTEN_OPERATION {
+                                        crate::net::TCP_RECV_RIGHT
+                                    } else {
+                                        crate::net::TCP_RIGHTS
+                                    },
+                                ),
                                 authority,
                             )
                         }

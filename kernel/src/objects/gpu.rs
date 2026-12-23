@@ -5,7 +5,7 @@
 //! hardware packets off the syscall hot path.
 
 use crate::objects::{EmuruHandle, EmuruObject, PrincipalId};
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 pub const TYPE_ID_GPU_ADAPTER: u16 = 0x0701;
 pub const TYPE_ID_GPU_CONTEXT: u16 = 0x0702;

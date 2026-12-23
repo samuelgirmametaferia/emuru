@@ -67,7 +67,8 @@ unsafe fn region_for(function: PciFunction, offset: u8) -> Option<Region> {
     if cap_length == 0 || cap_offset + cap_length > bar.size {
         return None;
     }
-    let pointer = memory::vmm::map_mmio(bar.physical_address + cap_offset, cap_length as usize).ok()?;
+    let pointer =
+        memory::vmm::map_mmio(bar.physical_address + cap_offset, cap_length as usize).ok()?;
     Some(Region {
         pointer,
         length: cap_length as usize,
@@ -158,8 +159,12 @@ unsafe fn attach(function: PciFunction) -> Result<Device, &'static str> {
     }
     w16(common, 16, NO_VECTOR);
 
-    let rings_physical = memory::pmm::allocate_frame(0).ok_or("virtio-input: no memory")?.as_u64();
-    let buffers_physical = memory::pmm::allocate_frame(0).ok_or("virtio-input: no memory")?.as_u64();
+    let rings_physical = memory::pmm::allocate_frame(0)
+        .ok_or("virtio-input: no memory")?
+        .as_u64();
+    let buffers_physical = memory::pmm::allocate_frame(0)
+        .ok_or("virtio-input: no memory")?
+        .as_u64();
     let hhdm = memory::vmm::get_hhdm_offset();
     let rings = (hhdm + rings_physical) as *mut u8;
     let buffers = (hhdm + buffers_physical) as *mut u8;
@@ -186,7 +191,10 @@ unsafe fn attach(function: PciFunction) -> Result<Device, &'static str> {
         write_volatile(descriptor.add(8) as *mut u32, 8);
         write_volatile(descriptor.add(12) as *mut u16, 2); // WRITE
         write_volatile(descriptor.add(14) as *mut u16, 0);
-        write_volatile(rings.add(AVAIL_OFFSET + 4 + index * 2) as *mut u16, index as u16);
+        write_volatile(
+            rings.add(AVAIL_OFFSET + 4 + index * 2) as *mut u16,
+            index as u16,
+        );
     }
     fence(Ordering::Release);
     write_volatile(rings.add(AVAIL_OFFSET + 2) as *mut u16, QUEUE_SIZE);
@@ -247,8 +255,12 @@ fn handle(device: &mut Device, kind: u16, code: u16, value: i32) {
         }
         EV_REL if code == REL_WHEEL => crate::events::wheel(value),
         EV_KEY if code == BTN_LEFT => crate::events::button(crate::events::BUTTON_LEFT, value != 0),
-        EV_KEY if code == BTN_RIGHT => crate::events::button(crate::events::BUTTON_RIGHT, value != 0),
-        EV_KEY if code == BTN_MIDDLE => crate::events::button(crate::events::BUTTON_MIDDLE, value != 0),
+        EV_KEY if code == BTN_RIGHT => {
+            crate::events::button(crate::events::BUTTON_RIGHT, value != 0)
+        }
+        EV_KEY if code == BTN_MIDDLE => {
+            crate::events::button(crate::events::BUTTON_MIDDLE, value != 0)
+        }
         EV_KEY if code < 0x100 => crate::events::key(code, value),
         EV_SYN => {
             let (width, height) = crate::display::info()
@@ -289,7 +301,8 @@ pub fn poll() {
                 }
                 fence(Ordering::Acquire);
                 let slot = (device.used_index % QUEUE_SIZE) as usize;
-                let id = read_volatile(device.rings.add(USED_OFFSET + 4 + slot * 8) as *const u32) as usize
+                let id = read_volatile(device.rings.add(USED_OFFSET + 4 + slot * 8) as *const u32)
+                    as usize
                     % QUEUE_SIZE as usize;
                 let event = device.buffers.add(id * 8);
                 let kind = read_volatile(event as *const u16);
@@ -307,7 +320,10 @@ pub fn poll() {
             }
             if recycled {
                 fence(Ordering::Release);
-                write_volatile(device.rings.add(AVAIL_OFFSET + 2) as *mut u16, device.available_index);
+                write_volatile(
+                    device.rings.add(AVAIL_OFFSET + 2) as *mut u16,
+                    device.available_index,
+                );
                 write_volatile(device.notify, 0);
             }
         }

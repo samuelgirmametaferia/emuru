@@ -42,10 +42,10 @@ pub use gpu::{
     DisplayLeaseObject, DisplayOutputObject, GpuAdapterObject, GpuBackendKind, GpuBufferObject,
     GpuBufferUsage, GpuContextObject, GpuEngineClass, GpuEngineMask, GpuFormat, GpuImageObject,
     GpuMemoryDomain, GpuPipelineKind, GpuPipelineObject, GpuQueueError, GpuQueueObject,
-    GpuSubmissionPlanObject, GpuTimelineObject, SurfaceDamage, SurfaceError, SurfaceImageLease, SurfaceObject, TYPE_ID_DISPLAY_LEASE,
-    TYPE_ID_DISPLAY_OUTPUT, TYPE_ID_GPU_ADAPTER, TYPE_ID_GPU_BUFFER, TYPE_ID_GPU_CONTEXT,
-    TYPE_ID_GPU_IMAGE, TYPE_ID_GPU_PIPELINE, TYPE_ID_GPU_QUEUE, TYPE_ID_GPU_SUBMISSION_PLAN,
-    TYPE_ID_GPU_TIMELINE, TYPE_ID_SURFACE,
+    GpuSubmissionPlanObject, GpuTimelineObject, SurfaceDamage, SurfaceError, SurfaceImageLease,
+    SurfaceObject, TYPE_ID_DISPLAY_LEASE, TYPE_ID_DISPLAY_OUTPUT, TYPE_ID_GPU_ADAPTER,
+    TYPE_ID_GPU_BUFFER, TYPE_ID_GPU_CONTEXT, TYPE_ID_GPU_IMAGE, TYPE_ID_GPU_PIPELINE,
+    TYPE_ID_GPU_QUEUE, TYPE_ID_GPU_SUBMISSION_PLAN, TYPE_ID_GPU_TIMELINE, TYPE_ID_SURFACE,
 };
 pub use handle::{EmuruHandle, HandleValue, TypedHandle};
 pub use interrupt::{InterruptObject, TYPE_ID_INTERRUPT};

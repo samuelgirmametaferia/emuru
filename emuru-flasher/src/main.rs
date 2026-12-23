@@ -6,12 +6,12 @@ use crossterm::{
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{
+    Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Alignment, Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, Paragraph},
-    Frame, Terminal,
 };
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -59,7 +59,7 @@ fn list_usb_drives() -> Result<Vec<DriveInfo>> {
     for line in output_str.lines() {
         if line.starts_with("/dev/disk") {
             let disk_name = line.split_whitespace().next().unwrap_or("");
-            
+
             // Skip system drives (disk0, disk1, disk2 are typically internal)
             if disk_name == "/dev/disk0" || disk_name == "/dev/disk1" || disk_name == "/dev/disk2" {
                 continue;
@@ -67,7 +67,7 @@ fn list_usb_drives() -> Result<Vec<DriveInfo>> {
 
             // Get drive info to check if it's internal or external
             let info = get_drive_info(disk_name)?;
-            
+
             // Only show external drives
             if !info.is_external {
                 continue;
@@ -168,11 +168,12 @@ fn flash_iso(iso_path: &str, device: &str) -> Result<()> {
         anyhow::bail!("ISO file not found: {}", iso_path.display());
     }
 
-    let mut iso_file = File::open(iso_path)
-        .context(format!("Failed to open ISO file: {}", iso_path.display()))?;
+    let mut iso_file =
+        File::open(iso_path).context(format!("Failed to open ISO file: {}", iso_path.display()))?;
 
     let mut iso_data = Vec::new();
-    iso_file.read_to_end(&mut iso_data)
+    iso_file
+        .read_to_end(&mut iso_data)
         .context("Failed to read ISO file")?;
 
     // Unmount the device first
@@ -210,12 +211,10 @@ fn ui(f: &mut Frame, drives: &[DriveInfo], selected: usize) {
         .split(f.size());
 
     // Header
-    let header = Paragraph::new(vec![
-        Line::from(Span::styled(
-            "Emuru OS Flasher v1.0",
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-    ])
+    let header = Paragraph::new(vec![Line::from(Span::styled(
+        "Emuru OS Flasher v1.0",
+        Style::default().add_modifier(Modifier::BOLD),
+    ))])
     .alignment(Alignment::Center)
     .block(
         Block::default()
@@ -225,8 +224,7 @@ fn ui(f: &mut Frame, drives: &[DriveInfo], selected: usize) {
     f.render_widget(header, chunks[0]);
 
     // Title
-    let title = Paragraph::new("Select a USB drive to flash:")
-        .alignment(Alignment::Center);
+    let title = Paragraph::new("Select a USB drive to flash:").alignment(Alignment::Center);
     f.render_widget(title, chunks[1]);
 
     // Drive list
@@ -235,30 +233,53 @@ fn ui(f: &mut Frame, drives: &[DriveInfo], selected: usize) {
         .enumerate()
         .map(|(i, drive)| {
             let style = if i == selected {
-                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             };
 
             let mut lines = vec![
-                Line::from(Span::styled(format!("{} [{}]", if i == selected { ">" } else { " " }, i + 1), style)),
-                Line::from(Span::styled(format!("  Device: {}", drive.name), Style::default().fg(Color::Gray))),
+                Line::from(Span::styled(
+                    format!("{} [{}]", if i == selected { ">" } else { " " }, i + 1),
+                    style,
+                )),
+                Line::from(Span::styled(
+                    format!("  Device: {}", drive.name),
+                    Style::default().fg(Color::Gray),
+                )),
             ];
 
             if let Some(name) = &drive.device_name {
-                lines.push(Line::from(Span::styled(format!("  Name: {}", name), Style::default().fg(Color::Gray))));
+                lines.push(Line::from(Span::styled(
+                    format!("  Name: {}", name),
+                    Style::default().fg(Color::Gray),
+                )));
             }
             if let Some(vol) = &drive.volume_name {
-                lines.push(Line::from(Span::styled(format!("  Volume: {}", vol), Style::default().fg(Color::Gray))));
+                lines.push(Line::from(Span::styled(
+                    format!("  Volume: {}", vol),
+                    Style::default().fg(Color::Gray),
+                )));
             }
             if let Some(size) = &drive.total_size {
-                lines.push(Line::from(Span::styled(format!("  Size: {}", size), Style::default().fg(Color::Gray))));
+                lines.push(Line::from(Span::styled(
+                    format!("  Size: {}", size),
+                    Style::default().fg(Color::Gray),
+                )));
             }
             if drive.is_external {
-                lines.push(Line::from(Span::styled("  Type: External", Style::default().fg(Color::Cyan))));
+                lines.push(Line::from(Span::styled(
+                    "  Type: External",
+                    Style::default().fg(Color::Cyan),
+                )));
             }
             if let Some(ptype) = &drive.partition_type {
-                lines.push(Line::from(Span::styled(format!("  Partition: {}", ptype), Style::default().fg(Color::Gray))));
+                lines.push(Line::from(Span::styled(
+                    format!("  Partition: {}", ptype),
+                    Style::default().fg(Color::Gray),
+                )));
             }
 
             ListItem::new(lines)
@@ -365,7 +386,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let iso_path = cli.iso.ok_or_else(|| anyhow::anyhow!("--iso argument is required"))?;
+    let iso_path = cli
+        .iso
+        .ok_or_else(|| anyhow::anyhow!("--iso argument is required"))?;
 
     println!("Scanning for USB drives...");
     let drives = list_usb_drives()?;
@@ -399,11 +422,13 @@ fn main() -> Result<()> {
     flash_iso(&iso_path, &selected_drive.name)?;
 
     println!();
-    println!("✓ Successfully flashed Emuru OS to {}!", selected_drive.name);
+    println!(
+        "✓ Successfully flashed Emuru OS to {}!",
+        selected_drive.name
+    );
     println!();
     println!("You can now remove the USB drive and boot from it on your HP laptop.");
     println!();
 
     Ok(())
 }
-

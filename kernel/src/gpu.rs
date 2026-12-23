@@ -6,14 +6,13 @@
 
 use crate::objects::{
     AuthorityRecord, CapabilityToken, ChunkedObjectArena, DisplayOutputObject, EmuruHandle,
-    GpuAdapterObject, GpuBackendKind, GpuBufferObject,
-    GpuBufferUsage, GpuContextObject, GpuEngineClass, GpuEngineMask, GpuFormat, GpuImageObject,
-    GpuMemoryDomain, GpuPipelineKind, GpuPipelineObject, GpuQueueError, GpuQueueObject,
-    GpuSubmissionPlanObject, GpuTimelineObject, MemoryFlags, MemoryResidency, PolicyId,
-    PrincipalId, Rights, SharedMemoryObject, SurfaceDamage, SurfaceImageLease, SurfaceObject,
-    TypedHandle, TYPE_ID_GPU_ADAPTER,
-    TYPE_ID_GPU_BUFFER, TYPE_ID_GPU_CONTEXT, TYPE_ID_GPU_IMAGE, TYPE_ID_GPU_PIPELINE,
-    TYPE_ID_GPU_QUEUE, TYPE_ID_SURFACE,
+    GpuAdapterObject, GpuBackendKind, GpuBufferObject, GpuBufferUsage, GpuContextObject,
+    GpuEngineClass, GpuEngineMask, GpuFormat, GpuImageObject, GpuMemoryDomain, GpuPipelineKind,
+    GpuPipelineObject, GpuQueueError, GpuQueueObject, GpuSubmissionPlanObject, GpuTimelineObject,
+    MemoryFlags, MemoryResidency, PolicyId, PrincipalId, Rights, SharedMemoryObject, SurfaceDamage,
+    SurfaceImageLease, SurfaceObject, TypedHandle, TYPE_ID_GPU_ADAPTER, TYPE_ID_GPU_BUFFER,
+    TYPE_ID_GPU_CONTEXT, TYPE_ID_GPU_IMAGE, TYPE_ID_GPU_PIPELINE, TYPE_ID_GPU_QUEUE,
+    TYPE_ID_SURFACE,
 };
 use crate::sync::IrqSafeSpinlock;
 use alloc::boxed::Box;
@@ -311,15 +310,11 @@ impl SurfaceService {
     }
 
     fn focus_topmost(&mut self) {
-        let target = self
-            .ordered_surfaces()
-            .into_iter()
-            .rev()
-            .find(|raw| {
-                self.runtime
-                    .get(raw)
-                    .is_some_and(|surface| surface.visible && surface.focusable)
-            });
+        let target = self.ordered_surfaces().into_iter().rev().find(|raw| {
+            self.runtime
+                .get(raw)
+                .is_some_and(|surface| surface.visible && surface.focusable)
+        });
         self.set_focus(target);
     }
 
@@ -338,11 +333,7 @@ impl SurfaceService {
             loop {
                 let mut extended = covered;
                 for &(x, y, rect_right, rect_bottom) in covers {
-                    if y <= row
-                        && rect_bottom > row
-                        && x <= covered
-                        && rect_right > extended
-                    {
+                    if y <= row && rect_bottom > row && x <= covered && rect_right > extended {
                         extended = rect_right.min(right);
                     }
                 }
@@ -396,13 +387,7 @@ impl SurfaceService {
                     let tile_right = ((tile_x + 1) * TILE).min(right);
                     let tile_bottom = ((tile_y + 1) * TILE).min(bottom);
                     total_tiles += 1;
-                    if Self::region_fully_covered(
-                        &higher,
-                        left,
-                        top,
-                        tile_right,
-                        tile_bottom,
-                    ) {
+                    if Self::region_fully_covered(&higher, left, top, tile_right, tile_bottom) {
                         occluded_tiles += 1;
                     }
                     tile_x += 1;
@@ -411,8 +396,7 @@ impl SurfaceService {
             }
             surface.visible_tiles = total_tiles.saturating_sub(occluded_tiles);
             surface.occluded_tiles = occluded_tiles;
-            surface.fully_occluded =
-                Self::region_fully_covered(&higher, x, y, right, bottom);
+            surface.fully_occluded = Self::region_fully_covered(&higher, x, y, right, bottom);
             if opaque {
                 higher.push((x, y, right, bottom));
             }
@@ -878,7 +862,10 @@ pub unsafe fn create_surface(
     {
         return Err("surface: noncanonical create request");
     }
-    let stride = request.width.checked_mul(4).ok_or("surface: stride overflow")?;
+    let stride = request
+        .width
+        .checked_mul(4)
+        .ok_or("surface: stride overflow")?;
     let used_bytes = (stride as u64)
         .checked_mul(request.height as u64)
         .ok_or("surface: size overflow")?;
@@ -979,14 +966,9 @@ pub unsafe fn create_surface(
             user_address: 0,
         });
     }
-    let surface_object = SurfaceObject::new(
-        owner,
-        request.width,
-        request.height,
-        format,
-        &image_handles,
-    )
-    .ok_or("surface: invalid object")?;
+    let surface_object =
+        SurfaceObject::new(owner, request.width, request.height, format, &image_handles)
+            .ok_or("surface: invalid object")?;
     let Some(surface) = service.surfaces.allocate(surface_object) else {
         for image in runtime_images.drain(..) {
             let _ = service.images.free(image.image);
@@ -1023,9 +1005,7 @@ pub unsafe fn create_surface(
         mapped += 1;
     }
     let policy = PolicyId::new(0x5355_5246_0000_0001 ^ surface.as_u64()).unwrap();
-    let authority = Box::new(
-        AuthorityRecord::new(surface.as_raw(), policy, 1).unwrap(),
-    );
+    let authority = Box::new(AuthorityRecord::new(surface.as_raw(), policy, 1).unwrap());
     let authority_ref: &'static AuthorityRecord = &*(authority.as_ref() as *const _);
     let creation_serial = service.next_creation_serial;
     service.next_creation_serial = service.next_creation_serial.wrapping_add(1).max(1);
@@ -1088,7 +1068,11 @@ pub unsafe fn create_surface(
         .as_ref()
         .and_then(|service| service.runtime.get(&surface.as_u64()))
         .ok_or("surface: runtime disappeared")?;
-    for (destination, image) in request.image_addresses.iter_mut().zip(runtime.images.iter()) {
+    for (destination, image) in request
+        .image_addresses
+        .iter_mut()
+        .zip(runtime.images.iter())
+    {
         *destination = image.user_address;
     }
     Ok(capability)
@@ -1109,7 +1093,9 @@ pub fn acquire_surface_image(
         .surfaces
         .get(TypedHandle::from_raw_handle(handle))
         .ok_or("surface: stale handle")?;
-    let lease = surface.acquire_image().map_err(|_| "surface: no free image")?;
+    let lease = surface
+        .acquire_image()
+        .map_err(|_| "surface: no free image")?;
     let image = runtime
         .images
         .get(lease.index as usize)
@@ -1126,17 +1112,19 @@ pub fn acquire_surface_image(
         focus_epoch: service.focus_epoch,
         visible_tiles: runtime.visible_tiles,
         occluded_tiles: runtime.occluded_tiles,
-        state_flags: (if runtime.visible { SURFACE_STATE_VISIBLE } else { 0 })
-            | (if service.focused == Some(handle.as_u64()) {
-                SURFACE_STATE_FOCUSED
-            } else {
-                0
-            })
-            | (if runtime.fully_occluded {
-                SURFACE_STATE_FULLY_OCCLUDED
-            } else {
-                0
-            }),
+        state_flags: (if runtime.visible {
+            SURFACE_STATE_VISIBLE
+        } else {
+            0
+        }) | (if service.focused == Some(handle.as_u64()) {
+            SURFACE_STATE_FOCUSED
+        } else {
+            0
+        }) | (if runtime.fully_occluded {
+            SURFACE_STATE_FULLY_OCCLUDED
+        } else {
+            0
+        }),
         reserved2: 0,
     })
 }
@@ -1196,10 +1184,7 @@ pub fn release_surface_image(
     pid: u64,
     request: SurfaceReleaseRequest,
 ) -> Result<(), &'static str> {
-    if request.version != SURFACE_ABI_VERSION
-        || request.reserved0 != 0
-        || request.reserved1 != 0
-    {
+    if request.version != SURFACE_ABI_VERSION || request.reserved0 != 0 || request.reserved1 != 0 {
         return Err("surface: noncanonical release request");
     }
     let service = SURFACE_SERVICE.lock();
@@ -1275,14 +1260,20 @@ pub fn configure_surface(
             service.focus_topmost();
         }
         service.recompute_occlusion(display.width, display.height);
-        (old.0, old.1, old.2, old.3, new.0, new.1, service.focus_epoch)
+        (
+            old.0,
+            old.1,
+            old.2,
+            old.3,
+            new.0,
+            new.1,
+            service.focus_epoch,
+        )
     };
     let left = old_x.min(new_x);
     let top = old_y.min(new_y);
-    let right = (old_x as i64 + old_width as i64)
-        .max(new_x as i64 + old_width as i64);
-    let bottom = (old_y as i64 + old_height as i64)
-        .max(new_y as i64 + old_height as i64);
+    let right = (old_x as i64 + old_width as i64).max(new_x as i64 + old_width as i64);
+    let bottom = (old_y as i64 + old_height as i64).max(new_y as i64 + old_height as i64);
     let _ = crate::display::recompose_scene(
         left,
         top,
@@ -1300,8 +1291,12 @@ pub fn close_surface(handle: EmuruHandle, pid: u64) {
     // snapshot immutable geometry before taking the compositor lock here.
     let display = crate::display::info();
     let mut service_guard = SURFACE_SERVICE.lock();
-    let Some(service) = service_guard.as_mut() else { return };
-    let Some(runtime) = service.runtime.remove(&handle.as_u64()) else { return };
+    let Some(service) = service_guard.as_mut() else {
+        return;
+    };
+    let Some(runtime) = service.runtime.remove(&handle.as_u64()) else {
+        return;
+    };
     if runtime.owner_pid != pid {
         service.runtime.insert(handle.as_u64(), runtime);
         return;
@@ -1312,9 +1307,7 @@ pub fn close_surface(handle: EmuruHandle, pid: u64) {
             space.unmap_shared_memory(image.user_address)
         });
     }
-    let _ = service
-        .surfaces
-        .free(TypedHandle::from_raw_handle(handle));
+    let _ = service.surfaces.free(TypedHandle::from_raw_handle(handle));
     for image in &runtime.images {
         let _ = service.images.free(image.image);
         let _ = service.buffers.free(image.buffer);
@@ -1345,9 +1338,8 @@ pub fn close_surfaces_for_pid(pid: u64) {
                 .runtime
                 .iter()
                 .filter_map(|(raw, runtime)| {
-                    (runtime.owner_pid == pid).then(|| {
-                        TypedHandle::<SurfaceObject>::from_u64(*raw).as_raw()
-                    })
+                    (runtime.owner_pid == pid)
+                        .then(|| TypedHandle::<SurfaceObject>::from_u64(*raw).as_raw())
                 })
                 .collect()
         })
@@ -1368,7 +1360,9 @@ fn process_one_surface() -> bool {
     // Maintain the global display -> compositor lock order on every CPU.
     let display = crate::display::info();
     let mut service_guard = SURFACE_SERVICE.lock();
-    let Some(service) = service_guard.as_mut() else { return false };
+    let Some(service) = service_guard.as_mut() else {
+        return false;
+    };
     let pending = |raw: &u64| {
         service
             .surfaces
@@ -1377,7 +1371,10 @@ fn process_one_surface() -> bool {
     };
     let next = service
         .runtime
-        .range((core::ops::Bound::Excluded(service.schedule_cursor), core::ops::Bound::Unbounded))
+        .range((
+            core::ops::Bound::Excluded(service.schedule_cursor),
+            core::ops::Bound::Unbounded,
+        ))
         .map(|(raw, _)| *raw)
         .find(pending)
         .or_else(|| service.runtime.keys().copied().find(pending));
@@ -1437,18 +1434,19 @@ fn process_one_surface() -> bool {
     if let Err(error) = result {
         crate::serial_log!("surface: compositor rejected frame: {}", error);
     } else if translated.4 {
-        let _ = crate::display::recompose_scene(translated.0, translated.1, translated.2, translated.3);
+        let _ =
+            crate::display::recompose_scene(translated.0, translated.1, translated.2, translated.3);
     }
     true
 }
 
 pub fn has_visible_surfaces() -> bool {
-    SURFACE_SERVICE
-        .lock()
-        .as_ref()
-        .is_some_and(|service| {
-            service.runtime.values().any(|surface| surface.visible && surface.has_frame)
-        })
+    SURFACE_SERVICE.lock().as_ref().is_some_and(|service| {
+        service
+            .runtime
+            .values()
+            .any(|surface| surface.visible && surface.has_frame)
+    })
 }
 
 pub fn composite_scene_region(
@@ -1461,18 +1459,16 @@ pub fn composite_scene_region(
     damage_height: usize,
 ) {
     let service_guard = SURFACE_SERVICE.lock();
-    let Some(service) = service_guard.as_ref() else { return };
+    let Some(service) = service_guard.as_ref() else {
+        return;
+    };
     for raw in service.ordered_surfaces() {
         let surface = &service.runtime[&raw];
         if !surface.visible || !surface.has_frame {
             continue;
         }
-        let left = (surface.x as i64)
-            .max(damage_x as i64)
-            .max(0) as usize;
-        let top = (surface.y as i64)
-            .max(damage_y as i64)
-            .max(0) as usize;
+        let left = (surface.x as i64).max(damage_x as i64).max(0) as usize;
+        let top = (surface.y as i64).max(damage_y as i64).max(0) as usize;
         let right = (surface.x as i64 + surface.width as i64)
             .min((damage_x + damage_width) as i64)
             .min(screen_width as i64)
@@ -1499,17 +1495,14 @@ pub fn surface_work_pending(cpu: usize) -> bool {
     if crate::display::deferred_presenter_cpu() != Some(cpu) {
         return false;
     }
-    SURFACE_SERVICE
-        .lock()
-        .as_ref()
-        .is_some_and(|service| {
-            service.runtime.keys().any(|raw| {
-                service
-                    .surfaces
-                    .get(TypedHandle::from_u64(*raw))
-                    .is_some_and(|surface| surface.submitted() > surface.completed())
-            })
+    SURFACE_SERVICE.lock().as_ref().is_some_and(|service| {
+        service.runtime.keys().any(|raw| {
+            service
+                .surfaces
+                .get(TypedHandle::from_u64(*raw))
+                .is_some_and(|surface| surface.submitted() > surface.completed())
         })
+    })
 }
 
 /// Boot-time tests cover object typing, budget enforcement, queue backpressure,
@@ -1644,7 +1637,11 @@ pub fn run_self_tests() {
     );
     assert_eq!(surface.release_image(second), Ok(()));
     let recycled = surface.acquire_image().unwrap();
-    let stale = if recycled.image == first.image { first } else { second };
+    let stale = if recycled.image == first.image {
+        first
+    } else {
+        second
+    };
     assert_ne!(recycled.acquire_id, stale.acquire_id);
     assert_eq!(
         surface.release_image(stale),
@@ -1662,7 +1659,10 @@ pub fn run_self_tests() {
     );
     assert_eq!(surface.queue_present(recycled, 2, damage), Ok(()));
     let (present_index, _, present_sequence, _) = surface.begin_next_present().unwrap();
-    assert_eq!(surface.complete_present(present_index, present_sequence), Ok(()));
+    assert_eq!(
+        surface.complete_present(present_index, present_sequence),
+        Ok(())
+    );
     assert_eq!(surface.completed(), 2);
     assert!(
         SurfaceObject::new(owner, 32, 32, GpuFormat::Bgra8Srgb, &[image_a, image_a],).is_none()

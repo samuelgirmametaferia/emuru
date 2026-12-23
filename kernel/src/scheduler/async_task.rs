@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::future::Future;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 /// State of an asynchronous task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,8 +101,7 @@ impl alloc::task::Wake for AsyncTask {
         // Pending and throttled tasks retain exactly one residence in their
         // CPU queue. Waking changes eligibility and nudges that CPU; cloning
         // the Arc into the queue here would create duplicate executions.
-        if old_state == AsyncTaskState::Pending as u8
-            || old_state == AsyncTaskState::Blocked as u8
+        if old_state == AsyncTaskState::Pending as u8 || old_state == AsyncTaskState::Blocked as u8
         {
             let cpu = self.last_cpu.load(Ordering::Relaxed) as usize;
             if cpu != crate::scheduler::percpu::cpu_id()

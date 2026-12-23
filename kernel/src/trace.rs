@@ -86,7 +86,10 @@ struct Ring {
 
 impl Ring {
     const fn new() -> Self {
-        Self { next: AtomicU64::new(0), slots: [const { Slot::new() }; CAPACITY] }
+        Self {
+            next: AtomicU64::new(0),
+            slots: [const { Slot::new() }; CAPACITY],
+        }
     }
 }
 
@@ -103,14 +106,19 @@ static BOOT_PHASE_START: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
 #[inline(always)]
 pub fn record(event: Event, value: u64) {
-    let cpu = crate::scheduler::percpu::try_cpu_id().unwrap_or(0).min(CPUS - 1);
+    let cpu = crate::scheduler::percpu::try_cpu_id()
+        .unwrap_or(0)
+        .min(CPUS - 1);
     let ring = &RINGS[cpu];
     let sequence = ring.next.fetch_add(1, Ordering::Relaxed);
     let slot = &ring.slots[sequence as usize % CAPACITY];
-    slot.tsc.store(crate::scheduler::executor::read_tsc(), Ordering::Relaxed);
+    slot.tsc
+        .store(crate::scheduler::executor::read_tsc(), Ordering::Relaxed);
     slot.value.store(value, Ordering::Relaxed);
-    slot.event_and_cpu.store(((cpu as u64) << 32) | event as u64, Ordering::Relaxed);
-    slot.sequence.store(sequence.wrapping_add(1), Ordering::Release);
+    slot.event_and_cpu
+        .store(((cpu as u64) << 32) | event as u64, Ordering::Relaxed);
+    slot.sequence
+        .store(sequence.wrapping_add(1), Ordering::Release);
 }
 
 #[repr(C)]
@@ -147,7 +155,9 @@ pub struct ExportHeader {
 
 /// Copies a stable snapshot into caller-owned memory; never allocates or locks.
 pub fn snapshot(cpu: usize, output: &mut [Record]) -> usize {
-    let Some(ring) = RINGS.get(cpu) else { return 0; };
+    let Some(ring) = RINGS.get(cpu) else {
+        return 0;
+    };
     let end = ring.next.load(Ordering::Acquire);
     let start = end.saturating_sub(CAPACITY as u64);
     let count = core::cmp::min(output.len(), (end - start) as usize);
@@ -155,7 +165,9 @@ pub fn snapshot(cpu: usize, output: &mut [Record]) -> usize {
     let mut written = 0;
     for sequence in first..end {
         let slot = &ring.slots[sequence as usize % CAPACITY];
-        if slot.sequence.load(Ordering::Acquire) != sequence.wrapping_add(1) { continue; }
+        if slot.sequence.load(Ordering::Acquire) != sequence.wrapping_add(1) {
+            continue;
+        }
         let packed = slot.event_and_cpu.load(Ordering::Relaxed);
         let record = Record {
             sequence,
@@ -165,7 +177,9 @@ pub fn snapshot(cpu: usize, output: &mut [Record]) -> usize {
             reserved: 0,
             value: slot.value.load(Ordering::Relaxed),
         };
-        if slot.sequence.load(Ordering::Acquire) != sequence.wrapping_add(1) { continue; }
+        if slot.sequence.load(Ordering::Acquire) != sequence.wrapping_add(1) {
+            continue;
+        }
         output[written] = record;
         written += 1;
     }
@@ -174,17 +188,25 @@ pub fn snapshot(cpu: usize, output: &mut [Record]) -> usize {
 
 /// Incremental, overwrite-aware export for the binary trace ABI.
 pub fn snapshot_since(cpu: usize, after: u64, output: &mut [Record]) -> (usize, u64, u64) {
-    let Some(ring) = RINGS.get(cpu) else { return (0, after, 0); };
+    let Some(ring) = RINGS.get(cpu) else {
+        return (0, after, 0);
+    };
     let end = ring.next.load(Ordering::Acquire);
     let oldest = end.saturating_sub(CAPACITY as u64);
-    let requested = if after == u64::MAX { 0 } else { after.saturating_add(1) };
+    let requested = if after == u64::MAX {
+        0
+    } else {
+        after.saturating_add(1)
+    };
     let first = requested.max(oldest);
     let dropped = first.saturating_sub(requested);
     let count = core::cmp::min(output.len(), end.saturating_sub(first) as usize);
     let mut written = 0;
     for sequence in first..first.saturating_add(count as u64) {
         let slot = &ring.slots[sequence as usize % CAPACITY];
-        if slot.sequence.load(Ordering::Acquire) != sequence.wrapping_add(1) { continue; }
+        if slot.sequence.load(Ordering::Acquire) != sequence.wrapping_add(1) {
+            continue;
+        }
         let packed = slot.event_and_cpu.load(Ordering::Relaxed);
         let record = Record {
             sequence,
@@ -194,31 +216,38 @@ pub fn snapshot_since(cpu: usize, after: u64, output: &mut [Record]) -> (usize, 
             reserved: 0,
             value: slot.value.load(Ordering::Relaxed),
         };
-        if slot.sequence.load(Ordering::Acquire) != sequence.wrapping_add(1) { continue; }
+        if slot.sequence.load(Ordering::Acquire) != sequence.wrapping_add(1) {
+            continue;
+        }
         output[written] = record;
         written += 1;
     }
-    let next = if written == 0 { after } else { first + written as u64 - 1 };
+    let next = if written == 0 {
+        after
+    } else {
+        first + written as u64 - 1
+    };
     (written, next, dropped)
 }
 
 #[inline]
 pub fn phase_begin(phase: BootPhase) {
-    BOOT_PHASE_START[phase as usize].store(
-        crate::scheduler::executor::read_tsc(), Ordering::Release,
-    );
+    BOOT_PHASE_START[phase as usize]
+        .store(crate::scheduler::executor::read_tsc(), Ordering::Release);
     record(Event::BootPhaseBegin, phase as u64);
 }
 #[inline]
 pub fn phase_end(phase: BootPhase) {
     record(Event::BootPhaseEnd, phase as u64);
-    let cycles = crate::scheduler::executor::read_tsc().saturating_sub(
-        BOOT_PHASE_START[phase as usize].load(Ordering::Acquire),
-    );
+    let cycles = crate::scheduler::executor::read_tsc()
+        .saturating_sub(BOOT_PHASE_START[phase as usize].load(Ordering::Acquire));
     crate::serial_log!("boot-phase: id={} cycles={}", phase as u64, cycles);
 }
 
-pub struct PairGuard { end: Event, value: u64 }
+pub struct PairGuard {
+    end: Event,
+    value: u64,
+}
 impl PairGuard {
     #[inline(always)]
     pub fn new(begin: Event, end: Event, value: u64) -> Self {
@@ -228,7 +257,9 @@ impl PairGuard {
 }
 impl Drop for PairGuard {
     #[inline(always)]
-    fn drop(&mut self) { record(self.end, self.value); }
+    fn drop(&mut self) {
+        record(self.end, self.value);
+    }
 }
 
 pub fn keyboard_irq(scancode: u8) {
@@ -255,9 +286,13 @@ pub fn glyph_frame_queued(frame_id: u64) {
 }
 
 pub fn frame_visible(frame_id: u64) {
-    if TRACKED_FRAME.load(Ordering::Acquire) != frame_id { return; }
+    if TRACKED_FRAME.load(Ordering::Acquire) != frame_id {
+        return;
+    }
     let started = TRACKED_INPUT_TSC.swap(0, Ordering::AcqRel);
-    if started == 0 { return; }
+    if started == 0 {
+        return;
+    }
     TRACKED_FRAME.store(0, Ordering::Release);
     let cycles = crate::scheduler::executor::read_tsc().saturating_sub(started);
     INPUT_VISIBLE_LAST.store(cycles, Ordering::Release);

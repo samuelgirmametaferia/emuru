@@ -13,7 +13,9 @@
 //! Guards are per-path policies evaluated by the existing capability core's
 //! `CompiledPolicy`, one operation id per guarded file operation.
 
-use crate::objects::{ApprovalRule, CompiledPolicy, OperationId, OwnershipSet, PolicyId, PrincipalId};
+use crate::objects::{
+    ApprovalRule, CompiledPolicy, OperationId, OwnershipSet, PolicyId, PrincipalId,
+};
 use crate::sync::IrqSafeSpinlock;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -98,14 +100,21 @@ impl Guard {
             .iter()
             .map(|m| PrincipalId::new(*m).ok_or("ark: invalid guard member"))
             .collect::<Result<_, _>>()?;
-        let owners = OwnershipSet::new(&ids).map_err(|_| "ark: a guard needs 1..64 distinct members")?;
+        let owners =
+            OwnershipSet::new(&ids).map_err(|_| "ark: a guard needs 1..64 distinct members")?;
         let all = owners.all_owners();
         let rule = match kind {
             RuleKind::Any => ApprovalRule::AnyOf(all),
             RuleKind::All => ApprovalRule::AllOf(all),
-            RuleKind::Threshold(k) => ApprovalRule::Threshold { eligible: all, required: k },
+            RuleKind::Threshold(k) => ApprovalRule::Threshold {
+                eligible: all,
+                required: k,
+            },
         };
-        let mut policy = Box::new(CompiledPolicy::new(PolicyId::new(0x4755_4152_44).unwrap(), &owners));
+        let mut policy = Box::new(CompiledPolicy::new(
+            PolicyId::new(0x4755_4152_44).unwrap(),
+            &owners,
+        ));
         for bit in 0..OP_NAMES.len() {
             if ops & (1 << bit) != 0 {
                 policy
@@ -113,7 +122,14 @@ impl Guard {
                     .map_err(|_| "ark: invalid guard rule (threshold larger than members?)")?;
             }
         }
-        Ok(Self { by, ops, members, kind, policy, owners })
+        Ok(Self {
+            by,
+            ops,
+            members,
+            kind,
+            policy,
+            owners,
+        })
     }
 
     /// Evaluates one guarded operation for a caller's approval set.
@@ -126,7 +142,9 @@ impl Guard {
             .filter(|a| self.members.contains(a))
             .filter_map(|a| PrincipalId::new(*a))
             .collect();
-        let Ok(mask) = self.owners.approval_mask(&present) else { return false };
+        let Ok(mask) = self.owners.approval_mask(&present) else {
+            return false;
+        };
         self.policy
             .evaluate(OperationId::new(op.trailing_zeros() as u8), mask)
             .is_ok()
@@ -233,7 +251,10 @@ fn parse_kind(text: &str) -> Option<RuleKind> {
     match text {
         "any" => Some(RuleKind::Any),
         "all" => Some(RuleKind::All),
-        _ => text.strip_prefix("threshold:").and_then(|k| k.parse().ok()).map(RuleKind::Threshold),
+        _ => text
+            .strip_prefix("threshold:")
+            .and_then(|k| k.parse().ok())
+            .map(RuleKind::Threshold),
     }
 }
 
@@ -266,7 +287,8 @@ fn parse_into(db: &mut Db, text: &str) {
                 else {
                     continue;
                 };
-                let (Some(salt), Some(hash)) = (hex_decode::<16>(salt), hex_decode::<32>(hash)) else {
+                let (Some(salt), Some(hash)) = (hex_decode::<16>(salt), hex_decode::<32>(hash))
+                else {
                     continue;
                 };
                 db.principals.push(Principal {
@@ -292,8 +314,10 @@ fn parse_into(db: &mut Db, text: &str) {
                 else {
                     continue;
                 };
-                let members: Vec<u64> =
-                    members.split(',').filter_map(|m| u64::from_str_radix(m, 16).ok()).collect();
+                let members: Vec<u64> = members
+                    .split(',')
+                    .filter_map(|m| u64::from_str_radix(m, 16).ok())
+                    .collect();
                 if let Ok(guard) = Guard::new(by, ops, members, kind) {
                     db.guards.insert(String::from(path), guard);
                 }
@@ -390,12 +414,19 @@ pub fn flush_audit() {
 
 pub fn has_owner() -> bool {
     ensure_loaded();
-    DB.lock().principals.iter().any(|p| p.flags & FLAG_OWNER != 0)
+    DB.lock()
+        .principals
+        .iter()
+        .any(|p| p.flags & FLAG_OWNER != 0)
 }
 
 pub fn find(name: &str) -> Option<Principal> {
     ensure_loaded();
-    DB.lock().principals.iter().find(|p| p.name == name).cloned()
+    DB.lock()
+        .principals
+        .iter()
+        .find(|p| p.name == name)
+        .cloned()
 }
 
 pub fn get(id: u64) -> Option<Principal> {
@@ -418,7 +449,11 @@ pub fn name_of(id: u64) -> Option<String> {
 
 pub fn owner() -> Option<Principal> {
     ensure_loaded();
-    DB.lock().principals.iter().find(|p| p.flags & FLAG_OWNER != 0).cloned()
+    DB.lock()
+        .principals
+        .iter()
+        .find(|p| p.flags & FLAG_OWNER != 0)
+        .cloned()
 }
 
 pub fn list() -> Vec<Principal> {
@@ -429,7 +464,9 @@ pub fn list() -> Vec<Principal> {
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 31
-        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
         && name.as_bytes()[0].is_ascii_lowercase()
         && !matches!(name, "system" | "recovery" | "root" | "everyone")
 }
@@ -488,11 +525,21 @@ pub fn create_human(name: &str, password: &[u8], flags: u32) -> Result<u64, &'st
         "Welcome to Emuru, {}.\n\nThis home is yours alone: no other person, the machine's owner and the system\nincluded, can read it. To make a folder need your password even for you:\n\n    ark lock ~/Documents\n    ark elevate          (or: sudo)\n\nark whoami shows who you are acting as; ark audit shows what was allowed and denied.\n",
         name
     );
-    let _ = crate::storage::runtime::write(&format!("{}/Documents/welcome.txt", home), welcome.as_bytes(), true);
+    let _ = crate::storage::runtime::write(
+        &format!("{}/Documents/welcome.txt", home),
+        welcome.as_bytes(),
+        true,
+    );
     // The home belongs to its human alone: no other principal, the owner and
     // the system included, may read it or change its guard. Sharing is an
     // explicit `ark lock --with` by that human.
-    let _ = set_guard_unchecked(&home, id, OP_READ | OP_WRITE | OP_CREATE | OP_DELETE, alloc::vec![id], RuleKind::Any);
+    let _ = set_guard_unchecked(
+        &home,
+        id,
+        OP_READ | OP_WRITE | OP_CREATE | OP_DELETE,
+        alloc::vec![id],
+        RuleKind::Any,
+    );
     persist()?;
     Ok(id)
 }
@@ -511,7 +558,9 @@ pub fn delete_principal(id: u64) -> Result<(), &'static str> {
 
 /// Verifies a password with back-off on failure (1 s doubling to 5 min).
 pub fn verify(id: u64, password: &[u8]) -> Result<(), &'static str> {
-    let Some(p) = get(id) else { return Err("ark: no such principal") };
+    let Some(p) = get(id) else {
+        return Err("ark: no such principal");
+    };
     let now = crate::sleep::now_us();
     if p.flags & FLAG_DISABLED != 0 {
         return Err("ark: principal is disabled");
@@ -528,11 +577,18 @@ pub fn verify(id: u64, password: &[u8]) -> Result<(), &'static str> {
             entry.retry_after_us = 0;
         } else {
             entry.failures = entry.failures.saturating_add(1);
-            let delay = core::cmp::min(1_000_000u64 << core::cmp::min(entry.failures - 1, 9), 300_000_000);
+            let delay = core::cmp::min(
+                1_000_000u64 << core::cmp::min(entry.failures - 1, 9),
+                300_000_000,
+            );
             entry.retry_after_us = now + delay;
         }
     }
-    if ok { Ok(()) } else { Err("ark: wrong password") }
+    if ok {
+        Ok(())
+    } else {
+        Err("ark: wrong password")
+    }
 }
 
 pub fn set_password(id: u64, password: &[u8]) -> Result<(), &'static str> {
@@ -543,7 +599,11 @@ pub fn set_password(id: u64, password: &[u8]) -> Result<(), &'static str> {
     let hash = derive(password, &salt, PBKDF2_ITERATIONS);
     {
         let mut db = DB.lock();
-        let entry = db.principals.iter_mut().find(|e| e.id == id).ok_or("ark: no such principal")?;
+        let entry = db
+            .principals
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or("ark: no such principal")?;
         entry.salt = salt;
         entry.hash = hash;
         entry.iterations = PBKDF2_ITERATIONS;
@@ -554,13 +614,23 @@ pub fn set_password(id: u64, password: &[u8]) -> Result<(), &'static str> {
 pub fn set_flags(id: u64, set: u32, clear: u32) -> Result<(), &'static str> {
     {
         let mut db = DB.lock();
-        let entry = db.principals.iter_mut().find(|e| e.id == id).ok_or("ark: no such principal")?;
+        let entry = db
+            .principals
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or("ark: no such principal")?;
         entry.flags = (entry.flags | set) & !clear;
     }
     persist()
 }
 
-fn set_guard_unchecked(path: &str, by: u64, ops: u32, members: Vec<u64>, kind: RuleKind) -> Result<(), &'static str> {
+fn set_guard_unchecked(
+    path: &str,
+    by: u64,
+    ops: u32,
+    members: Vec<u64>,
+    kind: RuleKind,
+) -> Result<(), &'static str> {
     let key = normalize(path).ok_or("ark: guard paths are absolute, without ..")?;
     let guard = Guard::new(by, ops | OP_GUARD, members, kind)?;
     DB.lock().guards.insert(key, guard);
@@ -568,7 +638,13 @@ fn set_guard_unchecked(path: &str, by: u64, ops: u32, members: Vec<u64>, kind: R
 }
 
 /// Installs or replaces the guard at `path` and persists it.
-pub fn set_guard(path: &str, by: u64, ops: u32, members: Vec<u64>, kind: RuleKind) -> Result<(), &'static str> {
+pub fn set_guard(
+    path: &str,
+    by: u64,
+    ops: u32,
+    members: Vec<u64>,
+    kind: RuleKind,
+) -> Result<(), &'static str> {
     set_guard_unchecked(path, by, ops, members, kind)?;
     persist()
 }
@@ -609,7 +685,9 @@ pub fn check(path: &str, op: u32, approvals: &[u64]) -> Result<(), String> {
         return Err(String::from("/system/ark"));
     }
     ensure_loaded();
-    let Some(key) = normalize(path) else { return Err(String::from(path)) };
+    let Some(key) = normalize(path) else {
+        return Err(String::from(path));
+    };
     let db = DB.lock();
     if db.guards.is_empty() {
         return Ok(());
@@ -617,7 +695,11 @@ pub fn check(path: &str, op: u32, approvals: &[u64]) -> Result<(), String> {
     let mut probe = key.as_str();
     loop {
         if let Some(guard) = db.guards.get(probe) {
-            return if guard.permits(op, approvals) { Ok(()) } else { Err(String::from(probe)) };
+            return if guard.permits(op, approvals) {
+                Ok(())
+            } else {
+                Err(String::from(probe))
+            };
         }
         if probe == "/" {
             return Ok(());
@@ -662,7 +744,11 @@ pub fn describe_guards() -> String {
             let name = name_of(*m).unwrap_or_else(|| format!("{:#x}", m));
             let _ = write!(out, "{}{}", if i == 0 { "" } else { "," }, name);
         }
-        let _ = writeln!(out, "\tby={}", name_of(by).unwrap_or_else(|| format!("{:#x}", by)));
+        let _ = writeln!(
+            out,
+            "\tby={}",
+            name_of(by).unwrap_or_else(|| format!("{:#x}", by))
+        );
     }
     out
 }
@@ -684,6 +770,10 @@ pub fn parse_rule(text: &str) -> Option<RuleKind> {
     match text {
         "any" | "sole" => Some(RuleKind::Any),
         "all" => Some(RuleKind::All),
-        _ => text.parse::<u8>().ok().filter(|k| *k > 0).map(RuleKind::Threshold),
+        _ => text
+            .parse::<u8>()
+            .ok()
+            .filter(|k| *k > 0)
+            .map(RuleKind::Threshold),
     }
 }

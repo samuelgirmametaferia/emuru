@@ -415,8 +415,7 @@ pub unsafe fn probe() -> Result<bool, IommuError> {
     write_u32(common, 0, 1)?;
     let high = read_u32(common, 4)? as u64;
     let offered = low | high << 32;
-    if offered & (FEATURE_VERSION_1 | FEATURE_MAP_UNMAP)
-        != (FEATURE_VERSION_1 | FEATURE_MAP_UNMAP)
+    if offered & (FEATURE_VERSION_1 | FEATURE_MAP_UNMAP) != (FEATURE_VERSION_1 | FEATURE_MAP_UNMAP)
     {
         fail(common);
         return Err(IommuError::MapFailed);

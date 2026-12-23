@@ -234,14 +234,9 @@ impl BlockDeviceObject {
         {
             return Err(BlockError::InvalidRange);
         }
-        let max_transfer_blocks = core::cmp::max(
-            1,
-            parent_geometry.max_transfer_blocks / ratio,
-        );
-        let optimal_transfer_blocks = core::cmp::max(
-            1,
-            parent_geometry.optimal_transfer_blocks / ratio,
-        );
+        let max_transfer_blocks = core::cmp::max(1, parent_geometry.max_transfer_blocks / ratio);
+        let optimal_transfer_blocks =
+            core::cmp::max(1, parent_geometry.optimal_transfer_blocks / ratio);
         let geometry = BlockGeometry {
             logical_block_size,
             physical_block_size: core::cmp::max(

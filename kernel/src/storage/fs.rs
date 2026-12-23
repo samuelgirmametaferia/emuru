@@ -156,7 +156,11 @@ const VERIFIED_CACHE_BYTES: usize = 16 << 20;
 
 impl VerifiedCache {
     const fn new() -> Self {
-        Self { keys: Vec::new(), data: Vec::new(), block: 0 }
+        Self {
+            keys: Vec::new(),
+            data: Vec::new(),
+            block: 0,
+        }
     }
 
     fn holds(&self, slot: usize, entry: &BlockIntegrity) -> bool {
@@ -167,7 +171,9 @@ impl VerifiedCache {
     fn copy_run(&self, entries: &[BlockIntegrity], block: usize, output: &mut [u8]) -> bool {
         if self.keys.is_empty()
             || self.block != block
-            || !entries.iter().all(|e| self.holds(e.physical_block as usize % self.keys.len(), e))
+            || !entries
+                .iter()
+                .all(|e| self.holds(e.physical_block as usize % self.keys.len(), e))
         {
             return false;
         }
@@ -182,7 +188,12 @@ impl VerifiedCache {
         if self.keys.is_empty() {
             let count = VERIFIED_CACHE_BYTES / plaintext.len();
             // A machine too small for the cache simply runs without it.
-            if self.keys.try_reserve_exact(count).is_err() || self.data.try_reserve_exact(count * plaintext.len()).is_err() {
+            if self.keys.try_reserve_exact(count).is_err()
+                || self
+                    .data
+                    .try_reserve_exact(count * plaintext.len())
+                    .is_err()
+            {
                 self.keys = Vec::new();
                 return;
             }
@@ -732,13 +743,13 @@ impl ObjectFileSystem {
         let available = node.size - offset;
         let count = core::cmp::min(output.len() as u64, available) as usize;
         let block_size = self.device.geometry().logical_block_size as usize;
-        let first_block = usize::try_from(offset / block_size as u64)
-            .map_err(|_| FsError::FileTooLarge)?;
+        let first_block =
+            usize::try_from(offset / block_size as u64).map_err(|_| FsError::FileTooLarge)?;
         let last_byte = offset
             .checked_add(count as u64 - 1)
             .ok_or(FsError::FileTooLarge)?;
-        let last_block = usize::try_from(last_byte / block_size as u64)
-            .map_err(|_| FsError::FileTooLarge)?;
+        let last_block =
+            usize::try_from(last_byte / block_size as u64).map_err(|_| FsError::FileTooLarge)?;
         let entries = node
             .integrity
             .get(first_block..=last_block)
@@ -837,7 +848,11 @@ impl ObjectFileSystem {
         capabilities: &CapabilitySpace<'_>,
         access: FsAccess,
     ) -> Result<FsCheck, FsError> {
-        self.authorize(capabilities, access, Rights::from_bits(RIGHT_FS_READ | RIGHT_FS_ADMIN))?;
+        self.authorize(
+            capabilities,
+            access,
+            Rights::from_bits(RIGHT_FS_READ | RIGHT_FS_ADMIN),
+        )?;
         // The point is to read the medium, not our memory of it.
         self.verify_media = true;
         let report = self.check_objects();
@@ -887,7 +902,9 @@ impl ObjectFileSystem {
     pub fn path_of(&self, mut id: ObjectId) -> Vec<u8> {
         let mut parts: Vec<Vec<u8>> = Vec::new();
         for _ in 0..64 {
-            let Some(node) = self.nodes.get(&id) else { break };
+            let Some(node) = self.nodes.get(&id) else {
+                break;
+            };
             let Some(parent) = node.parent else { break };
             parts.push(node.name.clone());
             id = parent;
@@ -1085,9 +1102,13 @@ impl ObjectFileSystem {
         let sealed = self.seal_extents(&new_extents, transaction, |index, block| {
             let logical = start + index as u64;
             if logical == first {
-                if let Some(old_block) = &head { block.copy_from_slice(old_block); }
+                if let Some(old_block) = &head {
+                    block.copy_from_slice(old_block);
+                }
             } else if logical == last {
-                if let Some(old_block) = &tail { block.copy_from_slice(old_block); }
+                if let Some(old_block) = &tail {
+                    block.copy_from_slice(old_block);
+                }
             }
             let block_start = logical * block_size;
             let from = offset.max(block_start);
@@ -1097,7 +1118,12 @@ impl ObjectFileSystem {
                     .copy_from_slice(&input[(from - offset) as usize..(to - offset) as usize]);
             }
         });
-        let written = match sealed.and_then(|w| self.device.flush(self.media_generation).map(|_| w).map_err(Into::into)) {
+        let written = match sealed.and_then(|w| {
+            self.device
+                .flush(self.media_generation)
+                .map(|_| w)
+                .map_err(Into::into)
+        }) {
             Ok(written) => written,
             Err(error) => {
                 self.release_unreferenced(&new_extents);
@@ -1116,21 +1142,34 @@ impl ObjectFileSystem {
             span = l1;
             let (cut0, cut1) = (start.max(l0), replaced_end.min(l1));
             if cut0 >= cut1 {
-                if l1 <= start { before.push(*extent) } else { after.push(*extent) }
+                if l1 <= start {
+                    before.push(*extent)
+                } else {
+                    after.push(*extent)
+                }
                 continue;
             }
             let mut pieces = Vec::new();
             if cut0 > l0 {
-                let piece = Extent { start: extent.start, blocks: cut0 - l0 };
+                let piece = Extent {
+                    start: extent.start,
+                    blocks: cut0 - l0,
+                };
                 before.push(piece);
                 pieces.push(piece);
             }
             if cut1 < l1 {
-                let piece = Extent { start: extent.start + (cut1 - l0), blocks: l1 - cut1 };
+                let piece = Extent {
+                    start: extent.start + (cut1 - l0),
+                    blocks: l1 - cut1,
+                };
                 after.push(piece);
                 pieces.push(piece);
             }
-            let hole = Extent { start: extent.start + (cut0 - l0), blocks: cut1 - cut0 };
+            let hole = Extent {
+                start: extent.start + (cut0 - l0),
+                blocks: cut1 - cut0,
+            };
             split.push((*extent, pieces, hole));
         }
         let mut kept = before;
@@ -1162,7 +1201,9 @@ impl ObjectFileSystem {
             self.reference_extents(&pieces);
             self.allocator.release(hole)?;
             if self.device.geometry().supports_discard {
-                let _ = self.device.discard(self.media_generation, hole.start, hole.blocks);
+                let _ = self
+                    .device
+                    .discard(self.media_generation, hole.start, hole.blocks);
             }
         }
         self.nodes.insert(id, replacement);

@@ -35,16 +35,25 @@ pub unsafe fn create_for_process(
     process: TypedHandle<crate::objects::ProcessObject>,
 ) -> Result<CapabilityToken, &'static str> {
     init();
-    let handle = WAIT_SETS.lock().as_mut().unwrap().allocate(WaitSetObject::new())
+    let handle = WAIT_SETS
+        .lock()
+        .as_mut()
+        .unwrap()
+        .allocate(WaitSetObject::new())
         .ok_or("waitset: arena exhausted")?;
     let authority: &'static AuthorityRecord = Box::leak(Box::new(
         AuthorityRecord::new(
             handle.as_raw(),
             PolicyId::new(0x5741_4954_5345_5421).unwrap(),
             1,
-        ).map_err(|_| "waitset: authority creation failed")?,
+        )
+        .map_err(|_| "waitset: authority creation failed")?,
     ));
-    AUTHORITIES.lock().as_mut().unwrap().insert(handle.as_u64(), authority);
+    AUTHORITIES
+        .lock()
+        .as_mut()
+        .unwrap()
+        .insert(handle.as_u64(), authority);
     crate::process::issue_object_capability(
         process,
         Rights::from_bits(WAIT_RIGHT | SIGNAL_RIGHT),

@@ -77,16 +77,12 @@ unsafe fn calibrate_tsc() {
     if maximum_leaf >= 0x15 {
         let frequency = core::arch::x86_64::__cpuid_count(0x15, 0);
         if frequency.eax != 0 && frequency.ebx != 0 && frequency.ecx != 0 {
-            let tsc_hz = (frequency.ecx as u128)
-                .saturating_mul(frequency.ebx as u128)
+            let tsc_hz = (frequency.ecx as u128).saturating_mul(frequency.ebx as u128)
                 / frequency.eax as u128;
             let cycles = (tsc_hz / 1_000_000) as u64;
             if (1..=20_000).contains(&cycles) {
                 CYCLES_PER_US.store(cycles, Ordering::Release);
-                crate::serial_log!(
-                    "calibrated cycles_per_us = {} source=cpuid.15",
-                    cycles
-                );
+                crate::serial_log!("calibrated cycles_per_us = {} source=cpuid.15", cycles);
                 return;
             }
         }
@@ -364,9 +360,13 @@ pub unsafe fn enqueue(thread_h: EmuruHandle) {
 
 /// A CPU with nothing to run and nothing on its way to it; `first` if it is one.
 fn idle_cpu(first: usize) -> Option<usize> {
-    (0..percpu::MAX_CPUS).map(|offset| (first + offset) % percpu::MAX_CPUS).find(|&cpu| {
-        percpu::is_cpu_online(cpu) && percpu::current_task(cpu).is_none() && !remote::pending(cpu)
-    })
+    (0..percpu::MAX_CPUS)
+        .map(|offset| (first + offset) % percpu::MAX_CPUS)
+        .find(|&cpu| {
+            percpu::is_cpu_online(cpu)
+                && percpu::current_task(cpu).is_none()
+                && !remote::pending(cpu)
+        })
 }
 
 /// Where a woken thread runs. Its last CPU, whose caches know it, unless that
@@ -376,7 +376,9 @@ fn idle_cpu(first: usize) -> Option<usize> {
 /// the waker is usually about to block (a pipe, a wait), and if it is not,
 /// `spread` moves one of them within a tick.
 fn place(home: usize, thread_h: EmuruHandle) -> usize {
-    let Some(source) = percpu::try_cpu_id() else { return home };
+    let Some(source) = percpu::try_cpu_id() else {
+        return home;
+    };
     if source == home || percpu::current_task(home).is_none() {
         return home;
     }
@@ -384,7 +386,11 @@ fn place(home: usize, thread_h: EmuruHandle) -> usize {
     if percpu::current_task(home) == Some(thread_h) || percpu::is_departing(thread_h) {
         return home;
     }
-    if !THREAD_SLAB.hot().get(thread_h).is_some_and(|task| task.process.is_some()) {
+    if !THREAD_SLAB
+        .hot()
+        .get(thread_h)
+        .is_some_and(|task| task.process.is_some())
+    {
         return home;
     }
     idle_cpu(source).unwrap_or(home)
@@ -406,11 +412,15 @@ pub unsafe fn start_task(thread_h: EmuruHandle) {
 
 /// From the timer: hands one waiting user thread to an idle CPU.
 pub unsafe fn spread(cpu_id: usize) {
-    let Some(target) = idle_cpu((cpu_id + 1) % percpu::MAX_CPUS) else { return };
+    let Some(target) = idle_cpu((cpu_id + 1) % percpu::MAX_CPUS) else {
+        return;
+    };
     let moved = {
         let mut tasks = THREAD_SLAB.hot();
         let mut rq = run_queue_for_cpu(cpu_id).lock();
-        let Some(prio) = rq.find_highest_priority() else { return };
+        let Some(prio) = rq.find_highest_priority() else {
+            return;
+        };
         let mut next = rq.queues[prio as usize].head;
         let mut found = None;
         while let Some(handle) = next {
@@ -695,23 +705,19 @@ pub unsafe fn tick(cpu_id: usize, ticks_elapsed: u64) -> bool {
                 }
                 deadlines.pop();
 
-                let wake = if let Some(sc) =
-                    schedctx_slab.get_mut(TypedHandle::from_raw_handle(sc_h))
-                {
-                    sc.last_replenish = current_time;
-                    deadlines.push(Reverse((
-                        current_time.saturating_add(sc.period),
-                        sc_h,
-                    )));
-                    sc.owner.and_then(|task_h| {
-                        let task = tasks.get(task_h)?;
-                        task.install_budget(sc.budget);
-                        task.take_budget_throttled()
-                            .then_some((task.assigned_cpu as usize, task_h))
-                    })
-                } else {
-                    None
-                };
+                let wake =
+                    if let Some(sc) = schedctx_slab.get_mut(TypedHandle::from_raw_handle(sc_h)) {
+                        sc.last_replenish = current_time;
+                        deadlines.push(Reverse((current_time.saturating_add(sc.period), sc_h)));
+                        sc.owner.and_then(|task_h| {
+                            let task = tasks.get(task_h)?;
+                            task.install_budget(sc.budget);
+                            task.take_budget_throttled()
+                                .then_some((task.assigned_cpu as usize, task_h))
+                        })
+                    } else {
+                        None
+                    };
                 wake
             };
 
@@ -787,7 +793,9 @@ pub unsafe fn block_waiting_from_context(
     ctx_ptr: *mut CpuContext,
     token: u64,
 ) -> Result<(), &'static str> {
-    block_if(cpu_id, ctx_ptr, |task| crate::sleep::still_waiting(task, token))
+    block_if(cpu_id, ctx_ptr, |task| {
+        crate::sleep::still_waiting(task, token)
+    })
 }
 
 unsafe fn block_if(
@@ -1030,7 +1038,9 @@ pub unsafe extern "win64" fn switch_context(old_ctx: *mut CpuContext, new_ctx: *
 #[no_mangle]
 pub unsafe extern "C" fn resched_handler_rust(ctx_ptr: *mut CpuContext) {
     let _interrupt_trace = crate::trace::PairGuard::new(
-        crate::trace::Event::InterruptEnter, crate::trace::Event::InterruptExit, 128,
+        crate::trace::Event::InterruptEnter,
+        crate::trace::Event::InterruptExit,
+        128,
     );
     percpu::note_kernel_entry();
     crate::interrupts::apic::lapic_eoi();
@@ -1068,7 +1078,13 @@ pub struct EntryFrame {
 
 impl EntryFrame {
     pub fn new(context: CpuContext) -> Self {
-        Self { vectors: VectorFrame { xmm: [0; 256], live: 0 }, context }
+        Self {
+            vectors: VectorFrame {
+                xmm: [0; 256],
+                live: 0,
+            },
+            context,
+        }
     }
 
     /// Derived from the whole frame, so the scheduler may reach the registers.
@@ -1105,10 +1121,14 @@ unsafe fn save_from_frame(state: &mut crate::objects::task::FpuState, ctx_ptr: *
 unsafe fn restore_to_frame(state: &crate::objects::task::FpuState, ctx_ptr: *mut CpuContext) {
     restore_extended_state(state);
     let frame = vector_frame(ctx_ptr);
-    let present = state.xsave_mask() == 0
-        || *(state.as_ptr().add(XSTATE_BV) as *const u64) & XSTATE_SSE != 0;
+    let present =
+        state.xsave_mask() == 0 || *(state.as_ptr().add(XSTATE_BV) as *const u64) & XSTATE_SSE != 0;
     if present {
-        core::ptr::copy_nonoverlapping(state.as_ptr().add(LEGACY_XMM), (*frame).xmm.as_mut_ptr(), 256);
+        core::ptr::copy_nonoverlapping(
+            state.as_ptr().add(LEGACY_XMM),
+            (*frame).xmm.as_mut_ptr(),
+            256,
+        );
     } else {
         (*frame).xmm = [0; 256];
     }

@@ -226,19 +226,26 @@ pub unsafe fn execute_task(cpu_id: u8, task: Arc<AsyncTask>) {
         // Update accounting atomically to avoid per-task lock
         let vruntime_delta = (elapsed * 1024) / weight;
         // fetch_add returns previous value
-        let prev_vr = task.vruntime.fetch_add(vruntime_delta, AtomicOrdering::SeqCst);
+        let prev_vr = task
+            .vruntime
+            .fetch_add(vruntime_delta, AtomicOrdering::SeqCst);
         let new_vr = prev_vr.saturating_add(vruntime_delta);
 
         let cycles_per_us = crate::scheduler::cycles_per_us();
         let quantum_cycles = 5000 * cycles_per_us; // 5ms in TSC cycles (calibrated)
         let deadline_delta = (quantum_cycles * 1024) / weight;
         let new_deadline = new_vr.saturating_add(deadline_delta);
-        task.virtual_deadline.store(new_deadline, AtomicOrdering::SeqCst);
+        task.virtual_deadline
+            .store(new_deadline, AtomicOrdering::SeqCst);
 
         // Decrement remaining budget with CAS loop to saturate at 0
         let mut prev_rem = task.remaining_cycles.load(AtomicOrdering::SeqCst);
         let remaining = loop {
-            let new_rem = if prev_rem > elapsed { prev_rem - elapsed } else { 0 };
+            let new_rem = if prev_rem > elapsed {
+                prev_rem - elapsed
+            } else {
+                0
+            };
             match task.remaining_cycles.compare_exchange(
                 prev_rem,
                 new_rem,
@@ -330,7 +337,8 @@ pub unsafe fn replenish_async_tasks() {
 
             let last = task.last_replenish.load(AtomicOrdering::Acquire);
             if current_time >= last.saturating_add(task.period) {
-                task.last_replenish.store(current_time, AtomicOrdering::SeqCst);
+                task.last_replenish
+                    .store(current_time, AtomicOrdering::SeqCst);
                 let previous_remaining = task.remaining_cycles.swap(
                     task.budget * crate::scheduler::cycles_per_us(),
                     AtomicOrdering::SeqCst,

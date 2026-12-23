@@ -58,7 +58,10 @@ pub fn initialize_system(package_bytes: &[u8]) -> Result<(), &'static str> {
             // A live disc: everything works, nothing outlasts the power.
             let spare = package_bytes.len() as u64 + RAM_ROOT_SPARE_BYTES;
             let blocks = JOURNAL_BLOCKS + spare.div_ceil(ROOT_BLOCK_SIZE as u64);
-            crate::serial_log!("rootfs: no NVMe drive; root is {} MiB of memory until power-off", blocks * 4096 >> 20);
+            crate::serial_log!(
+                "rootfs: no NVMe drive; root is {} MiB of memory until power-off",
+                blocks * 4096 >> 20
+            );
             let device = BlockDeviceObject::new_ram(ROOT_BLOCK_SIZE, blocks, false)
                 .map_err(|_| "rootfs: RAM fallback allocation")?;
             initialize_on(device, package_bytes, "ram-fallback")
@@ -79,8 +82,8 @@ pub fn initialize_on(
     if root.is_some() {
         return Ok(());
     }
-    let package = SystemPackage::parse(package_bytes)
-        .map_err(|_| "rootfs: invalid system package")?;
+    let package =
+        SystemPackage::parse(package_bytes).map_err(|_| "rootfs: invalid system package")?;
     let volume = EmuruHandle::new(0x100, TYPE_ID_VOLUME, 1);
     let principal = PrincipalId::new(ROOT_PRINCIPAL_RAW).ok_or("rootfs: invalid principal")?;
     let authority: &'static AuthorityRecord = Box::leak(Box::new(
@@ -103,8 +106,8 @@ pub fn initialize_on(
         subject: principal,
         context: ROOT_CONTEXT,
     };
-    let existing = ObjectFileSystem::probe(&mut device)
-        .map_err(|_| "rootfs: corrupt ObjectFS superblock")?;
+    let existing =
+        ObjectFileSystem::probe(&mut device).map_err(|_| "rootfs: corrupt ObjectFS superblock")?;
     let filesystem = if existing {
         ObjectFileSystem::mount(device, volume, VolumeCrypto::Disabled, 255)
             .map_err(|_| "rootfs: mount failed")?
@@ -134,7 +137,11 @@ pub fn initialize_on(
         transport_name,
         if existing { "mounted" } else { "formatted" },
         package.package_id(),
-        if package_updated { "applied" } else { "current" },
+        if package_updated {
+            "applied"
+        } else {
+            "current"
+        },
         package.entry_count(),
         package.encoded_size()
     );
@@ -144,7 +151,9 @@ pub fn initialize_on(
 
 /// Volume statistics for `df` and the system monitor, plus the block size.
 pub fn stats() -> Option<(crate::storage::fs::FsStats, u32)> {
-    ROOT.lock().as_ref().map(|root| (root.filesystem.stats(), ROOT_BLOCK_SIZE))
+    ROOT.lock()
+        .as_ref()
+        .map(|root| (root.filesystem.stats(), ROOT_BLOCK_SIZE))
 }
 
 /// fsck: (report, paths of corrupt files, paths of orphans).
@@ -155,8 +164,16 @@ pub fn check() -> Result<(crate::storage::fs::FsCheck, Vec<Vec<u8>>, Vec<Vec<u8>
         .filesystem
         .check(&runtime.capabilities, runtime.access)
         .map_err(|_| "rootfs: check failed")?;
-    let corrupt = report.corrupt.iter().map(|id| runtime.filesystem.path_of(*id)).collect();
-    let orphans = report.orphans.iter().map(|id| runtime.filesystem.path_of(*id)).collect();
+    let corrupt = report
+        .corrupt
+        .iter()
+        .map(|id| runtime.filesystem.path_of(*id))
+        .collect();
+    let orphans = report
+        .orphans
+        .iter()
+        .map(|id| runtime.filesystem.path_of(*id))
+        .collect();
     Ok((report, corrupt, orphans))
 }
 
@@ -168,24 +185,37 @@ pub fn defragment_all(dry_run: bool) -> Result<(usize, usize, u32, u32), &'stati
     let (candidates, before) = {
         let root = ROOT.lock();
         let runtime = root.as_ref().ok_or("rootfs: unavailable")?;
-        (runtime.filesystem.fragmented_files(), runtime.filesystem.stats().fragmentation)
+        (
+            runtime.filesystem.fragmented_files(),
+            runtime.filesystem.stats().fragmentation,
+        )
     };
     let mut rewritten = 0;
     if !dry_run {
         for id in &candidates {
             let mut root = ROOT.lock();
             let runtime = root.as_mut().ok_or("rootfs: unavailable")?;
-            if let Ok(true) = runtime.filesystem.defragment_file(&runtime.capabilities, runtime.access, *id) {
+            if let Ok(true) =
+                runtime
+                    .filesystem
+                    .defragment_file(&runtime.capabilities, runtime.access, *id)
+            {
                 rewritten += 1;
             }
         }
     }
-    let after = ROOT.lock().as_ref().map(|r| r.filesystem.stats().fragmentation).unwrap_or(before);
+    let after = ROOT
+        .lock()
+        .as_ref()
+        .map(|r| r.filesystem.stats().fragmentation)
+        .unwrap_or(before);
     Ok((candidates.len(), rewritten, before, after))
 }
 
 pub fn exists(path: &str) -> bool {
-    ROOT.lock().as_ref().is_some_and(|root| root.resolve(path).is_ok())
+    ROOT.lock()
+        .as_ref()
+        .is_some_and(|root| root.resolve(path).is_ok())
 }
 
 pub fn read(path: &str) -> Result<Vec<u8>, &'static str> {
@@ -424,7 +454,10 @@ impl RuntimeFileSystem {
         };
         self.filesystem
             .write_file(&self.capabilities, self.access, id, bytes)
-            .map_err(|_| "rootfs: package write failed")
+            .map_err(|error| {
+                crate::serial_log!("rootfs: {}: {:?}", path, error);
+                "rootfs: package write failed"
+            })
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, &'static str> {

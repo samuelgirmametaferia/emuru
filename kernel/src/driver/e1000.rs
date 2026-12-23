@@ -130,7 +130,8 @@ impl Adapter {
     unsafe fn start(&mut self, mac: [u8; 6]) {
         let r = self.registers;
         for index in 0..DEPTH {
-            (*self.rx_descriptor(index)).address = self.rx_buffers.device_address + (index * BUFFER) as u64;
+            (*self.rx_descriptor(index)).address =
+                self.rx_buffers.device_address + (index * BUFFER) as u64;
             // An unused transmit slot reads as finished.
             (*self.tx_descriptor(index)).status = DONE;
         }
@@ -172,7 +173,11 @@ impl Adapter {
             }
             core::hint::spin_loop();
         }
-        core::ptr::copy_nonoverlapping(frame.as_ptr(), self.tx_buffers.pointer.add(slot * BUFFER), frame.len());
+        core::ptr::copy_nonoverlapping(
+            frame.as_ptr(),
+            self.tx_buffers.pointer.add(slot * BUFFER),
+            frame.len(),
+        );
         write_volatile(
             descriptor,
             TxDescriptor {
@@ -187,7 +192,8 @@ impl Adapter {
         );
         fence(Ordering::SeqCst);
         self.tx_next = (slot + 1) % DEPTH;
-        self.registers.write(TX_RING + RING_TAIL, self.tx_next as u32);
+        self.registers
+            .write(TX_RING + RING_TAIL, self.tx_next as u32);
         Ok(())
     }
 
@@ -204,7 +210,13 @@ impl Adapter {
             let length = read_volatile(core::ptr::addr_of!((*descriptor).length)) as usize;
             let errors = read_volatile(core::ptr::addr_of!((*descriptor).errors));
             if status & END_OF_PACKET != 0 && errors == 0 && length <= BUFFER {
-                output.push(core::slice::from_raw_parts(self.rx_buffers.pointer.add(index * BUFFER), length).to_vec());
+                output.push(
+                    core::slice::from_raw_parts(
+                        self.rx_buffers.pointer.add(index * BUFFER),
+                        length,
+                    )
+                    .to_vec(),
+                );
             }
             write_volatile(core::ptr::addr_of_mut!((*descriptor).status), 0);
             last = Some(index);
@@ -271,16 +283,21 @@ unsafe fn read_mac(r: Registers) -> Option<[u8; 6]> {
 }
 
 fn find() -> Option<(PciFunction, &'static str)> {
-    DEVICES.iter().find_map(|(id, name)| pci::find_vendor_device(INTEL, *id).map(|function| (function, *name)))
+    DEVICES.iter().find_map(|(id, name)| {
+        pci::find_vendor_device(INTEL, *id).map(|function| (function, *name))
+    })
 }
 
 pub unsafe fn probe() -> Result<bool, Error> {
-    let Some((function, name)) = find() else { return Ok(false) };
+    let Some((function, name)) = find() else {
+        return Ok(false);
+    };
     let bar = function.memory_bar(0).ok_or(Error::InvalidBar)?;
     if (bar.size as usize) < REGISTER_BYTES {
         return Err(Error::InvalidBar);
     }
-    let base = memory::vmm::map_mmio(bar.physical_address, REGISTER_BYTES).map_err(|_| Error::MapFailed)?;
+    let base = memory::vmm::map_mmio(bar.physical_address, REGISTER_BYTES)
+        .map_err(|_| Error::MapFailed)?;
     let domain = NetDmaDomain::attach(function)?;
     let id = domain.as_ref().map(|d| d.id);
     function.enable_memory_and_bus_mastering();
@@ -301,7 +318,10 @@ pub unsafe fn probe() -> Result<bool, Error> {
     // Reset unmasks nothing, but it may leave causes pending.
     r.write(IMC, u32::MAX);
     let _ = r.read(ICR);
-    r.write(CTRL, (r.read(CTRL) | CTRL_LINK_UP | CTRL_AUTO_SPEED) & !(CTRL_LINK_RESET | CTRL_PHY_RESET));
+    r.write(
+        CTRL,
+        (r.read(CTRL) | CTRL_LINK_UP | CTRL_AUTO_SPEED) & !(CTRL_LINK_RESET | CTRL_PHY_RESET),
+    );
     let mac = read_mac(r).ok_or(Error::Timeout)?;
 
     let mut adapter = Adapter {
@@ -318,9 +338,23 @@ pub unsafe fn probe() -> Result<bool, Error> {
     crate::net::set_link(mac, true);
     crate::serial_log!(
         "e1000: {} ready mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} link={} DMA={}",
-        name, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
-        if r.read(STATUS) & STATUS_LINK != 0 { "up" } else { "negotiating" },
-        if id.is_some() { "IOMMU-isolated" } else { "trusted-physical" }
+        name,
+        mac[0],
+        mac[1],
+        mac[2],
+        mac[3],
+        mac[4],
+        mac[5],
+        if r.read(STATUS) & STATUS_LINK != 0 {
+            "up"
+        } else {
+            "negotiating"
+        },
+        if id.is_some() {
+            "IOMMU-isolated"
+        } else {
+            "trusted-physical"
+        }
     );
     *ADAPTER.lock() = Some(adapter);
     Ok(true)

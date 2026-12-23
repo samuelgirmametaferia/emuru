@@ -61,7 +61,10 @@ unsafe fn calibrate_with_pit(lapic: u64) {
     let elapsed_counts = (u32::MAX - remaining) as u64;
     let per_ms = (elapsed_counts / WINDOW_MS).clamp(1000, u32::MAX as u64) as u32;
     TIMER_COUNT_PER_MS.store(per_ms, Ordering::Release);
-    PIT_TSC_PER_US.store((tsc_end - tsc_start) / (WINDOW_MS * 1000), Ordering::Release);
+    PIT_TSC_PER_US.store(
+        (tsc_end - tsc_start) / (WINDOW_MS * 1000),
+        Ordering::Release,
+    );
 }
 
 /// This CPU's next 1 kHz tick, and what its timer is set to now (TSC).
@@ -89,7 +92,11 @@ unsafe fn arm(cpu: usize, now: u64, at: u64) {
     ARMED[cpu].store(at, Ordering::Release);
     let per_ms = (TIMER_COUNT_PER_MS.load(Ordering::Relaxed) as u64).max(1);
     let count = (at.saturating_sub(now) * per_ms).div_ceil(tick_cycles());
-    write_reg(LAPIC_BASE.load(Ordering::Relaxed), 0x380, count.clamp(1, u32::MAX as u64) as u32);
+    write_reg(
+        LAPIC_BASE.load(Ordering::Relaxed),
+        0x380,
+        count.clamp(1, u32::MAX as u64) as u32,
+    );
 }
 
 /// Called first in the timer interrupt: whether a scheduler tick is due (the
@@ -103,7 +110,14 @@ pub fn tick_due() -> bool {
     }
     // Keep the phase, but do not replay ticks lost to a stall.
     let following = next + tick_cycles();
-    NEXT_TICK[cpu].store(if following > now { following } else { now + tick_cycles() }, Ordering::Relaxed);
+    NEXT_TICK[cpu].store(
+        if following > now {
+            following
+        } else {
+            now + tick_cycles()
+        },
+        Ordering::Relaxed,
+    );
     true
 }
 
@@ -111,7 +125,11 @@ pub fn tick_due() -> bool {
 pub unsafe fn rearm() {
     let cpu = crate::scheduler::percpu::cpu_id();
     let deadline = crate::sleep::nearest_deadline_tsc();
-    arm(cpu, crate::scheduler::executor::read_tsc(), NEXT_TICK[cpu].load(Ordering::Relaxed).min(deadline));
+    arm(
+        cpu,
+        crate::scheduler::executor::read_tsc(),
+        NEXT_TICK[cpu].load(Ordering::Relaxed).min(deadline),
+    );
 }
 
 /// Makes sure this CPU's timer fires by `deadline`. Interrupts are masked.
