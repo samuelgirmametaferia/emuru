@@ -24,14 +24,14 @@ Emuru puts them where the program cannot reach:
 
 ## Try it
 
-You need QEMU with KVM and a GPU for the path-traced view (`-sw` works without one).
+You need QEMU with KVM with VirGL graphics (`virtio-gpu-gl`), which any Linux desktop can give it. The desktop draws everything on the GPU: without VirGL, Emuru comes up in its text console instead.
 
 ```bash
 ./x.sh build        # clang, lld, nightly Rust, python3 with numpy and Pillow, mtools
 ./x.sh desktop
 ```
 
-`build/emuru.iso` boots by itself, as a disc or written to a USB stick, on 64-bit UEFI. With no NVMe drive it runs from memory and forgets everything at power-off.
+`build/emuru.iso` boots by itself, as a disc or written to a USB stick, on 64-bit UEFI. In QEMU give it `-device virtio-gpu-gl-pci` for the desktop. With no NVMe drive it runs from memory and forgets everything at power-off.
 
 Then follow the [two-minute demonstration](docs/demo.md), or connect your own agent: `mcpd` speaks the Model Context Protocol, so any MCP client can drive the arm within its grant.
 
@@ -73,7 +73,7 @@ Revoking an agent in the middle of a move published the arm's hold after 1 to 6 
 ## What it is not, yet
 
 - The arm is simulated. The interface is a topic, so a driver for real servos would replace one program (`armd`), but that has not been done.
-- Tested in QEMU. Real computers will need more drivers, USB input first of all.
+- Tested in QEMU only. On a real computer, expect the text console at best: the desktop has no driver for physical graphics cards and no software renderer, and there is no USB input yet.
 - The MCP port has a bearer token and no TLS: keep it on a trusted link.
 - A drawing of the authority a program holds is not a proof that the kernel is correct.
 
