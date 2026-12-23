@@ -9,6 +9,7 @@
  * (/home/system/.rice) and init replaces the session.
  */
 #include "cu.h"
+#include <stdlib.h>
 #include <string.h>
 #include "../ui/ui.h"
 
@@ -23,6 +24,12 @@ static int list_rices(emuru_entry *out, int capacity) {
 }
 
 static int request(const char *name) {
+    /* init names the session in RICE. Without 3D graphics the kernel starts
+     * only the text console, and nobody would answer the request. */
+    if (!getenv("RICE")) {
+        cu_error("desktop", "this machine has no 3D graphics Emuru can drive, so there is only the text console");
+        return 1;
+    }
     if (ui_rice_request(name) < 0) {
         cu_error("desktop", "cannot write the session request (needs files-write)");
         return 1;

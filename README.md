@@ -68,6 +68,7 @@ Revoking an agent in the middle of a move published the arm's hold after 1 to 6 
 |---|---|
 | `./x.sh test` | the kernel suite, including a hostile ring-3 program that attacks the system call boundary |
 | `tools/test_agents.py --nic virtio` (or `e1000`, `e1000e`) | boots Emuru and tries, from outside, to get past an agent's grant: 24 claims |
+| `tools/test_desktop.py` | clicks Refuse, then Allow, then takes a joint from a moving agent, with a real mouse |
 | `tools/stack_blocks.py` | the demonstration client. It is a fixed plan, not a language model |
 
 ## What it is not, yet
