@@ -25,7 +25,7 @@ Emuru puts them where the program cannot reach:
 | **An envelope, not a permission** | `publish /arm/cmd min=-0.6 max=0.6 rate=0.8 hz=100 lease=200` is a line in a text file. The kernel holds every command inside it: position, speed, command rate. |
 | **Silence means stop** | A command carries a lease. If the agent crashes, hangs, is revoked or loses its network, the kernel publishes the hold itself. |
 | **People outrank agents** | Touch a joint slider and the arm is yours at once. An agent can never take it back while you hold it. |
-| **No root** | No account can do everything. Authority is a list of specific grants, and the empty desktop *is* that list, read live from the kernel's tables. |
+| **Protection in the kernel** | Every program holds a list of specific grants, and the kernel checks it on every call. The empty desktop *is* that list, read live from the kernel's tables. |
 | **Free where it counts** | Rights are checked when something is opened, then held by the page tables. A 1 MiB camera frame passes between two programs without a copy or a system call. |
 
 ![Every running program, and the rights it holds, on an empty workspace](docs/screenshots/matrix.png)
