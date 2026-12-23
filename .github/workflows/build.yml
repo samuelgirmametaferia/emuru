@@ -18,7 +18,11 @@ jobs:
           rustup toolchain install nightly --profile minimal --component rust-src --target x86_64-unknown-none --target x86_64-unknown-uefi
           sudo chmod 666 /dev/kvm || true
       - name: Kernel suite
-        run: ./x.sh test
+        run: |
+          lscpu | grep 'Model name'
+          ./x.sh test
+          EMURU_QEMU_SNAPSHOT=1 ./x.sh run -headless -img
+          EMURU_QEMU_SNAPSHOT=1 ./x.sh run -headless -img
       - name: Release image
         run: ./x.sh build
       - uses: actions/upload-artifact@v4

@@ -118,7 +118,10 @@ extern "C" {
 
 /// Configure CPU Model Specific Registers (MSRs) to enable high-performance user privilege syscalls.
 pub unsafe fn syscall_init() {
-    let star_val: u64 = (0x10u64 << 48) | (0x08u64 << 32);
+    // SYSRET loads CS from bits 63:48 plus 16 and SS from the same plus 8. Intel
+    // forces ring 3 into both selectors; AMD takes SS as it is given here, so
+    // the 3 has to be in it, or the next interrupt's IRETQ faults on SS 0x18.
+    let star_val: u64 = ((0x10u64 | 3) << 48) | (0x08u64 << 32);
     let lstar_val: u64 = syscall_entry as *const () as u64;
     let fmask_val: u64 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 18);
 
