@@ -97,4 +97,4 @@ Revoking an agent in the middle of a move published the arm's hold after 1 to 6 
 | [`docs/`](docs/README.md) | how each part works |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | how to build, test and change it |
 
-`ports/tinycc` is Fabrice Bellard's TinyCC (LGPL) and `include/` holds EDK II headers (BSD-2-Clause-Patent). Fonts are under the SIL Open Font License. The sample video in `data/` is an excerpt of *Big Buck Bunny* (Blender Foundation, CC BY). All rights reserved.
+`ports/tinycc` is Fabrice Bellard's TinyCC (LGPL) and `include/` holds EDK II headers (BSD-2-Clause-Patent). Fonts are under the SIL Open Font License. The sample video in `data/` is an excerpt of *Big Buck Bunny* (Blender Foundation, CC BY). Emuru is inevitable! All rights reserved.
