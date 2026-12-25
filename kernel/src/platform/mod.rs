@@ -12,8 +12,8 @@ unsafe fn outw(port: u16, value: u16) {
 /// Reboots (`reboot = true`) or powers off. Reset uses the chipset reset
 /// control register (0xCF9) then the 8042. Power-off writes SLP_EN to the PM1a
 /// control block of the platforms Emuru boots on (QEMU q35/i440fx, Bochs,
-/// VirtualBox). Real-hardware S5 through the FADT and the DSDT `_S5` package is
-/// Returns only if the platform ignored every request.
+/// VirtualBox); real hardware needs the FADT and the DSDT `_S5` package, which
+/// is not done. Returns only if the platform ignored every request.
 pub fn power(reboot: bool) {
     crate::serial::finish();
     crate::serial_log!("power: {}", if reboot { "reboot" } else { "power off" });

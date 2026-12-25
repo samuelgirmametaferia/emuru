@@ -1,5 +1,3 @@
-// src/memory/slab.rs
-
 use super::address::{PhysAddr, VirtAddr};
 use super::pmm;
 use crate::sync::IrqSafeSpinlock;
@@ -27,7 +25,7 @@ pub struct SlabPage {
     pub total_objects: usize,
 }
 
-/// Production-grade Slab Cache managing fixed-size kernel objects with full page tracking
+/// Fixed-size objects carved from 4 KiB pages
 pub struct SlabCache {
     object_size: usize,
     slab_list: *mut SlabPage,
@@ -185,7 +183,7 @@ impl SlabCache {
     }
 }
 
-/// Pre-defined production kernel object caches for standard allocations
+/// One cache per size class the global allocator uses
 pub struct KernelCaches {
     pub cache_32: SlabCache,
     pub cache_64: SlabCache,

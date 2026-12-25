@@ -1,5 +1,3 @@
-// fb_console/src/engine.rs
-
 use crate::font::{BASE_FONT_HEIGHT, BASE_FONT_WIDTH, FONT_BITMAPS};
 
 /// Packed 32-bit color format representation (ARGB/RGBA compatible)

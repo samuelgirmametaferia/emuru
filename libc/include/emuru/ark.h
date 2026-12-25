@@ -6,7 +6,7 @@
  * caller's session principal (human, agent or system) and explicit policies.
  * There is no superuser: the owner too must elevate, and guards can bind them.
  * Replies are text, one `key=value` or tab-separated record per line, so
- * agents can parse them without screen scraping. */
+ * programs can parse them. */
 #include <stddef.h>
 #include <stdint.h>
 

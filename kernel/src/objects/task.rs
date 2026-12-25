@@ -1,5 +1,3 @@
-// src/objects/task.rs
-
 use crate::objects::EmuruObject;
 use alloc::alloc::{alloc_zeroed, dealloc};
 use core::alloc::Layout;
@@ -438,9 +436,7 @@ impl EmuruObject for Task {
 
     /// Destroys the task, ensuring it can never be scheduled again.
     ///
-    /// Note: Memory cleanup (freeing the page tables and kernel stack)
-    /// is handled by the process manager observing this destruction,
-    /// keeping the Task object's responsibilities perfectly separated.
+    /// The process manager frees the page tables and kernel stack.
     fn destroy(&mut self) {
         self.active = false;
         self.state = TaskState::Terminated;

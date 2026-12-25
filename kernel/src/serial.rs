@@ -1,4 +1,4 @@
-// src/serial.rs — COM1 (0x3F8) debug output for headless / -ai runs
+// COM1 (0x3F8) debug output.
 
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

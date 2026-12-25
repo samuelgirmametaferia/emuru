@@ -1,5 +1,3 @@
-// src/objects/memory.rs
-
 use crate::objects::{EmuruObject, PrincipalId};
 use alloc::vec::Vec;
 use core::fmt;
@@ -189,7 +187,7 @@ impl VirtualRegion {
     }
 
     /// Checks if a given virtual address falls inside this memory region.
-    /// Crucial for $O(1)$ bounds checking in the page-fault handler.
+    /// An O(1) bounds check for the page-fault handler.
     #[inline(always)]
     pub const fn contains(&self, address: u64) -> bool {
         self.active && address >= self.vaddr && address < (self.vaddr + self.size as u64)

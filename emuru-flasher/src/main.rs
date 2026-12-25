@@ -423,11 +423,11 @@ fn main() -> Result<()> {
 
     println!();
     println!(
-        "✓ Successfully flashed Emuru OS to {}!",
+        "Flashed Emuru to {}.",
         selected_drive.name
     );
     println!();
-    println!("You can now remove the USB drive and boot from it on your HP laptop.");
+    println!("Remove the USB drive and boot from it.");
     println!();
 
     Ok(())

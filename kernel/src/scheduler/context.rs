@@ -1,5 +1,3 @@
-// src/scheduler/context.rs
-
 use crate::objects::EmuruHandle;
 use crate::objects::EmuruObject;
 

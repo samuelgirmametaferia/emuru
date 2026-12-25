@@ -1,5 +1,3 @@
-// src/test_harness.rs
-
 use crate::memory;
 use crate::objects::{ChunkedObjectArena, EmuruObject, ObjectArena, Task, TaskState};
 use crate::FramebufferT;
@@ -762,34 +760,6 @@ pub unsafe fn run_memory_tests(fb: &FramebufferT, hhdm_offset: u64) {
         // 4. Test SMP Boot trampoline loading and parameter copying
         use crate::scheduler::smp::boot_aps;
 
-        extern "C" {
-            // Bind to the symbol locally to inspect the source binary
-            static ap_trampoline: [u8; 4];
-        }
-        /*
-        unsafe {
-            let src_ptr = ap_trampoline.as_ptr();
-            let dest_ptr = (hhdm_offset + 0x8000) as *const u8;
-
-            // Read the first 4 bytes directly from memory
-            let src_bytes = core::slice::from_raw_parts(src_ptr, 4);
-            let dest_bytes = core::slice::from_raw_parts(dest_ptr, 4);
-
-            panic!(
-                "\n!!! TRAMPOLINE DIAGNOSTIC DUMP !!!\n\
-                HHDM Offset:      {:#018x}\n\
-                Source Ptr:       {:#018x}\n\
-                Dest Ptr:         {:#018x}\n\
-                Source Bytes:     {:02X?}  <-- If this is [00, 00, 00, 00], the linker stripped your assembly.\n\
-                Dest Bytes:       {:02X?}  <-- If this is [00, 00, 00, 00], the copy failed or page is read-only.\n\
-                -----------------------------------",
-                hhdm_offset,
-                src_ptr as u64,
-                dest_ptr as u64,
-                src_bytes,
-                dest_bytes
-            );
-        }*/
         let cpuid = core::arch::x86_64::__cpuid(1);
         let logical_cpus = core::cmp::max(1, ((cpuid.ebx >> 16) & 0xff) as usize);
         serial_log!(

@@ -1,5 +1,3 @@
-// src/scheduler/async_task.rs
-
 use crate::scheduler::mutex::Mutex;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -22,9 +20,8 @@ pub enum AsyncTaskState {
 ///
 /// Per-task scheduling fields are stored as atomics to allow the scheduler
 /// selection and replenishment paths to observe and update them without
-/// holding a per-task lock. This avoids the previous inconsistent lock
-/// ordering between queue locks and per-task accounting locks which could
-/// deadlock under contention.
+/// holding a per-task lock. Taking one inside a queue lock
+/// could deadlock.
 pub struct AsyncTask {
     /// The wrapped future execution block.
     pub future: Mutex<Pin<Box<dyn Future<Output = ()> + Send + Sync>>>,

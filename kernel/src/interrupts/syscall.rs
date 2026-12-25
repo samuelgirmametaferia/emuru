@@ -116,7 +116,7 @@ extern "C" {
     fn user_return_trampoline();
 }
 
-/// Configure CPU Model Specific Registers (MSRs) to enable high-performance user privilege syscalls.
+/// Configure CPU Model Specific Registers (MSRs) for `syscall`/`sysret`.
 pub unsafe fn syscall_init() {
     // SYSRET loads CS from bits 63:48 plus 16 and SS from the same plus 8. Intel
     // forces ring 3 into both selectors; AMD takes SS as it is given here, so

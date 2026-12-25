@@ -1,5 +1,3 @@
-// src/memory/allocator.rs
-
 use super::address::{PhysAddr, VirtAddr};
 use super::pmm;
 use super::slab::KERNEL_CACHES;

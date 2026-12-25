@@ -1,5 +1,3 @@
-// src/panic.rs
-
 use crate::BootInfoT;
 extern crate alloc;
 

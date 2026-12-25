@@ -1,5 +1,3 @@
-// src/objects/mod.rs
-
 //! # Emuru Object Subsystem
 //!
 //! Rejects POSIX and VFS layers entirely. All system resources, hardware devices,
@@ -145,16 +143,12 @@ const _: () = {
     }
 };
 
-/// Core compile-time trait enforced on all Emuru system objects.
-///
-/// By enforcing static polymorphism through this trait rather than dynamic
-/// dispatch (`dyn`), Emuru eliminates runtime vtable lookups and cache misses
-/// in the critical execution path.
+/// Implemented by everything that lives in an object arena. Always used
+/// statically, never as `dyn`.
 pub trait EmuruObject: Send + Sync {
     /// The unique compile-time Type ID for this specific object class.
     const TYPE_ID: u16;
 
-    /// Invoked deterministically upon slot deallocation.
-    /// Cleans up internal bindings, unmaps VMM pages, and releases underlying hardware resources.
+    /// Releases what the object holds. Called when its slot is freed.
     fn destroy(&mut self);
 }

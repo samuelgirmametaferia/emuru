@@ -1,5 +1,3 @@
-// src/scheduler/mod.rs
-
 pub mod ap_trampoline_bin;
 pub mod async_task;
 pub mod context;
@@ -24,7 +22,7 @@ use runqueue::RunQueue;
 const INITIAL_TASK_CAPACITY: u32 = 4096;
 const INITIAL_SCHED_CONTEXT_CAPACITY: u32 = 4096;
 
-/// Global object arenas wrapped in IRQ-safe spinlocks to eliminate UB and static mut races.
+/// Object arenas behind IRQ-safe locks.
 pub static THREAD_SLAB: task_table::TaskArenaLock = task_table::TaskArenaLock::new();
 pub static SCHEDCTX_SLAB: IrqSafeSpinlock<Option<ChunkedObjectArena<SchedContextObject>>> =
     IrqSafeSpinlock::new(None);
@@ -244,7 +242,7 @@ pub unsafe fn init() {
 
     // Calibrate the TSC frequency against the system tick timer so that all
     // budget and quantum math uses a platform-correct cycles-per-microsecond
-    // value instead of the previous hard-coded assumption.
+    // value.
     calibrate_tsc();
 
     // Register the bootstrap processor before any scheduler operation queries
@@ -541,7 +539,6 @@ pub unsafe fn set_priority(thread_h: EmuruHandle, new_prio: u8) -> Result<(), &'
 
     let typed_h = TypedHandle::<Task>::from_raw_handle(thread_h);
 
-    // 1. Extract old_prio and check in_runqueue in a limited scope
     let (old_prio, in_runqueue, class) = {
         let task = thread_slab
             .get_mut(typed_h)
@@ -553,10 +550,10 @@ pub unsafe fn set_priority(thread_h: EmuruHandle, new_prio: u8) -> Result<(), &'
             crate::objects::SchedulingClass::BestEffort => 128u8.saturating_add(new_prio.min(127)),
         };
         if op == normalized {
-            return Ok(()); // Early return inside scope is fine if handled, but let's keep it clean
+            return Ok(());
         }
         (op, task.on_run_queue, class)
-    }; // <-- `task` borrow is dropped here!
+    };
 
     let new_prio = match class {
         crate::objects::SchedulingClass::RealTime => new_prio.min(127),
@@ -574,15 +571,14 @@ pub unsafe fn set_priority(thread_h: EmuruHandle, new_prio: u8) -> Result<(), &'
     let mut rq = run_queue_for_cpu(cpu_id).lock();
 
     if in_runqueue {
-        rq.dequeue(thread_h, thread_slab); // Safe now because `task` borrow is dead
+        rq.dequeue(thread_h, thread_slab);
 
-        // Re-borrow task to update priority
         let task = thread_slab
             .get_mut(typed_h)
             .ok_or("Invalid or stale thread handle")?;
         task.priority = new_prio;
 
-        rq.enqueue(thread_h, thread_slab); // Re-enqueue with new priority
+        rq.enqueue(thread_h, thread_slab);
     } else {
         let task = thread_slab
             .get_mut(typed_h)

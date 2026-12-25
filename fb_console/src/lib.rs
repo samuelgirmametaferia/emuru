@@ -1,4 +1,3 @@
-// fb_console/src/lib.rs
 #![no_std]
 pub mod engine;
 pub mod font;
@@ -732,6 +731,7 @@ impl FallbackConsole {
         // 5. Hardware Commit
         self.engine.commit_frame_to_hardware();
     }
+
     pub fn poll_keyboard_hardware(&mut self) {
         unsafe {
             // Drain the PS/2 controller buffer completely.

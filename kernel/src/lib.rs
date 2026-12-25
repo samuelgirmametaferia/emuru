@@ -1,5 +1,3 @@
-// src/lib.rs
-
 #![no_std]
 #![no_main]
 
@@ -40,7 +38,8 @@ pub mod user;
 pub mod usr;
 pub mod waitset;
 pub mod wm;
-// 1. C-compatible structs matching bootloader layouts
+
+// C-compatible structs matching bootloader layouts
 #[repr(C)]
 pub struct FramebufferT {
     pub base_addr: u64,
@@ -73,7 +72,7 @@ pub struct BootInfoT {
     pub system_package_size: u64,
 }
 
-// 2. Kernel entry point
+// Kernel entry point
 #[no_mangle]
 pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
     trace::record(trace::Event::KernelEntry, 0);
@@ -105,13 +104,13 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
             let height = fb.height;
             let stride = fb.pixels_per_scanline;
 
-            // 1. Clear background to dark charcoal (Catppuccin Base: 0x001E1E2E)
+            // Clear the screen
             let total_pixels = (stride * height) as usize;
             for i in 0..total_pixels {
                 *fb_ptr.add(i) = 0x001E1E2E;
             }
 
-            // 3. Initialize Memory Subsystem & Global Allocator
+            // Initialize Memory Subsystem & Global Allocator
             trace::phase_begin(trace::BootPhase::Memory);
             serial_log!("kernel_main: memory::init begin");
             memory::init(&(*boot_info).mmp, fb.base_addr, fb.size, hhdm_offset);
@@ -119,7 +118,7 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
             trace::phase_end(trace::BootPhase::Memory);
             serial_log!("kernel_main: memory::init done");
 
-            // 2. Initialize Hardware Interrupts
+            // Initialize Hardware Interrupts
             trace::phase_begin(trace::BootPhase::Interrupts);
             serial_log!("kernel_main: interrupts::init begin");
             interrupts::init(hhdm_offset, (*boot_info).acpi_rsdp);
@@ -199,7 +198,7 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
             }
 
             // Production initialization is explicit and independent of the
-            // verification harness. Test images retain the old destructive
+            // verification harness. Test images run the destructive
             // scheduler tests behind a build feature; release images never run
             // those tests or depend on them for SMP/scheduler availability.
             #[cfg(not(feature = "boot-tests"))]
@@ -220,7 +219,7 @@ pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
                 serial::defer();
             }
 
-            // 4. Run In-OS Visual Test Suite (Progress Bar & Allocator Tests)
+            // The in-kernel test suite.
             #[cfg(feature = "boot-tests")]
             {
                 serial_log!("kernel_main: test_harness begin");

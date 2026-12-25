@@ -1,5 +1,3 @@
-// src/scheduler/run_queue.rs
-
 use crate::objects::{ChunkedObjectArena, Task};
 use crate::objects::{EmuruHandle, TaskState, TypedHandle};
 

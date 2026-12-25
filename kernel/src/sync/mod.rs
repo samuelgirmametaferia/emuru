@@ -1,5 +1,3 @@
-// src/sync/mod.rs
-
 pub mod spinlock;
 
 pub use spinlock::{IrqGuard, IrqSafeSpinlock, Spinlock, SpinlockGuard};

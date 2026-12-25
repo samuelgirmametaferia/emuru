@@ -1,5 +1,3 @@
-// src/scheduler/waitqueue.rs
-
 use crate::objects::{EmuruHandle, TaskState, TypedHandle};
 
 /// An O(1) wait queue backed by the thread slab, avoiding dynamic heap allocation.

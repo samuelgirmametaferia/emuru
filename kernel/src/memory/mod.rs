@@ -1,5 +1,3 @@
-// src/memory/mod.rs
-
 pub mod address;
 pub mod allocator;
 pub mod pmm;
@@ -32,7 +30,7 @@ static mut MEMORY_STATS: MemoryStats = MemoryStats {
     descriptor_count: 0,
 };
 
-/// Initializes the complete 3-Tier memory subsystem during kernel bootstrap.
+/// Initializes the frame allocator, the kernel heap and paging.
 ///
 /// # Safety
 /// This function performs raw pointer dereferencing of the UEFI memory map buffer
@@ -77,15 +75,8 @@ pub unsafe fn init(mmp: &MmpT, fb_base: u64, fb_size: u64, hhdm_offset: u64) -> 
         }
     }
 
-    // ==========================================
-    // MEMORY SUBSYSTEM BOOT SEQUENCE
-    // ==========================================
-    // 1. Initialize Tier 1: Physical Memory Manager (Buddy Allocator)
     pmm::init(descriptors);
-
-    // Initialize global allocator HHDM offset
     allocator::init(hhdm_offset);
-    // 3. Virtual Memory Manager (VMM) and HHDM bindings are initialized for active paging.
     vmm::init(hhdm_offset, descriptors, fb_base, fb_size);
 
     let stats = MemoryStats {

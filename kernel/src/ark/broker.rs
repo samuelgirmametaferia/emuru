@@ -88,7 +88,7 @@ pub fn parse(bytes: &[u8]) -> Option<Request<'_>> {
     })
 }
 
-/// Outcome of one operation: a status and a human/agent-readable reply.
+/// Outcome of one operation: a status and a text reply.
 pub struct Outcome {
     pub status: i32,
     pub text: String,
@@ -118,13 +118,12 @@ fn is_owner_session(caller: &Identity) -> bool {
 }
 
 /// The owner, freshly authenticated: the approval every machine-wide
-/// administrative default policy names (`Sole{owner!}`).
+/// administrative default policy names.
 fn owner_elevated(caller: &Identity) -> bool {
     caller.elevated() && is_owner_session(caller)
 }
 
-/// `proc.terminate` / `proc.inspect` default policy. Explicit,
-/// with no ancestry rule:
+/// `proc.terminate` / `proc.inspect` default policy. Ancestry plays no part:
 ///   - a session may act on its own processes;
 ///   - the system may act on sessions it started (auto-login desktops);
 ///   - the owner may act on anything but pid 1 while elevated.

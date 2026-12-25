@@ -1,5 +1,3 @@
-// src/interrupts/idt.rs
-
 use crate::sync::IrqSafeSpinlock;
 use core::mem::size_of;
 

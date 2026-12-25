@@ -6,7 +6,7 @@
  * Reading traces is a right on the ark capability (TRACE_READ). Nobody has it
  * by default: it is handed down explicitly from pid 1 to the shell and from
  * the shell only to this tool. The page format is documented in
- * docs/performance-measurement.md and parsed by tools/ on the host. */
+ * docs/performance.md and parsed by tools/ on the host. */
 #include "cu.h"
 #include <string.h>
 #include <emuru/bootstrap.h>

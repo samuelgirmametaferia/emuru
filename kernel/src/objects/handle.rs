@@ -1,5 +1,3 @@
-// src/objects/handle.rs
-
 use core::fmt;
 use core::marker::PhantomData;
 
@@ -102,10 +100,8 @@ impl fmt::Debug for EmuruHandle {
 // Compile-Time Typed Handle
 // ============================================================================
 
-/// A zero-cost, compile-time enforced wrapper for `EmuruHandle`.
-///
-/// `PhantomData<T>` binds the handle to a specific object type `T` at compile time,
-/// ensuring you cannot accidentally pass a Memory object handle to a Task API.
+/// An `EmuruHandle` tied to one object type, so a memory handle cannot be
+/// passed where a task handle is expected.
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
 pub struct TypedHandle<T> {

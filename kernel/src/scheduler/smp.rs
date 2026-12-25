@@ -1,5 +1,3 @@
-// src/scheduler/smp.rs
-
 use crate::interrupts::apic::apic_enable_local;
 use crate::scheduler::executor::{read_tsc, run_worker};
 use alloc::boxed::Box;

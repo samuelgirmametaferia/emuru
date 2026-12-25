@@ -1,5 +1,3 @@
-// src/interrupts/apic.rs
-
 use core::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(feature = "boot-verbose")]

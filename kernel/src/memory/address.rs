@@ -1,8 +1,6 @@
-// src/memory/address.rs
-
 use core::ops::{Add, AddAssign, Sub, SubAssign};
 
-/// Strongly-typed zero-cost wrapper around a 64-bit physical memory address.
+/// A physical address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
 pub struct PhysAddr(pub u64);
@@ -88,7 +86,7 @@ impl Sub<PhysAddr> for PhysAddr {
     }
 }
 
-/// Strongly-typed zero-cost wrapper around a 64-bit virtual memory address.
+/// A virtual address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
 pub struct VirtAddr(pub u64);

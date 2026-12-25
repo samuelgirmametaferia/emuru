@@ -1,5 +1,3 @@
-// src/objects/device.rs
-
 use crate::objects::{AuthorityRecord, EmuruObject};
 use core::arch::asm;
 use core::ptr;
@@ -376,8 +374,7 @@ impl EmuruObject for MmioDevice {
     const TYPE_ID: u16 = TYPE_ID_MMIO;
 
     /// Disables access to the MMIO device.
-    /// Note: In a full integration, this is where you would signal the VMM
-    /// to unmap the physical frames backing this device.
+    /// Its pages stay mapped.
     fn destroy(&mut self) {
         self.remove();
         self.base_address = core::ptr::null_mut();

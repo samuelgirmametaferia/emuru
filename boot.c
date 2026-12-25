@@ -47,7 +47,7 @@ EFI_GUID gEfiAcpi20TableGuid = {
     {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81} 
 };
 
-// Explicitly define ACPI 1.0 GUID
+// ACPI 1.0 RSDP, for firmware without the 2.0 table
 EFI_GUID gEfiAcpi10TableGuid = {
     0xeb9d2d30, 0x2d88, 0x11d3,
     {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}
@@ -277,16 +277,6 @@ cleanup:
     return status;
 }
 
-/*EFI_STATUS get_acpi_rsdp(EFI_SYSTEM_TABLE *SystemTable, uint64_t *rsdp) {
-    EFI_CONFIGURATION_TABLE *config_table = SystemTable->ConfigurationTable;
-    for (UINTN i = 0; i < SystemTable->NumberOfTableEntries; i++) {
-        if (CompareGuid(&config_table[i].VendorGuid, &gEfiAcpi20TableGuid) || CompareGuid(&config_table[i].VendorGuid, &gEfiAcpi10TableGuid)) {
-            *rsdp = (uint64_t)config_table[i].VendorTable;
-            return EFI_SUCCESS;
-        }
-    }
-    return EFI_NOT_FOUND;
-}*/
 EFI_STATUS get_acpi_rsdp(EFI_SYSTEM_TABLE *SystemTable, uint64_t *rsdp) {
     EFI_CONFIGURATION_TABLE *config_table = SystemTable->ConfigurationTable;
     for (UINTN i = 0; i < SystemTable->NumberOfTableEntries; i++) {
@@ -401,14 +391,11 @@ EFI_STATUS EFIAPI efi_main(
     return EFI_SUCCESS;
 }
 // memset/memcpy/memmove/memcmp come from Rust compiler_builtins (rep-string
-// implementations). The previous byte-at-a-time C loops were linked into the
-// whole kernel and made every page clear and frame copy ~8-16x slower.
+// implementations). Do not define them here: byte loops would be linked into
+// the whole kernel and slow every page clear and frame copy 8-16x.
 
-// Freestanding MSVC __chkstk compiler built-in routine stub.
-// Since we are inside a small, flat UEFI stack environment, we can safely
-// treat this as an immediate return, bypassing the Windows page checking loop.
+// lld-link wants __chkstk. The UEFI stack is fully mapped: nothing to probe.
 void __chkstk(void) {
-    // Immediate return stub for lld-link resolution
     return;
 }
 // Freestanding MSVC C++ exception handler personality stub (.xdata reference)

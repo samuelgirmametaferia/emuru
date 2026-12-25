@@ -1,5 +1,3 @@
-// src/objects/slab.rs
-
 use crate::objects::{handle::TypedHandle, EmuruObject};
 use alloc::alloc::{alloc, dealloc};
 use alloc::boxed::Box;
@@ -40,8 +38,7 @@ pub struct Slot<T: EmuruObject> {
 /// A continuous, pre-mapped arena of hardware memory for a specific object type.
 ///
 /// In Emuru, this is mapped directly into the Higher Half Direct Map (HHDM).
-/// It hands out strictly typed, generation-tagged handles and guarantees $O(1)$
-/// lookups and zero-fragmentation allocations.
+/// It hands out typed, generation-tagged handles; lookup and allocation are O(1).
 pub struct ObjectArena<T: EmuruObject> {
     slots: *mut Slot<T>,
     capacity: u32,
@@ -51,13 +48,12 @@ pub struct ObjectArena<T: EmuruObject> {
 }
 
 // Ensure the Arena can be safely shared across execution contexts
-// (Note: The overarching kernel must wrap this in a Spinlock for concurrency).
+// (callers wrap it in a spinlock).
 unsafe impl<T: EmuruObject> Send for ObjectArena<T> {}
 unsafe impl<T: EmuruObject> Sync for ObjectArena<T> {}
 
 impl<T: EmuruObject> ObjectArena<T> {
     /// Calculates the exact number of bytes required to map this arena in the VMM.
-    /// Your memory manager should call this to know how many pages to allocate.
     #[inline(always)]
     pub const fn required_bytes(capacity: u32) -> usize {
         (capacity as usize) * mem::size_of::<Slot<T>>()
@@ -68,7 +64,6 @@ impl<T: EmuruObject> ObjectArena<T> {
     /// # Safety
     /// `base_ptr` must be exclusively owned by this arena, correctly aligned for `Slot<T>`,
     /// and have at least `required_bytes(capacity)` of mapped backing memory.
-    /// Initializes a new Object Arena over a correctly aligned memory region.
     pub unsafe fn init(base_ptr: *mut Slot<T>, capacity: u32) -> Self {
         let slots = base_ptr;
         let required_align = mem::align_of::<Slot<T>>();
@@ -191,7 +186,7 @@ impl<T: EmuruObject> ObjectArena<T> {
         self.allocation_layout = Some(new_layout);
         true
     }
-    /// Allocates a new object into the arena in strict $O(1)$ time.
+    /// Allocates a new object into the arena in O(1) time.
     /// Returns a `TypedHandle` if space is available, or `None` on OOM.
     pub fn allocate(&mut self, object: T) -> Option<TypedHandle<T>> {
         if self.free_head == SENTINEL_END {
@@ -217,7 +212,7 @@ impl<T: EmuruObject> ObjectArena<T> {
         }
     }
 
-    /// Resolves a handle into an immutable reference in $O(1)$ time.
+    /// Resolves a handle into an immutable reference in O(1) time.
     /// Validates the index, type ID, and generation tag automatically.
     #[inline(always)]
     pub fn get(&self, handle: TypedHandle<T>) -> Option<&T> {
@@ -248,7 +243,7 @@ impl<T: EmuruObject> ObjectArena<T> {
         }
     }
 
-    /// Resolves a handle into a mutable reference in $O(1)$ time.
+    /// Resolves a handle into a mutable reference in O(1) time.
     #[inline(always)]
     pub fn get_mut(&mut self, handle: TypedHandle<T>) -> Option<&mut T> {
         let index = handle.index();
@@ -278,7 +273,7 @@ impl<T: EmuruObject> ObjectArena<T> {
         }
     }
 
-    /// Deterministically destroys and reclaims an object in $O(1)$ time.
+    /// Deterministically destroys and reclaims an object in O(1) time.
     /// Triggers the `EmuruObject::destroy()` trait method before releasing memory.
     pub fn free(&mut self, handle: TypedHandle<T>) -> Result<(), &'static str> {
         let index = handle.index();

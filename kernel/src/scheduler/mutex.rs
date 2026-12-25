@@ -1,5 +1,3 @@
-// src/scheduler/mutex.rs
-
 use crate::objects::{EmuruHandle, TypedHandle};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};

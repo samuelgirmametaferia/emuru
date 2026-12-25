@@ -1,5 +1,3 @@
-// src/scheduler/executor.rs
-
 use crate::scheduler::async_task::{AsyncTask, AsyncTaskState};
 use crate::scheduler::mutex::Mutex;
 use alloc::boxed::Box;
@@ -35,7 +33,7 @@ pub fn read_tsc() -> u64 {
     ((high as u64) << 32) | (low as u64)
 }
 
-/// Initializes the multithreaded async executor safely.
+/// Initializes the async executor.
 pub unsafe fn init(num_cpus: usize) {
     let mut queues = Vec::with_capacity(num_cpus);
     for _ in 0..num_cpus {
@@ -54,7 +52,7 @@ pub fn has_tasks() -> bool {
     ASYNC_TASKS.load(AtomicOrdering::Acquire) != 0
 }
 
-/// Safely retrieves a reference to the global worker queues.
+/// Returns the global worker queues.
 #[inline(always)]
 pub fn get_worker_queues() -> Option<&'static Vec<WorkerQueue>> {
     let ptr = WORKER_QUEUES_PTR.load(AtomicOrdering::Acquire);
