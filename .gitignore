@@ -1,19 +1,8 @@
-build/
-recovery/
-
 /build/
-/recovery/*.tar
-/recovery/**/*.tar
-/recovery/post-sunday-extras/build/
+/recovery/
+/shots/
+target/
+__pycache__/
 *.pyc
 .DS_Store
-
-shots/
-kernel/target/
-
-# Local files that are not part of Emuru
-/issue_scan.log
-/patched_boot.hdd
-/wfp_extractor_work/
-/.vscode/
-__pycache__/
+.vscode/

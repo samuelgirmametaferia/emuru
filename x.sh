@@ -69,8 +69,8 @@ run_project() {
           -machine q35
           -vga none
           -accel "$([ -w /dev/kvm ] && echo kvm || echo tcg)"
-          -drive if=pflash,format=raw,readonly=on,file=edk2-code.fd
-          -drive if=pflash,format=raw,file=edk2-vars.fd
+          -drive if=pflash,format=raw,readonly=on,file=firmware/edk2-code.fd
+          -drive if=pflash,format=raw,file=firmware/edk2-vars.fd
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso")
           -drive if=none,format=raw,id=emuru-nvme,file=build/emuru-system.img
           -device virtio-iommu-pci,boot-bypass=on$GRANULE
@@ -155,8 +155,8 @@ run_project() {
         qemu-system-x86_64 \
           -machine q35 \
           -vga none \
-          -drive if=pflash,format=raw,readonly=on,file=edk2-code.fd \
-          -drive if=pflash,format=raw,file=edk2-vars.fd \
+          -drive if=pflash,format=raw,readonly=on,file=firmware/edk2-code.fd \
+          -drive if=pflash,format=raw,file=firmware/edk2-vars.fd \
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso") \
           -drive if=none,format=raw,id=emuru-nvme,file=build/emuru-system.img \
           -device virtio-iommu-pci,boot-bypass=on$GRANULE \
@@ -204,8 +204,8 @@ run_project() {
           -machine q35 \
           -vga none \
           -accel tcg \
-          -drive if=pflash,format=raw,readonly=on,file=edk2-code.fd \
-          -drive if=pflash,format=raw,file=edk2-vars.fd \
+          -drive if=pflash,format=raw,readonly=on,file=firmware/edk2-code.fd \
+          -drive if=pflash,format=raw,file=firmware/edk2-vars.fd \
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso") \
           -drive if=none,format=raw,id=emuru-nvme,file=build/emuru-system.img \
           -device virtio-iommu-pci,boot-bypass=on$GRANULE \
@@ -236,8 +236,8 @@ run_project() {
         QEMU_ARGS=(
           -machine q35
           -vga none
-          -drive if=pflash,format=raw,readonly=on,file=edk2-code.fd
-          -drive if=pflash,format=raw,file=edk2-vars.fd
+          -drive if=pflash,format=raw,readonly=on,file=firmware/edk2-code.fd
+          -drive if=pflash,format=raw,file=firmware/edk2-vars.fd
           $([ "$USE_IMG" = true ] && echo "-drive format=raw,file=build/emuru.img" || echo "-cdrom build/emuru.iso")
           -drive if=none,format=raw,id=emuru-nvme,file=build/emuru-system.img
           -device virtio-iommu-pci,boot-bypass=on$GRANULE

@@ -177,7 +177,7 @@ class Vm:
         self.vnc_path = os.path.join(self.tmp, "vnc.sock")
         self.serial_path = args.serial or os.path.join(self.tmp, "serial.log")
         vars_copy = os.path.join(self.tmp, "vars.fd")
-        shutil.copy(os.path.join(ROOT, "edk2-vars.fd"), vars_copy)
+        shutil.copy(os.path.join(ROOT, "firmware/edk2-vars.fd"), vars_copy)
         gpu = "virtio-gpu-gl-pci" if args.gl else "virtio-gpu-pci"
         if args.gl:
             display = "egl-headless" if args.headless else f"{args.display},gl=on"
@@ -189,7 +189,7 @@ class Vm:
             "qemu-system-x86_64", "-machine", "q35", *accel,
             "-m", args.memory, "-smp", str(args.cpus),
             "-vga", "none",
-            "-drive", f"if=pflash,format=raw,readonly=on,file={os.path.join(ROOT, 'edk2-code.fd')}",
+            "-drive", f"if=pflash,format=raw,readonly=on,file={os.path.join(ROOT, 'firmware/edk2-code.fd')}",
             "-drive", f"if=pflash,format=raw,file={vars_copy}",
             *self.boot_media(getattr(args, "iso", None)),
             "-device", f"{gpu},id=gpu0,edid=on,xres={WIDTH},yres={HEIGHT}",
