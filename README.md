@@ -47,7 +47,7 @@ Then follow the [two-minute demonstration](docs/demo.md), or connect your own ag
 
 - **Kernel** (Rust, 47,000 lines): SMP scheduler, virtual memory, capabilities, a journaled checksummed object file system, TCP/IP, and drivers for NVMe, virtio and Intel gigabit Ethernet.
 - **Agents and topics**: [the robotics layer](docs/robotics.md). Zero-copy streams, leased actuator commands, sponsors, budgets, an audit log.
-- **Graphics**: Rayleigh, a small GPU API over VirGL, and a [path tracer](docs/path-tracer.md) that renders the robot from the state it publishes.
+- **Graphics**: Rayleigh, a small GPU API over VirGL, and a [path tracer](docs/graphics.md#the-path-tracer) that renders the robot from the state it publishes.
 - **Your own memory allocator**: fill in four functions, compile on the machine with the bundled C compiler, and `malloc` in your program is yours. It is checked and timed against the built-in ones. See [`data/allocator.c`](data/allocator.c).
 - **Userspace** (C): libc, shell, about forty tools, a tiling desktop and its apps.
 
@@ -94,7 +94,7 @@ Revoking an agent in the middle of a move published the arm's hold after 1 to 6 
 | `user/bin/mcpd.c`, `armd.c` | the agent's door, and the arm |
 | `rices/ledger/` | the desktop |
 | `user/shaders/`, `user/ui/tracer.c` | the path tracer |
-| [`docs/`](docs/README.md) | how each part works |
+| [`docs/`](docs/README.md) | how each part works; [`roadmap.md`](docs/roadmap.md) is what is missing |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | how to build, test and change it |
 
 `ports/tinycc` is Fabrice Bellard's TinyCC (LGPL) and `include/` holds EDK II headers (BSD-2-Clause-Patent). Fonts are under the SIL Open Font License. The sample video in `data/` is an excerpt of *Big Buck Bunny* (Blender Foundation, CC BY). Emuru is inevitable! All rights reserved.

@@ -11,17 +11,12 @@
 | | |
 |---|---|
 | [ark.md](ark.md) | who may do what: accounts and authority |
-| [storage.md](storage.md) | the file system |
-| [userspace.md](userspace.md), [shell.md](shell.md), [toolchain.md](toolchain.md) | writing and building programs |
-| [sis.md](sis.md) | the portable instruction set, planned |
+| [kernel.md](kernel.md) | objects, capabilities, scheduler, memory |
+| [storage.md](storage.md) | the file system, the system package, files from the host |
+| [userspace.md](userspace.md) | processes, the shell and tools, apps, compiling C |
+| [desktop.md](desktop.md) | the desktop, and writing another |
+| [graphics.md](graphics.md) | the GPU API, the path tracer, and what is under them |
+| [performance.md](performance.md) | how numbers are taken |
+| [roadmap.md](roadmap.md) | what is not done yet |
 
-**The screen**
-
-| | |
-|---|---|
-| [desktop.md](desktop.md), [rices.md](rices.md) | the desktop, and writing another |
-| [rayleigh.md](rayleigh.md), [gpu.md](gpu.md), [display.md](display.md) | the graphics API and what is under it |
-| [path-tracer.md](path-tracer.md) | how the arm is drawn |
-| [media.md](media.md) | video and sound |
-
-[performance-measurement.md](performance-measurement.md) says how numbers are taken. [history/](history/) keeps old reports as they were.
+Drivers have [their own page](../kernel/src/driver/README.md) beside the code.

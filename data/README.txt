@@ -9,4 +9,19 @@ Bundled demonstration:
   view /data/emuru-demo.png
   play /data/emuru-demo.mp4
 
-See MEDIA-CREDITS.txt for the source and Creative Commons attribution.
+Credits
+
+emuru-demo.mp4 and emuru-demo.png are a four-second excerpt and poster derived
+from Big Buck Bunny (c) 2008 Blender Foundation.
+
+Source repository:
+https://github.com/chthomos/video-media-samples
+
+Original work:
+https://www.bigbuckbunny.org/
+
+Big Buck Bunny is licensed under Creative Commons Attribution 3.0:
+https://creativecommons.org/licenses/by/3.0/
+
+The source repository's LICENSE.md identifies the film and license. The excerpt
+was resized and transcoded for Emuru's bounded ring-3 media demonstration.

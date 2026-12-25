@@ -1,4 +1,4 @@
-# Emuru ring-0 WASM Driver Kit
+# Drivers
 
 This subsystem treats WebAssembly as a checked instruction format executed by
 the kernel, not as permission by itself. A driver has private fixed-size linear
@@ -73,7 +73,7 @@ storage, NVMe, AHCI, virtio, and RAM devices therefore share one storage ABI.
 
 ## Native bring-up adapters
 
-The kernel now has legacy x86 PCI configuration enumeration, checked memory and
+The kernel has legacy x86 PCI configuration enumeration, checked memory and
 I/O BAR sizing, standard capability-list traversal, MSI-X table programming,
 an NVMe controller/namespace path, VirtIO-IOMMU, VirtIO-GPU presentation, and a
 VMware SVGA II 2D FIFO renderer. The software framebuffer remains active as a
@@ -90,7 +90,7 @@ MSI aperture are explicitly installed in a translated domain.
 The virtual integration target has translated VirtIO-GPU DMA, MSI-X delivery,
 fenced completion, native 2D commands, and a bounded AP-owned nonblocking
 presentation queue. Production hardware still requires
-ACPI MCFG/ECAM, IOAPIC routing, Intel VT-d and AMD-Vi backends, AHCI/USB/network
+ACPI MCFG/ECAM, IOAPIC routing, Intel VT-d and AMD-Vi backends, AHCI/USB
 controllers, hotplug, resize, and reset recovery. Platforms without an
 installed IOMMU backend remain explicitly
 trusted-physical and never masquerade as isolated.

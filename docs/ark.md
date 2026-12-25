@@ -3,7 +3,7 @@
 Ark is how Emuru decides who may do what. There is no root, no uid 0 and no
 "parent may do anything to its child" rule. Every process acts for a
 **session principal**: a human, an agent or the system. The kernel's broker
-evaluates each request against explicit policies. This page covers what exists today.
+evaluates each request against explicit policies.
 
 ## Principals
 
