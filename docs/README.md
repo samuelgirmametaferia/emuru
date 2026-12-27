@@ -4,6 +4,7 @@
 
 - [Case study: when "stop" is only a request](case-study.md): why Emuru exists, for any reader
 - [Two minutes with Emuru](demo.md): try it yourself
+- [Night shift](nightshift.md): four agents at work, and one that is told to misbehave
 - [Agents, topics and the arm](robotics.md): how the limits work
 
 **The system**
