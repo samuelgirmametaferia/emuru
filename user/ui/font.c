@@ -80,6 +80,10 @@ static const char *resolve(const char *name) {
 ui_font *ui_font_get(const char *name, int size) {
     const char *file = resolve(name);
     ui_family *fam = family_load(file);
+    /* A theme may name a font the build did not have. Text is then set in one
+     * that is always baked; icons have no stand-in. */
+    if (!fam && strcmp(file, ui_theme_get()->font_icons))
+        fam = family_load(strstr(file, "mono") ? "geist-mono" : "instrument-sans");
     if (!fam) return 0;
     for (int i = 0; i < view_count; ++i)
         if (views[i].family == fam && views[i].size == size) return &views[i].font;

@@ -24,9 +24,25 @@ Header: `libc/include/rayleigh.h`. Kernel: `kernel/src/rayleigh/`. Syscall 12.
   streams that the host GPU executes (QEMU `virtio-gpu-gl`). One shared host
   context is used; objects stay namespaced per process and are destroyed at
   process death.
-* **Software** — not written yet: submits return ENOSYS and boot falls back
-  to the text shell on machines without a VirGL device. The API surface is the
-  same; the CPU rasteriser is the remaining work item (`rayleigh/soft.rs`).
+* **Software** — used when there is no VirGL device: the kernel rasterises the
+  same command buffers on the CPU (`rayleigh/soft.rs`). The desktop and its
+  apps run. Only the built-in shaders do; creating a TGSI shader returns
+  ENOSYS, so Workcell's 3D view, Galaxy and the live wallpapers are not drawn.
+
+### The software backend
+* A submission is validated and turned into a list of primitives (`record.rs`),
+  which are then drawn in 32x32 tiles (`frame.rs`).
+* A tile of a cleared target is skipped when its primitives, and the texels
+  they sample, are what they were last time. Of the tiles that changed, only
+  the pixels that differ from the screen are written to video memory, with
+  16-byte stores.
+* 2D drawing uses integer and fixed-point loops (`raster.rs`), with short paths
+  for opaque fills, upright rounded rectangles and images drawn at their own
+  size. The lit mesh shaders use floating point for every pixel (`mesh.rs`).
+* It runs on one processor at a time, inside the submit call, without SIMD.
+* Without a virtio GPU the loader picks a mode of at most 1280x800. Press `h`
+  while it starts to keep up to 1920x1080, or `t` for the text console instead
+  of the desktop (tapping the key repeatedly is the reliable way).
 
 ### Efficiency notes
 * UI geometry is batched by (pipeline, texture) and streamed inline in one
@@ -39,6 +55,18 @@ Header: `libc/include/rayleigh.h`. Kernel: `kernel/src/rayleigh/`. Syscall 12.
 ### Verified (this tree)
 KVM + `virtio-gpu-gl` on Linux: desktop compositing ~115 fps, Harvard crest at
 58 fps with 4x supersampling and reflection (host: Intel UHD 620).
+
+Software backend: QEMU's emulated CPU (TCG, no hardware virtualisation) on an
+Apple silicon Mac, standard VGA, 2 CPUs, 1280x800, medians:
+
+| | Drawing | Copying to the screen |
+|---|---:|---:|
+| Whole screen changes (workspace switch) | 10 to 17 ms | 4 ms |
+| Pointer moves | 1 ms | 0.1 ms |
+| A typed character (terminal, then desktop) | 3 ms + 1 ms | 0.1 ms |
+
+An idle desktop submits twice a second for its clock and load figures and
+redraws a few tiles at most. Power-on to desktop takes about 5 s.
 
 ## The path tracer
 

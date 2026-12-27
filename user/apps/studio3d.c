@@ -48,7 +48,8 @@ static void build_grid(builder *b, int nu, int nv, vec3 (*pos)(float, float), in
             vec3 p = pos(u, v);
             float e = 0.001f;
             vec3 pu = v3_sub(pos(u + e, v), pos(u - e, v)), pv = v3_sub(pos(u, v + e), pos(u, v - e));
-            vec3 n = v3_norm(v3_cross(pu, pv));
+            /* dv x du faces outward (up for the saddle) for every surface here. */
+            vec3 n = v3_norm(v3_cross(pv, pu));
             emit(b, p, n);
         }
     (void)wrap_u; (void)wrap_v;
@@ -87,12 +88,12 @@ static vec3 knot_pos(float u, float v) {
 static vec3 cube_face(float u, float v, int face) {
     float a = (u - 0.5f) * 2, b = (v - 0.5f) * 2, s = 1.1f;
     switch (face) {
-    case 0: return v3(s, a * s, b * s);
-    case 1: return v3(-s, a * s, -b * s);
+    case 0: return v3(s, -a * s, b * s);
+    case 1: return v3(-s, -a * s, -b * s);
     case 2: return v3(a * s, s, b * s);
     case 3: return v3(a * s, -s, -b * s);
-    case 4: return v3(a * s, b * s, s);
-    default: return v3(-a * s, b * s, -s);
+    case 4: return v3(-a * s, b * s, s);
+    default: return v3(a * s, b * s, -s);
     }
 }
 static vec3 cube0(float u, float v) { return cube_face(u, v, 0); }
