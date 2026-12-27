@@ -1144,8 +1144,8 @@ static void draw(ui_app *a, ui_gfx *g) {
                  (unsigned long)(s1 - s0), (unsigned long)sl, (unsigned long)cl + 1, (unsigned long)col_of(caret) + 1,
                  (unsigned long)line_count);
     } else
-        snprintf(right, sizeof(right), "Ln %lu, Col %lu   %lu lines   UTF-8  LF   %d px", (unsigned long)cl + 1,
-                 (unsigned long)col_of(caret) + 1, (unsigned long)line_count, font_sizes[font_index]);
+        snprintf(right, sizeof(right), "Ln %lu, Col %lu   %lu line%s   UTF-8  LF   %d px", (unsigned long)cl + 1,
+                 (unsigned long)col_of(caret) + 1, (unsigned long)line_count, line_count == 1 ? "" : "s", font_sizes[font_index]);
     float rw = ui_text_width(K.small, right);
     ui_text_box(g, K.small, (ui_rect){ w - rw - 14, bottom, rw + 2, STATUS_H }, 0, K.dim, right);
     char left[240];

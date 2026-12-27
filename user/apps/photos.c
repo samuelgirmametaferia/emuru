@@ -246,6 +246,9 @@ static void draw(ui_app *a, ui_gfx *g) {
         ui_clip_pop(g);
     } else {
         ui_text_box(g, K.title, view, 1, K.dim, file_count ? "Cannot show this picture" : "No pictures yet");
+        if (!file_count)
+            ui_text_box(g, K.body, (ui_rect){ view.x, view.y + view.h / 2 + 20, view.w, 24 }, 1, K.dim,
+                        "Pictures saved from Paint appear here.");
     }
 
     /* Top bar */

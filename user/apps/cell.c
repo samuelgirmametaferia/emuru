@@ -327,7 +327,7 @@ static void view(ui_app *app, ui_gfx *g, float w, float h) {
     static double average;
     static unsigned since;
     if (!gpu) {
-        kit_label(g, K.body, (ui_rect){ 0, 0, w, h }, 1, K.dim, "This view needs a GPU that runs custom shaders.");
+        kit_label(g, K.body, (ui_rect){ 0, 0, w, h }, 1, K.dim, "Needs a graphics card");
         return;
     }
     /* About a megapixel is traced however large the window is. */

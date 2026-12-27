@@ -698,7 +698,7 @@ static void run_entry(const entry *e) {
 /* Standard pages (desktop, widgets, wallpaper, rice, power) come from desk;
  * Ledger adds only its window menu (ids below DESK_ID_BASE). */
 enum { M_W_CLOSE = 500, M_W_ZOOM, M_W_FLOAT, M_W_WS = 510 };
-static const desk_rice_info ledger_info = { "ledger", "Task list", 0, 0 };
+static const desk_rice_info ledger_info = { "ledger", "Default", 0, 0 };
 
 static desk_style menu_style(void) {
     return (desk_style){ .bg = C_PAPER, .border = C_INK, .text = C_INK, .dim = C_DIM, .hover = 0xffdfe2dd,
@@ -1116,8 +1116,14 @@ static void draw_windows(void) {
                     float id_w = ui_text_width(f_mono, id);
                     ui_text_box(g, f_mono, (ui_rect){ mode_x - id_w - 14, ty, id_w + 1, TITLE_H - 1 }, 0, dim, id);
                     if (w->app >= 0 && w->title[0] && strcmp(w->title, name)) {
+                        /* Apps end their titles with their own name; once is enough. */
+                        char title[64];
+                        snprintf(title, sizeof(title), "%s", w->title);
+                        size_t n = strlen(title), own = strlen(name);
+                        if (n > own + 3 && !strcmp(title + n - own, name) && !strncmp(title + n - own - 3, " - ", 3))
+                            title[n - own - 3] = 0;
                         ui_clip_push(g, tx, ty, mode_x - id_w - 28 - tx, TITLE_H - 1);
-                        ui_text_box(g, f_ui, (ui_rect){ tx, ty, 2000, TITLE_H - 1 }, 0, dim, w->title);
+                        ui_text_box(g, f_ui, (ui_rect){ tx, ty, 2000, TITLE_H - 1 }, 0, dim, title);
                         ui_clip_pop(g);
                     }
                 }
@@ -1383,6 +1389,13 @@ static void render(void) {
     desk_menu_draw(g, &d.menu, d.mouse_x, d.mouse_y, &st);
     if (d.lock.locked) {
         st.bg = C_FIELD;
+        if (hills.handle) {     /* the picture, and a sheet behind the password */
+            ui_image(g, hills.handle, (float)hills.width, (float)hills.height,
+                     (ui_rect){ 0, 0, (float)d.width, (float)d.height },
+                     (ui_rect){ 0, 0, (float)d.width, (float)d.height }, 0xffffffff);
+            card(floorf((float)d.width / 2 - 190), floorf((float)d.height * 0.58f - 92), 380, 172);
+            st.backdrop = 1;
+        }
         desk_lock_draw(g, &d.lock, (float)d.width, (float)d.height, &st, f_clock, now);
     }
     if (!capture_target) draw_cursor();

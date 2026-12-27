@@ -125,6 +125,7 @@ typedef struct {
     uint32_t bg, border, text, dim, hover, accent, shadow;
     float radius, row_h, pad;
     ui_font *font, *small, *icons;
+    int backdrop;      /* the lock screen's background is already drawn */
 } desk_style;
 
 typedef struct {

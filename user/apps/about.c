@@ -46,7 +46,7 @@ static void draw(ui_app *app, ui_gfx *g) {
         ui_text(g, f_small, pad, y, t->dim, line);
         y += f_small->line_height + 4;
     }
-    ui_text(g, f_small, pad, y, t->dim, "A capability kernel in Rust, a native userspace in C, drawn by Rayleigh on the GPU.");
+    ui_text(g, f_small, pad, y, t->dim, "A capability kernel in Rust, a native userspace in C, drawn by Rayleigh.");
     (void)h;
 }
 
