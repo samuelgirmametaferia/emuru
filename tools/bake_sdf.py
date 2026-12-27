@@ -154,10 +154,8 @@ def bake(name, path, codepoints, axes, out_dir):
     if codepoints is None:
         from fontTools.ttLib import TTFont
         cmap = TTFont(path).getBestCmap()
-        first = {}
-        for cp, glyph in cmap.items():
-            first.setdefault(glyph, cp)
-        codepoints = sorted({first[n] for n in ICON_NAMES if n in first})
+        # Every codepoint of a named glyph: ui.h may use any of its aliases.
+        codepoints = sorted(cp for cp, glyph in cmap.items() if glyph in ICON_NAMES)
     ascent, descent = font.getmetrics()
     glyphs = []
     for cp in sorted(set(codepoints)):

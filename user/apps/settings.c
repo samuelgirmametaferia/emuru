@@ -603,13 +603,18 @@ static void draw(ui_app *a, ui_gfx *g) {
         ui_fill(g, 0, 0, w, 48, K.surface);
         ui_fill(g, 0, 47, w, 1, K.border);
         float tw = w / PAGES;
+        /* A wide theme font would run the names together: then name only the open page. */
+        int fits = 1;
+        for (int i = 0; i < PAGES; ++i)
+            if (ui_text_width(K.small, page_names[i]) > tw - 6) fits = 0;
         for (int i = 0; i < PAGES; ++i) {
             ui_rect r = { i * tw, 0, tw, 47 };
             int over = ui_inside(a, r);
             if (over && page != i) ui_fill(g, r.x, r.y, r.w, r.h, K.hover);
             ui_icon(g, K.icons, page_icons[i], (ui_rect){ r.x, r.y + 2, r.w, 26 }, page == i ? K.accent : K.dim);
-            ui_text_box(g, K.small, (ui_rect){ r.x, r.y + 28, r.w, 18 }, 1, page == i ? K.text : K.dim,
-                        (page == i || w >= 400) ? page_names[i] : "");
+            float spill = fits ? 0 : 40;
+            ui_text_box(g, K.small, (ui_rect){ r.x - spill, r.y + 28, r.w + 2 * spill, 18 }, 1, page == i ? K.text : K.dim,
+                        (page == i || fits) ? page_names[i] : "");
             if (page == i) ui_fill(g, r.x + 8, r.y + 45, r.w - 16, 2, K.accent);
             if (over && a->mouse_pressed && page != i) { page = i; scroll_y = 0; }
         }
