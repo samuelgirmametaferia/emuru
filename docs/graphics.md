@@ -33,8 +33,9 @@ Header: `libc/include/rayleigh.h`. Kernel: `kernel/src/rayleigh/`. Syscall 12.
 * A submission is validated and turned into a list of primitives (`record.rs`),
   which are then drawn in 32x32 tiles (`frame.rs`).
 * A tile of a cleared target is skipped when its primitives, and the texels
-  they sample, are what they were last time. Only tiles that changed are
-  copied to the screen.
+  they sample, are what they were last time. Of the tiles that changed, only
+  the pixels that differ from the screen are written to video memory, with
+  16-byte stores.
 * 2D drawing uses integer and fixed-point loops (`raster.rs`), with short paths
   for opaque fills, upright rounded rectangles and images drawn at their own
   size. The lit mesh shaders use floating point for every pixel (`mesh.rs`).
@@ -60,9 +61,9 @@ Apple silicon Mac, standard VGA, 2 CPUs, 1280x800, medians:
 
 | | Drawing | Copying to the screen |
 |---|---:|---:|
-| Whole screen changes (workspace switch) | 10 to 17 ms | about 33 ms |
-| Pointer moves | 1 ms | under 1 ms |
-| A typed character (terminal, then desktop) | 3 ms + 1 ms | under 1 ms each |
+| Whole screen changes (workspace switch) | 10 to 17 ms | 4 ms |
+| Pointer moves | 1 ms | 0.1 ms |
+| A typed character (terminal, then desktop) | 3 ms + 1 ms | 0.1 ms |
 
 An idle desktop submits twice a second for its clock and load figures and
 redraws a few tiles at most. Power-on to desktop takes about 5 s.

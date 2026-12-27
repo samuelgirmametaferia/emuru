@@ -246,7 +246,8 @@ impl Surface {
             }
         }
         if !rects.is_empty() {
-            crate::display::present_damage(pixels, self.width, self.height, &rects);
+            // The first frame of a new image replaces whatever the screen shows.
+            crate::display::present_damage(pixels, self.width, self.height, &rects, since == 0);
         }
     }
 }
