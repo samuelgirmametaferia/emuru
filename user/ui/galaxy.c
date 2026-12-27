@@ -178,8 +178,13 @@ struct desk_galaxy { int ready; };
 static desk_galaxy instance;
 
 desk_galaxy *desk_galaxy_create(void) {
+    /* A wallpaper asks every frame, so a refused shader must not allocate again. */
+    static int failed;
     if (instance.ready) return &instance;
-    if (build_galaxy() || create_pipeline()) return 0;
+    if (failed || build_galaxy() || create_pipeline()) {
+        failed = 1;
+        return 0;
+    }
     instance.ready = 1;
     return &instance;
 }

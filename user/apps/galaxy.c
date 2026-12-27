@@ -90,7 +90,8 @@ static void draw(ui_app *a, ui_gfx *g) {
     const char *hint = "Drag to turn and tilt  \xc2\xb7  Scroll to zoom  \xc2\xb7  + and - change time  \xc2\xb7  Space pauses  \xc2\xb7  R resets";
     float hw = ui_text_width(f_small, hint);
     if (hw + 40 < w) ui_text(g, f_small, (w - hw) * 0.5f, h - 34, 0x80c8d4ff, hint);
-    a->animating = 1;
+    /* Without the pipeline only the message is left, and it does not move. */
+    a->animating = galaxy != NULL;
 }
 
 int main(void) {
@@ -100,7 +101,7 @@ int main(void) {
     f_title = ui_font_get("display", 34);
     f_small = ui_font_get("ui", 13);
     galaxy = desk_galaxy_create();
-    if (!galaxy) snprintf(status, sizeof(status), "Galaxy needs the host GPU (VirGL): custom shaders are not available in software");
+    if (!galaxy) snprintf(status, sizeof(status), "This view needs a GPU that runs custom shaders.");
     emuru_log("galaxy: %s (%d points)", galaxy ? "GPU pipeline ready" : "no GPU", desk_galaxy_points());
     app.draw = draw;
     app.event = event;

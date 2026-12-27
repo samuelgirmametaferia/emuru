@@ -70,12 +70,20 @@ pub struct BootInfoT {
     pub hhdm_offset: u64, // Higher Half Direct Map base offset
     pub system_package_addr: u64,
     pub system_package_size: u64,
+    pub flags: u64, // BOOT_FLAG_*
 }
+
+/// The loader saw 't' pressed: start the text console instead of the desktop.
+const BOOT_FLAG_CONSOLE: u64 = 1;
 
 // Kernel entry point
 #[no_mangle]
 pub unsafe extern "win64" fn kernel_main(boot_info: *const BootInfoT) -> ! {
     trace::record(trace::Event::KernelEntry, 0);
+    shell::CONSOLE_REQUESTED.store(
+        (*boot_info).flags & BOOT_FLAG_CONSOLE != 0,
+        core::sync::atomic::Ordering::Relaxed,
+    );
     serial_log!(
         "kernel_main: entry at {:#x}",
         kernel_main as *const () as usize

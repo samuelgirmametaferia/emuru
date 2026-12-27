@@ -15,6 +15,8 @@ split-debuginfo = "off"
 
 [dependencies]
 fb_console = { path = "../fb_console" }
+# sqrt and pow for the software rasteriser's 3D lighting.
+libm = "0.2"
 
 [features]
 # Expensive ring-3 console mirroring is useful while bringing up a new

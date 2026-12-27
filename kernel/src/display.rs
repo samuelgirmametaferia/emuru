@@ -1541,22 +1541,30 @@ pub fn splash_paint(full: bool, paint: impl FnOnce(&mut [u32], usize, usize) -> 
     backend.present();
 }
 
-/// Presents a complete frame produced by the software Rayleigh backend.
-pub fn present_full_frame(pixels: &[u32], width: u32, height: u32) {
+/// Presents the changed rectangles (x, y, width, height) of a frame produced
+/// by the software Rayleigh backend.
+pub fn present_damage(
+    pixels: &[u32],
+    width: usize,
+    height: usize,
+    rects: &[(usize, usize, usize, usize)],
+) {
     let mut display = DISPLAY.lock();
     let Some(backend) = display.as_mut() else {
         return;
     };
-    let (screen_width, screen_height) = backend.dimensions();
-    if screen_width != width as usize || screen_height != height as usize {
+    if backend.dimensions() != (width, height) || pixels.len() < width * height {
         return;
     }
-    let count = screen_width * screen_height;
-    if pixels.len() < count {
-        return;
+    for &(x, y, w, h) in rects {
+        if x + w > width || y + h > height {
+            continue;
+        }
+        for row in y..y + h {
+            let span = row * width + x..row * width + x + w;
+            backend.backbuffer[span.clone()].copy_from_slice(&pixels[span]);
+        }
+        backend.damage(Rect { x, y, w, h });
     }
-    backend.backbuffer[..count].copy_from_slice(&pixels[..count]);
-    backend.full_damage = true;
-    backend.firmware_full_damage = true;
     backend.present();
 }
