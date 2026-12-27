@@ -526,7 +526,7 @@ elif [ "$1" = "perf" ]; then
         run_project run -headless
 elif [ "$1" = "desktop" ]; then
     # Linux: boots the desktop in a window with KVM and VirGL host-GPU
-    # acceleration (`desktop -sw` has no 3D, so it stops at the text console).
+    # acceleration (`desktop -sw` has no 3D and draws on the CPU).
     if [ "$2" = "-sw" ]; then
         exec python3 tools/emuru_vm.py --cpus "${EMURU_CPUS:-4}" --keep
     fi
