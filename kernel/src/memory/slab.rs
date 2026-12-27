@@ -50,6 +50,12 @@ impl SlabCache {
         }
     }
 
+    /// Where a page's objects start: past the header, at a multiple of their
+    /// (power-of-two) size, so each object is aligned to that size.
+    fn first_object(&self) -> usize {
+        core::mem::size_of::<SlabPage>().next_multiple_of(self.object_size)
+    }
+
     /// Allocates a fixed-size object slot from the slab cache in O(1) time
     pub unsafe fn allocate(&mut self, hhdm_offset: u64) -> *mut u8 {
         // 1. Search the existing slab pages for one with available free slots
@@ -81,7 +87,7 @@ impl SlabCache {
         let slab_page_ptr = slab_virt as *mut SlabPage;
 
         // Calculate layout space after the header
-        let header_size = core::mem::size_of::<SlabPage>();
+        let header_size = self.first_object();
         let usable_start = slab_virt.add(header_size);
         let usable_space = PAGE_SIZE - header_size;
         let total_objects = usable_space / self.object_size;
@@ -135,7 +141,7 @@ impl SlabCache {
             return;
         }
 
-        let header_size = core::mem::size_of::<SlabPage>();
+        let header_size = self.first_object();
         let object_offset =
             (ptr as usize).saturating_sub(slab_page_virt.as_u64() as usize + header_size);
         if object_offset % self.object_size != 0 || object_offset >= PAGE_SIZE - header_size {
