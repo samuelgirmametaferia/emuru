@@ -2071,7 +2071,6 @@ fn display_acquire(
                 image.width,
                 image.height,
             )?);
-            image.scanout = false; // software frames are already top-down
         }
         let handle = state.handle();
         state.images.insert(handle, image);
