@@ -262,7 +262,7 @@ static void draw_processes(ui_app *a, ui_gfx *g, float w, float h) {
     ui_fill(g, 0, h - FOOT_H, w, FOOT_H, K.panel);
     ui_fill(g, 0, h - FOOT_H, w, 1, K.border);
     char summary[128];
-    snprintf(summary, sizeof(summary), "%d processes  \xc2\xb7  %u CPUs  \xc2\xb7  %lu / %lu MB", proc_count, sys.cpus,
+    snprintf(summary, sizeof(summary), "%d processes  \xc2\xb7  %u CPU%s  \xc2\xb7  %lu / %lu MB", proc_count, sys.cpus, sys.cpus == 1 ? "" : "s",
              (unsigned long)((sys.memory_total - sys.memory_free) >> 20), (unsigned long)(sys.memory_total >> 20));
     float bw = 96, by = h - FOOT_H + 3, bh = FOOT_H - 6;
     int can = selected_pid != 0;

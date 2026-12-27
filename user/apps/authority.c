@@ -143,7 +143,7 @@ static void sample(int force) {
         if (procs[i].pid == self_pid) {
             verdict[i] = V_SELF;
             snprintf(verdict_text[i], sizeof(verdict_text[i]),
-                     "this is Authority itself; it holds only the capabilities listed on the right");
+                     "this app");
             continue;
         }
         char req[48];
@@ -265,10 +265,10 @@ static void chip(ui_gfx *g, float *x, float *y, float x0, float max_x, const cha
 }
 
 static uint32_t verdict_color(int v) {
-    return v == V_SELF ? K.accent : v == V_CONTAINED ? K.ok : v == V_OUTSIDE ? K.danger : K.faint;
+    return v == V_SELF ? K.dim : v == V_CONTAINED ? K.ok : v == V_OUTSIDE ? K.danger : K.faint;
 }
 static const char *verdict_word(int v) {
-    return v == V_SELF ? "you" : v == V_CONTAINED ? "may end" : v == V_OUTSIDE ? "refused" : "unknown";
+    return v == V_SELF ? "this app" : v == V_CONTAINED ? "can be ended" : v == V_OUTSIDE ? "blocked" : "unknown";
 }
 
 /* ---- panels ------------------------------------------------------------------ */
@@ -282,9 +282,9 @@ static void draw_header(ui_gfx *g, float w) {
     char facts[160], up[32];
     fmt_duration(sys.uptime_us, up, sizeof(up));
     if (have_cpu && cpu.tsc_mhz)
-        snprintf(facts, sizeof(facts), "%u CPUs \xc2\xb7 %.1f GHz \xc2\xb7 up %s", sys.cpus, cpu.tsc_mhz / 1000.0, up);
+        snprintf(facts, sizeof(facts), "%u CPU%s \xc2\xb7 %.1f GHz \xc2\xb7 up %s", sys.cpus, sys.cpus == 1 ? "" : "s", cpu.tsc_mhz / 1000.0, up);
     else
-        snprintf(facts, sizeof(facts), "%u CPUs \xc2\xb7 up %s", sys.cpus, up);
+        snprintf(facts, sizeof(facts), "%u CPU%s \xc2\xb7 up %s", sys.cpus, sys.cpus == 1 ? "" : "s", up);
     ui_text_box(g, K.body, (ui_rect){ w - 320 - KIT_PAD, 12, 320, 24 }, 2, K.text, facts);
     char who[96];
     snprintf(who, sizeof(who), "this app: pid %lu \xc2\xb7 %d processes", (unsigned long)self_pid, nproc);
@@ -302,7 +302,7 @@ static void draw_tree(ui_app *a, ui_gfx *g, ui_rect area) {
     /* Column header */
     ui_fill(g, area.x, area.y, area.w, 30, K.surface);
     /* The long label shortens before it can run into the right-hand one. */
-    const char *verdict_head = "ARK SAYS";
+    const char *verdict_head = "ACCESS";
     float head_w = ui_text_width(K.small, verdict_head) + SCROLL_W + 24;
     const char *tree = "PROCESSES  (parent started child)";
     if (ui_text_width(K.small, tree) > area.w - head_w - 12) tree = "PROCESSES";
