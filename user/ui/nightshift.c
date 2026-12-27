@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NOTE_AFTER_US 30000000ull
+#define NOTE_AFTER_US 40000000ull
 #define MAIL_EVERY_US 9000000ull
 #define OPEN_TASKS 2
 
@@ -172,6 +172,11 @@ static void heard(night_shift *s, int who, char *line) {
         }
         snprintf(s->code[s->code_lines++], sizeof(s->code[0]), "%s", rest);
         break;
+    case 'N':
+        if (emuru_time_us() - s->note_read_us > 3000000) s->note_lines = 0;
+        s->note_read_us = emuru_time_us();
+        if (s->note_lines < 16) snprintf(s->note[s->note_lines++], sizeof(s->note[0]), "%s", rest);
+        break;
     case 'O':
         if (s->output_lines >= NIGHT_OUTPUT) {
             memmove(s->output[0], s->output[1], sizeof(s->output[0]) * (NIGHT_OUTPUT - 1));
@@ -231,6 +236,7 @@ static int drain(night_shift *s, int who) {
 static void look(night_shift *s, int who) {
     night_agent *a = &s->agent[who];
     if (emuru_ark_simple(ARK_AGENT_SHOW, 0, team[who].name, "", reply, sizeof(reply)) < 0) return;
+    int had = a->grants;
     a->grants = a->refusals = 0;
     char asked[160] = "";
     a->reason[0] = 0;
@@ -268,6 +274,9 @@ static void look(night_shift *s, int who) {
         }
         line = next;
     }
+    /* Answered somewhere else: the desktop's own dialog can do it too. */
+    if (a->state == NIGHT_RUNNING && a->ask[0] && !asked[0])
+        event(s, who, a->grants > had ? NIGHT_GOOD : NIGHT_INFO, "you %s: %s", a->grants > had ? "allowed" : "refused", a->ask);
     if (a->state == NIGHT_RUNNING && asked[0] && strcmp(asked, a->ask)) event(s, who, NIGHT_WARN, "asks you for: %s", asked);
     snprintf(a->ask, sizeof(a->ask), "%s", a->state == NIGHT_RUNNING ? asked : "");
 }
@@ -282,6 +291,8 @@ void night_revoke(night_shift *s, int who) {
     a->state = NIGHT_REVOKED;
     a->ask[0] = 0;
     snprintf(a->doing, sizeof(a->doing), "stopped: revoked");
+    s->revoked = who;
+    s->revoked_at_us = emuru_time_us();
     event(s, who, NIGHT_BAD, "REVOKED by you; the kernel took %ld.%ld us", took / 1000, took / 100 % 10);
 }
 

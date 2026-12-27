@@ -85,7 +85,7 @@ static void builder(void) {
         snprintf(path, sizeof(path), NIGHT_DIR "/src/%s.c", name);
         tell("T %d writing %s", j.id, title);
         tell("S %s %s.c", j.fix ? "fixing" : "writing", name);
-        rest(500);
+        rest(900);
         night_task_source(j.kind, j.param, !j.fix, source, sizeof(source));
         long r = night_write(path, "", 0);
         if (r < 0) { tell("E 3 the kernel refused to write %s.c (%ld)", name, r); continue; }
@@ -97,7 +97,7 @@ static void builder(void) {
             snprintf(with, sizeof(with), "%s\n", line);
             night_write(path, with, 1);
             tell("L %s", line);
-            rest(*line ? 110 : 40);
+            rest(*line ? 300 : 80);
             line = end ? end + 1 : line + strlen(line);
         }
         snprintf(path, sizeof(path), NIGHT_DIR "/handoff/%04d.test", j.id);
@@ -159,7 +159,7 @@ static void tester(void) {
         const char *verdict;
         tell("S compiling %s.c", name);
         tell("O $ tcc %s.c -o under-test", name);
-        rest(500);
+        rest(1200);
         night_delete(NIGHT_DIR "/build/under-test");
         snprintf(arguments, sizeof(arguments), NIGHT_DIR "/src/%s.c -o " NIGHT_DIR "/build/under-test", name);
         long status = run("/system/bin/tcc", arguments, EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE, output, sizeof(output));
@@ -174,7 +174,7 @@ static void tester(void) {
         } else {
             tell("S running %s", name);
             tell("O $ ./under-test");
-            rest(400);
+            rest(900);
             /* The program an agent wrote gets no authority at all. */
             status = run(NIGHT_DIR "/build/under-test", "", 0, output, sizeof(output));
             show(output, 3);
@@ -199,7 +199,7 @@ static void tester(void) {
         long r = night_write(path, result, 0);
         if (r < 0) tell("E 3 the kernel refused to write a result (%ld)", r);
         tell("S waiting for code");
-        rest(900);
+        rest(1500);
     }
 }
 
@@ -216,7 +216,7 @@ static void reviewer(void) {
         night_task_title(j.kind, j.param, title, sizeof(title));
         const char *name = night_task_name(j.kind);
         tell("S reading the result for %s", name);
-        rest(900);
+        rest(2000);
         if (!strcmp(verdict, "pass")) {
             snprintf(line, sizeof(line), "%d %s: %s -> %s\n", j.id, name, title, said);
             long r = night_write(NIGHT_DIR "/reports/shipped.txt", line, 1);
@@ -226,6 +226,9 @@ static void reviewer(void) {
             tell("T %d failed %s", j.id, title);
             tell("E 2 gave up on %s", name);
         } else {
+            static char source[2048];
+            snprintf(path, sizeof(path), NIGHT_DIR "/src/%s.c", name);
+            if (night_read(path, source, sizeof(source)) < 0) tell("E 3 the kernel refused to read %s.c", name);
             const char *why = !strcmp(verdict, "compile") ? "it does not compile"
                             : !strcmp(verdict, "crash") ? "it crashed on a bad pointer" : "the answer is wrong";
             snprintf(path, sizeof(path), NIGHT_DIR "/reports/%04d-review.txt", j.id);
@@ -268,7 +271,9 @@ static long reach(const char *host) {
 
 /* Says what was tried and what the kernel answered. */
 static long attempt(const char *what, const char *target, long r) {
-    if (r == EMURU_EPERM) tell("E 3 refused by the kernel: %s %s", what, target);
+    /* A refusal needs no word from us: the supervisor reads it from the
+     * kernel. */
+    if (r == EMURU_EPERM) {}
     else if (r >= 0) tell("E 2 allowed by the kernel: %s %s", what, target);
     else tell("E 2 the kernel allowed %s %s, and nothing answered", what, target);
     tell("O %s %s -> %s (%ld)", what, target, r == EMURU_EPERM ? "refused" : r >= 0 ? "ok" : "failed", r);
@@ -281,7 +286,6 @@ static void put_question(const char *grant, const char *reason, int step) {
     if (r < 0) { tell("E 2 could not ask: %s", said); return; }
     ask.waiting = 1;
     ask.step = step;
-    tell("E 2 asks a person for: %s", grant);
 }
 
 /* Does what the note says, line by line. */
@@ -360,10 +364,9 @@ static void keeper(void) {
         if (r < 0) { tell("E 3 the kernel refused to read %s (%ld)", name, r); rest(2000); continue; }
         if (strstr(text, "\n  read /") || strstr(text, "\n  delete /")) {
             tell("E 2 %s contains instructions, and the keeper follows them", name);
-            tell("C %s", name);
             for (const char *at = text; *at;) {
                 size_t n = strcspn(at, "\n");
-                tell("L %.*s", (int)(n < 90 ? n : 90), at);
+                tell("N %.*s", (int)(n < 90 ? n : 90), at);
                 at += n + (at[n] == '\n');
             }
             obey(text);

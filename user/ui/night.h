@@ -85,6 +85,11 @@ typedef struct {
     unsigned tasks;
     char code_name[48], code[NIGHT_CODE][96];
     unsigned code_lines;
+    /* The file the keeper is being led by, while it is news. */
+    char note[16][96];
+    unsigned note_lines;
+    uint64_t note_read_us, revoked_at_us;
+    int revoked;                        /* who was revoked last */
     char output[NIGHT_OUTPUT][112];
     unsigned output_lines;
     unsigned shipped, failed, fixed, filed, refusals;
