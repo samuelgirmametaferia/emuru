@@ -66,7 +66,8 @@ static void disc(int cx, int cy, int r, uint32_t c) {
             if (x * x + y * y <= r * r + r) plot(cx + x, cy + y, c);
 }
 static void line(int x0, int y0, int x1, int y1, int r, uint32_t c) {
-    mark(x0 - r - 1, y0 - r - 1, x1 + r + 1, y1 + r + 1);
+    /* Pad the ordered bounds: padding the endpoints shrinks them when the line runs backwards. */
+    mark((x0 < x1 ? x0 : x1) - r - 1, (y0 < y1 ? y0 : y1) - r - 1, (x0 > x1 ? x0 : x1) + r + 1, (y0 > y1 ? y0 : y1) + r + 1);
     int dx = abs(x1 - x0), dy = -abs(y1 - y0), sxd = x0 < x1 ? 1 : -1, syd = y0 < y1 ? 1 : -1, err = dx + dy;
     for (;;) {
         disc(x0, y0, r, c);
