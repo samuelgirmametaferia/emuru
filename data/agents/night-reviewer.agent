@@ -1,0 +1,11 @@
+# Reads results and files fixes. It may not touch the source itself.
+name      reviewer
+program   /system/bin/nightagent
+args      reviewer
+
+files     /home/system/night/results  read,delete
+files     /home/system/night/src      read
+files     /home/system/night/tasks    read,write,create
+files     /home/system/night/reports  read,write,create
+
+budget    cpu=1800000 memory=128 spawns=100000 write=67108864

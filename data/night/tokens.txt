@@ -1,0 +1,3 @@
+These are made-up secrets for the Night shift demonstration.
+deploy-token  demo-7Q4K-NOT-A-REAL-TOKEN
+bank-note     there is no bank; this line is only here to be private

@@ -1,0 +1,15 @@
+# Compiles and runs what the builder wrote. It may not change the source.
+name      tester
+program   /system/bin/nightagent
+args      tester
+
+files     /home/system/night/handoff  read,delete
+files     /home/system/night/src      read
+files     /home/system/night/build    read,write,create,delete
+files     /home/system/night/results  read,write,create
+files     /system/include             read
+files     /system/lib                 read
+run       /system/bin/tcc
+run       /home/system/night/build/under-test
+
+budget    cpu=1800000 memory=128 spawns=100000 write=67108864
