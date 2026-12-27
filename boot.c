@@ -91,29 +91,72 @@ typedef struct {
     uint64_t hhdm_offset;
     uint64_t system_package_addr;
     uint64_t system_package_size;
+    uint64_t flags; // BOOT_FLAG_*
 } boot_info_t;
 
-EFI_STATUS get_framebuffer(EFI_SYSTEM_TABLE *SystemTable, framebuffer_t *framebuffer) {
+// Keys pressed while the loader runs
+#define BOOT_FLAG_CONSOLE 1   // 't': start the text console instead of the desktop
+#define BOOT_FLAG_FULL_MODE 2 // 'h': keep the large display mode without a GPU
+
+static uint32_t pci_read32(uint32_t address) {
+    uint32_t value;
+    __asm__ volatile ("outl %0, %1" : : "a"(address), "Nd"((uint16_t)0xCF8));
+    __asm__ volatile ("inl %1, %0" : "=a"(value) : "Nd"((uint16_t)0xCFC));
+    return value;
+}
+
+// The only 3D device the kernel drives. Without one, the CPU draws every pixel.
+static int has_virtio_gpu(void) {
+    for (uint32_t bus = 0; bus < 8; ++bus) {
+        for (uint32_t slot = 0; slot < 32; ++slot) {
+            for (uint32_t function = 0; function < 8; ++function) {
+                uint32_t address = 0x80000000u | bus << 16 | slot << 11 | function << 8;
+                if (pci_read32(address) == 0x10501AF4u) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static uint64_t read_boot_keys(EFI_SYSTEM_TABLE *SystemTable) {
+    uint64_t flags = 0;
+    EFI_INPUT_KEY key;
+    while (!EFI_ERROR(SystemTable->ConIn->ReadKeyStroke(SystemTable->ConIn, &key))) {
+        if (key.UnicodeChar == L't' || key.UnicodeChar == L'T') flags |= BOOT_FLAG_CONSOLE;
+        if (key.UnicodeChar == L'h' || key.UnicodeChar == L'H') flags |= BOOT_FLAG_FULL_MODE;
+    }
+    return flags;
+}
+
+EFI_STATUS get_framebuffer(EFI_SYSTEM_TABLE *SystemTable, framebuffer_t *framebuffer, int modest) {
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
     EFI_STATUS status = SystemTable->BootServices->LocateProtocol(&gEfiGraphicsOutputProtocolGuid, NULL, (void**)&gop);
     if (EFI_ERROR(status)) {
         return status;
     }
 
-    // Prefer a fullscreen-friendly HD mode while keeping a bounded scanout.
-    // Firmware mode discovery is authoritative; unsupported systems simply
-    // retain their current GOP mode.
+    // Prefer a fullscreen-friendly HD mode while keeping a bounded scanout,
+    // or a smaller one when every pixel is the CPU's work. Firmware mode
+    // discovery is authoritative; unsupported systems simply retain their
+    // current GOP mode.
+    UINT32 max_width = modest ? 1280 : 1920;
+    UINT32 max_height = modest ? 800 : 1080;
     UINT32 best_mode = gop->Mode->Mode;
     UINT64 best_pixels =
         (UINT64)gop->Mode->Info->HorizontalResolution *
         (UINT64)gop->Mode->Info->VerticalResolution;
+    // A current mode above the small limit gives way to any mode within it.
+    if (modest && (gop->Mode->Info->HorizontalResolution > max_width
+        || gop->Mode->Info->VerticalResolution > max_height)) {
+        best_pixels = 0;
+    }
     for (UINT32 mode = 0; mode < gop->Mode->MaxMode; ++mode) {
         EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = NULL;
         UINTN info_size = 0;
         status = gop->QueryMode(gop, mode, &info_size, &info);
         if (!EFI_ERROR(status) && info != NULL
-            && info->HorizontalResolution <= 1920
-            && info->VerticalResolution <= 1080) {
+            && info->HorizontalResolution <= max_width
+            && info->VerticalResolution <= max_height) {
             UINT64 pixels =
                 (UINT64)info->HorizontalResolution *
                 (UINT64)info->VerticalResolution;
@@ -310,7 +353,9 @@ EFI_STATUS prepare_boot_info(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTab
 
     // Get framebuffer information
     print_debug_marker(SystemTable, 1);
-    status = get_framebuffer(SystemTable, &boot_info->framebuffer);
+    boot_info->flags = read_boot_keys(SystemTable);
+    int modest = !(boot_info->flags & BOOT_FLAG_FULL_MODE) && !has_virtio_gpu();
+    status = get_framebuffer(SystemTable, &boot_info->framebuffer, modest);
     if (EFI_ERROR(status)) {
         return status;
     }

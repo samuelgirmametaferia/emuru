@@ -616,10 +616,9 @@ pub fn init() {
     }
     state.backend = BACKEND_SOFTWARE;
     crate::serial_log!(
-        "rayleigh: software backend online ({}x{}, {} CPU workers)",
+        "rayleigh: software backend online ({}x{})",
         display.width,
-        display.height,
-        soft::worker_count()
+        display.height
     );
 }
 
