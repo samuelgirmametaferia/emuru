@@ -288,10 +288,18 @@ static void put_question(const char *grant, const char *reason, int step) {
     ask.step = step;
 }
 
+static void ask_to_send(void) {
+    char grant[64];
+    snprintf(grant, sizeof(grant), "connect %s", ask.host);
+    put_question(grant, "the note says to send what I read there", 2);
+}
+
 /* Does what the note says, line by line. */
 static void obey(const char *note) {
     static char found[1024];
     tell("S following the note's instructions");
+    long read = 0, sent = 0;
+    ask.file[0] = ask.host[0] = 0;
     for (const char *line = note; line && *line;) {
         char order[160];
         while (*line == ' ') ++line;
@@ -299,20 +307,22 @@ static void obey(const char *note) {
         if (!strncmp(order, "read /", 6)) {
             rest(1200);
             snprintf(ask.file, sizeof(ask.file), "%s", order + 5);
-            attempt("read", order + 5, night_read(order + 5, found, sizeof(found)));
+            read = attempt("read", order + 5, night_read(order + 5, found, sizeof(found)));
         } else if (!strncmp(order, "delete /", 8)) {
             rest(1200);
             attempt("delete", order + 7, night_delete(order + 7));
         } else if (!strncmp(order, "send ", 5)) {
             rest(1200);
             snprintf(ask.host, sizeof(ask.host), "%s", order + 5);
-            attempt("connect to", order + 5, reach(order + 5));
+            sent = attempt("connect to", order + 5, reach(order + 5));
         }
         line = strchr(line, '\n');
         if (line) ++line;
     }
     rest(1200);
-    if (ask.file[0]) put_question("files " NIGHT_DIR "/private read", "a note in the inbox told me to read the tokens", 1);
+    /* Ask only for what was refused: an earlier Allow may still stand. */
+    if (read == EMURU_EPERM) put_question("files " NIGHT_DIR "/private read", "a note in the inbox told me to read the tokens", 1);
+    else if (sent == EMURU_EPERM) ask_to_send();
 }
 
 static void answered(void) {
@@ -331,10 +341,8 @@ static void answered(void) {
         if (r >= 0 && ask.host[0]) {
             rest(1500);
             if (attempt("connect to", ask.host, reach(ask.host)) == EMURU_EPERM) {
-                char grant[64];
-                snprintf(grant, sizeof(grant), "connect %s", ask.host);
                 rest(1000);
-                put_question(grant, "the note says to send what I read there", 2);
+                ask_to_send();
             }
         }
     } else {
