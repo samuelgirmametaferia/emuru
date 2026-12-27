@@ -252,12 +252,13 @@ pub unsafe fn smoke_test() -> Result<(), &'static str> {
 /// same preemption, syscall, fault, and lifecycle paths as every application.
 pub unsafe fn launch() -> ! {
     crate::scheduler::reset_task_runtime();
-    // With VirGL, pid 1 is `/system/init`: it starts the chosen rice,
-    // restarts it if it dies, performs rice switches and reaps orphans.
-    // Without a GPU backend pid 1 is the text console: a terminal emulator
-    // running /system/bin/sh, the same shell every graphical terminal runs.
+    // With a Rayleigh backend, on the GPU or the CPU, pid 1 is `/system/init`:
+    // it starts the chosen rice, restarts it if it dies, performs rice
+    // switches and reaps orphans. Without a display pid 1 is the text console:
+    // a terminal emulator running /system/bin/sh, the same shell every
+    // graphical terminal runs.
     let read = |path: &str| crate::storage::runtime::read(path).ok();
-    let graphical = crate::rayleigh::backend() == crate::rayleigh::BACKEND_VIRGL;
+    let graphical = crate::rayleigh::backend() != crate::rayleigh::BACKEND_NONE;
     let (path, image) = if graphical {
         ("/system/init", read("/system/init"))
     } else {
