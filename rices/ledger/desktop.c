@@ -859,7 +859,7 @@ static float draw_welcome(float x, float y, float w) {
 
 static void draw_dock(void) {
     static const char *pinned[] = { "night", "terminal", "files", "notes", "paint", "tiles", "life",
-                                    "orbit", "calc", "calendar", "settings" };
+                                    "orbit", "fractal", "calc", "settings" };
     int ids[12], n = 0;
     for (int i = 0; i < 11; ++i) {
         int a = app_by_command(pinned[i]);

@@ -66,7 +66,7 @@ static const struct { const char *name; uint32_t code; } icon_names[] = {
     { "apps", ICON_APPS }, { "info", ICON_INFO }, { "memory", ICON_MEMORY }, { "speed", ICON_SPEED },
     { "lock", ICON_LOCK }, { "storage", ICON_STORAGE }, { "board", ICON_BOARD }, { "games", ICON_GAMES },
     { "palette", ICON_PALETTE }, { "brush", ICON_BRUSH }, { "photos", ICON_PHOTOS },
-    { "videocam", ICON_VIDEOCAM }, { "chat", ICON_CHAT }, { "clock", ICON_SCHEDULE }, { "calendar", ICON_CALENDAR },
+    { "videocam", ICON_VIDEOCAM }, { "orbit", ICON_LANGUAGE }, { "chat", ICON_CHAT }, { "clock", ICON_SCHEDULE }, { "calendar", ICON_CALENDAR },
 };
 
 int desk_notify_poll(desk_note *out, int idle, uint64_t now_us) {
