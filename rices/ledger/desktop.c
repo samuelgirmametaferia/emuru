@@ -196,6 +196,9 @@ static void ask_refresh(void) {
     if (ask.open) { ask.open = 0; d.dirty = 1; }
 }
 
+#define LOAD_SAMPLES 120    /* a minute, at two readings a second */
+static float load_history[LOAD_SAMPLES];
+
 static void ledger_refresh(void) {
     static emuru_process_info next[MAX_ROWS];
     static char reply[16384];
@@ -211,6 +214,8 @@ static void ledger_refresh(void) {
                 cpu[i] = 100.0f * (float)(next[i].cpu_us - ledger.list[j].cpu_us) / elapsed;
         ledger.load += cpu[i];
     }
+    memmove(load_history, load_history + 1, sizeof(load_history) - sizeof(load_history[0]));
+    load_history[LOAD_SAMPLES - 1] = ledger.load / (float)(d.sys.cpus ? d.sys.cpus : 1);
     memcpy(ledger.list, next, sizeof(next[0]) * (size_t)n);
     memcpy(ledger.cpu, cpu, sizeof(cpu));
     ledger.count = n;
@@ -813,6 +818,69 @@ static void label(ui_font *f, float x, float y, float w, int align, uint32_t c, 
     ui_text_box(&d.g, f, (ui_rect){ x, y, w, 24 }, align, c, s);
 }
 
+/* A soft edge under anything that floats. The theme is square, where
+ * ui_shadow draws nothing, so it is a few hairlines fading outwards. */
+static void lift(float x, float y, float w, float h) {
+    for (int i = 1; i <= 8; ++i)
+        ui_border(&d.g, x - i, y - i + 3, w + i * 2, h + i * 2, 1, (uint32_t)((9 - i) * 3) << 24);
+}
+
+/* A sheet of paper on the wallpaper. */
+static void card(float x, float y, float w, float h) {
+    lift(x, y, w, h);
+    ui_fill(&d.g, x, y, w, h, C_PAPER);
+    ui_border(&d.g, x, y, w, h, 1, C_RULE);
+}
+
+/* The desktop's own picture: a pale sky and five ridges, drawn once into an
+ * image, so each frame only copies it. */
+static uint32_t mix(uint32_t a, uint32_t b, float t) {
+    uint32_t out = 0xff000000u;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        float ca = (float)((a >> sh) & 0xff), cb = (float)((b >> sh) & 0xff);
+        out |= (uint32_t)(ca + (cb - ca) * t + 0.5f) << sh;
+    }
+    return out;
+}
+
+static rl_image_info hills;
+
+static void draw_hills(void) {
+    static const struct { float base, a, fa, pa, b, fb, pb; uint32_t top, foot; } ridge[] = {
+        { 0.56f, 0.070f, 4.1f, 0.6f, 0.018f, 13.0f, 2.0f, 0xffb4c2bd, 0xffc9d0c8 },
+        { 0.65f, 0.055f, 5.3f, 3.4f, 0.014f, 17.0f, 0.4f, 0xff98aca6, 0xffb6c2bb },
+        { 0.73f, 0.060f, 3.6f, 5.1f, 0.012f, 19.0f, 4.2f, 0xff7b938e, 0xff9cada7 },
+        { 0.82f, 0.040f, 6.0f, 1.7f, 0.010f, 23.0f, 1.1f, 0xff5f7975, 0xff7f948f },
+        { 0.91f, 0.035f, 4.7f, 4.3f, 0.008f, 29.0f, 3.0f, 0xff475f5d, 0xff5a716e },
+    };
+    int w = (int)d.width, h = (int)d.height;
+    if (rl_image_create((uint32_t)w, (uint32_t)h, RL_FORMAT_BGRA8, RL_USAGE_SAMPLED | RL_USAGE_CPU, &hills)) {
+        memset(&hills, 0, sizeof(hills));
+        return;
+    }
+    uint32_t *pixels = hills.pixels;
+    float sun_x = (float)w * 0.74f, sun_y = (float)h * 0.45f, sun_r = (float)h * 0.085f;
+    for (int x = 0; x < w; ++x) {
+        float u = (float)x / (float)w, crest[5];
+        for (int k = 0; k < 5; ++k)
+            crest[k] = (float)h * (ridge[k].base + ridge[k].a * sinf(u * ridge[k].fa + ridge[k].pa)
+                                   + ridge[k].b * sinf(u * ridge[k].fb + ridge[k].pb));
+        for (int y = 0; y < h; ++y) {
+            uint32_t c = mix(0xffc4d0d1, 0xffece7d8, (float)y / ((float)h * 0.7f) > 1 ? 1 : (float)y / ((float)h * 0.7f));
+            float dx = (float)x - sun_x, dy = (float)y - sun_y, r = sqrtf(dx * dx + dy * dy);
+            if (r < sun_r + 1) c = mix(c, 0xfff6eeda, r < sun_r ? 1 : sun_r + 1 - r);
+            for (int k = 0; k < 5; ++k) {
+                float cover = (float)y + 1 - crest[k];
+                if (cover <= 0) continue;
+                float down = ((float)y - crest[k]) / ((float)h * 0.16f);
+                c = mix(c, mix(ridge[k].top, ridge[k].foot, down < 0 ? 0 : down > 1 ? 1 : down), cover > 1 ? 1 : cover);
+            }
+            pixels[(size_t)y * (size_t)w + (size_t)x] = c;
+        }
+    }
+    rl_upload(hills.handle, 0, 0, (uint32_t)w, (uint32_t)h);
+}
+
 /* Places on the empty desktop a click acts on, rebuilt each time it is drawn. */
 enum { SPOT_APP, SPOT_ALL, SPOT_HIDE };
 #define SPOTS 32
@@ -842,8 +910,7 @@ static void button(float x, float y, float w, const char *text, uint32_t icon, i
 }
 
 static float draw_welcome(float x, float y, float w) {
-    ui_fill(&d.g, x, y, w, 132, C_INK);
-    ui_fill(&d.g, x + 1, y + 1, w - 2, 130, C_PAPER);
+    card(x, y, w, 132);
     label(f_big, x + 20, y + 10, w - 60, 0, C_INK, "Welcome to Emuru");
     label(f_ui, x + 20, y + 42, w - 60, 0, C_DIM, "Night Shift demonstrates four scripted agents and their permissions.");
     ui_rect hide = { x + w - 36, y + 8, 28, 28 };
@@ -854,7 +921,7 @@ static float draw_welcome(float x, float y, float w) {
     button(bx + 212, by, 170, "Paint", ICON_BRUSH, 0, SPOT_APP, app_by_command("paint"));
     button(bx + 394, by, 130, "Tiles", ICON_GAMES, 0, SPOT_APP, app_by_command("tiles"));
     button(bx + 536, by, 130, "All apps", ICON_APPS, 0, SPOT_ALL, 0);
-    return y + 132 + 24;
+    return y + 132 + 20;
 }
 
 static void draw_dock(void) {
@@ -866,8 +933,7 @@ static void draw_dock(void) {
         if (a >= 0) ids[n++] = a;
     }
     float cell = 92, w = (float)(n + 1) * cell + 16, x = floorf(((float)d.width - w) / 2), y = (float)d.height - DOCK_H + 6;
-    ui_fill(&d.g, x, y, w, 84, C_INK);
-    ui_fill(&d.g, x + 1, y + 1, w - 2, 82, C_PAPER);
+    card(x, y, w, 84);
     x += 8;
     for (int i = 0; i <= n; ++i, x += cell) {
         ui_rect r = { x, y + 6, cell, 72 };
@@ -888,8 +954,13 @@ static void draw_ledger(void) {
     float grid = x + pid_w + name_w + who_w, right = grid + AUTHORITIES * col + cpu_w;
     char s[160];
 
-    if (!d.welcomed) y = draw_welcome(x, BAR_H + 24, right - x);
+    float foot = H - DOCK_H - 176, x2 = right + 40, w2 = W - 40 - x2;
+    y = BAR_H + 24;
+    if (!d.welcomed) y = draw_welcome(x - 16, y, right - x + 32);
     draw_dock();
+    int rows = (int)((foot - 16 - y - 80) / row), shown = ledger.count < rows ? ledger.count : rows;
+    card(x - 16, y, right - x + 32, 80 + (float)(shown < 5 ? 5 : shown) * row);
+    y += 10;
     label(f_head, x, y, 400, 0, C_INK, "Task list");
     snprintf(s, sizeof(s), "%d programs", ledger.count);
     label(f_small, right - 420, y + 2, 420, 2, C_DIM, s);
@@ -901,8 +972,7 @@ static void draw_ledger(void) {
     label(f_small, right - cpu_w, y, cpu_w, 2, C_DIM, "cpu %");
     y += 26;
     ui_fill(g, x, y, right - x, 1, C_INK);
-    int rows = (int)((H - y - DOCK_H - 8) / row);
-    for (int k = 0; k < ledger.count && k < rows; ++k) {
+    for (int k = 0; k < shown; ++k) {
         const emuru_process_info *p = &ledger.list[k];
         float ry = y + 1 + k * row;
         int over = d.mouse_y >= ry && d.mouse_y < ry + row && d.mouse_x >= x && d.mouse_x < right;
@@ -921,9 +991,44 @@ static void draw_ledger(void) {
         ui_fill(g, x, ry + row - 1, right - x, 1, 0x409da39f);
     }
 
-    float x2 = right + 40, w2 = W - 40 - x2;
+    /* System: the last minute of processor load, and memory. */
+    card(x - 16, foot, right - x + 32, 160);
+    label(f_head, x, foot + 10, 200, 0, C_INK, "System");
+    float gx = x, gy = foot + 46, gw = (right - x) * 0.62f, gh = 96, bar = gw / LOAD_SAMPLES;
+    ui_fill(g, gx, gy + gh, gw, 1, C_INK);
+    ui_fill(g, gx, gy + gh / 2, gw, 1, 0x409da39f);
+    ui_fill(g, gx, gy, gw, 1, 0x409da39f);
+    for (int i = 0; i < LOAD_SAMPLES; ++i) {
+        float v = load_history[i] > 100 ? 100 : load_history[i];
+        float bh = floorf(v / 100 * gh);
+        if (bh > 0) ui_fill(g, floorf(gx + i * bar), gy + gh - bh, floorf(bar) > 1 ? floorf(bar) - 1 : 1, bh, C_DIM);
+    }
+    snprintf(s, sizeof(s), "cpu %.0f%%", load_history[LOAD_SAMPLES - 1]);
+    label(f_small, gx + gw - 140, foot + 12, 140, 2, C_DIM, s);
+    float mx = gx + gw + 32, mw = right - mx;
+    uint64_t used = d.sys.memory_total - d.sys.memory_free;
+    float part = d.sys.memory_total ? (float)used / (float)d.sys.memory_total : 0;
+    label(f_small, mx, gy - 4, mw, 0, C_DIM, "memory");
+    ui_fill(g, mx, gy + 26, mw, 10, 0xffdfe2dd);
+    ui_fill(g, mx, gy + 26, floorf(mw * part), 10, C_INK);
+    snprintf(s, sizeof(s), "%llu of %llu MiB", (unsigned long long)(used >> 20), (unsigned long long)(d.sys.memory_total >> 20));
+    label(f_mono, mx, gy + 42, mw, 0, C_INK, s);
+    snprintf(s, sizeof(s), "%u processor%s", (unsigned)d.sys.cpus, d.sys.cpus == 1 ? "" : "s");
+    label(f_mono, mx, gy + 68, mw, 0, C_DIM, s);
+
     if (w2 > 280) {
-        float y2 = BAR_H + 32;
+        /* Clock. */
+        time_t t = time(0);
+        struct tm *tm = localtime(&t);
+        card(x2 - 16, foot, w2 + 32, 160);
+        strftime(s, sizeof(s), "%H:%M", tm);
+        ui_text_box(g, f_clock, (ui_rect){ x2, foot + 20, w2, 80 }, 1, C_INK, s);
+        strftime(s, sizeof(s), "%A %d %B", tm);
+        ui_text_box(g, f_ui, (ui_rect){ x2, foot + 108, w2, 28 }, 1, C_DIM, s);
+
+        float y2 = BAR_H + 24;
+        card(x2 - 16, y2, w2 + 32, foot - 16 - y2);
+        y2 += 10;
         label(f_head, x2, y2, w2, 0, C_INK, "Agents");
         y2 += 40;
         label(f_small, x2 + 22, y2, 120, 0, C_DIM, "agent");
@@ -946,9 +1051,9 @@ static void draw_ledger(void) {
         ui_fill(g, x2, y2, w2, 1, C_INK);
         y2 += 1;
         if (!ledger.refused_count) label(f_ui, x2, y2 + 6, w2, 0, C_DIM, "None");
-        int fit = (int)((H - y2 - DOCK_H - 8) / row), first = ledger.refused_count > fit ? ledger.refused_count - fit : 0;
-        ui_clip_push(g, x2, y2, w2, H - y2);
-        for (int i = ledger.refused_count - 1; i >= first && y2 < H - DOCK_H - row; --i, y2 += row) {
+        int fit = (int)((foot - 24 - y2) / row), first = ledger.refused_count > fit ? ledger.refused_count - fit : 0;
+        ui_clip_push(g, x2, y2, w2, foot - 24 - y2);
+        for (int i = ledger.refused_count - 1; i >= first && y2 < foot - 24 - row; --i, y2 += row) {
             const char *line = ledger.refused[i];
             while (*line == ' ') ++line;
             const char *deny = strstr(line, " DENY ");
@@ -972,6 +1077,10 @@ static void draw_background(void) {
         if (!workspace_has_windows(d.ws)) draw_dock();
         return;
     }
+    if (hills.handle)
+        ui_image(&d.g, hills.handle, (float)hills.width, (float)hills.height,
+                 (ui_rect){ 0, BAR_H, (float)d.width, (float)(d.height - BAR_H) },
+                 (ui_rect){ 0, BAR_H, (float)d.width, (float)(d.height - BAR_H) }, 0xffffffff);
     for (int i = 0; i < MAX_WINDOWS; ++i)
         if (visible(&d.windows[i]) && d.tiling && !d.windows[i].small) return;
     draw_ledger();
@@ -991,6 +1100,7 @@ static void draw_windows(void) {
                 uint32_t face = active ? C_INK : C_PAPER, ink = active ? 0xffffffff : C_INK;
                 uint32_t dim = active ? 0xffa9b0ac : C_DIM, faint = active ? 0xff69706d : C_RULE;
                 float ty = (float)fy + BORDER, right = (float)(fx + fw - BORDER);
+                lift((float)fx, (float)fy, (float)fw, (float)fh);
                 ui_fill(g, fx, fy, fw, fh, C_INK);
                 ui_fill(g, fx + BORDER, ty, fw - BORDER * 2, TITLE_H - 1, face);
                 const char *name = w->app >= 0 ? apps[w->app].name : w->title[0] ? w->title : "Program";
@@ -1149,6 +1259,7 @@ static void draw_palette(void) {
     entry all[48], shown[48];
     int n = palette_entries(all, 48), m = palette_filter(all, n, shown), rows = palette_view(m);
     float ph = 68 + (float)rows * PAL_TH + 44;
+    lift(x - 2, y - 2, pw + 4, ph + 4);
     ui_fill(g, x - 2, y - 2, pw + 4, ph + 4, C_INK);
     ui_fill(g, x, y, pw, ph, C_PAPER);
     ui_text_box(g, f_big, (ui_rect){ x + 20, y, pw - 40, 52 }, 0, d.query[0] ? C_INK : C_DIM,
@@ -1204,6 +1315,7 @@ static void draw_ask(void) {
     int now_lines = ask.now[0] ? ((int)strlen(ask.now) - 1) / (columns - 12) + 1 : 1;
     int ask_lines = ((int)strlen(ask.grant) - 1) / (columns - 12) + 1;
     float h = 250 + (float)(now_lines + ask_lines) * 20, y = (float)d.height - h - 16;
+    lift(x - 3, y - 3, w + 6, h + 6);
     ui_fill(g, x - 3, y - 3, w + 6, h + 6, C_INK);
     ui_fill(g, x, y, w, h, C_PAPER);
     char s[320];
@@ -1247,6 +1359,7 @@ static void draw_toast(uint64_t now) {
     ui_gfx *g = &d.g;
     float wt = ui_text_width(f_bold, d.toast_title), wb = ui_text_width(f_ui, d.toast_body);
     float w = fminf(fmaxf(fmaxf(wt, wb) + 28, 260), 640), x = (float)d.width - w - 12, y = BAR_H + 10;
+    lift(x, y, w, 56);
     ui_fill(g, x, y, w, 56, C_INK);
     ui_fill(g, x + 1, y + 1, w - 2, 54, C_PAPER);
     ui_text_box(g, f_bold, (ui_rect){ x + 14, y + 6, w - 28, 22 }, 0, C_INK, d.toast_title);
@@ -1607,6 +1720,7 @@ int main(int argc, char **argv) {
     desk_settings_load(&d.settings, LEDGER_WIDGETS);
     d.cursor_dark = -1;
     apply_settings();
+    draw_hills();
     d.mouse_x = (int)d.width / 2;
     d.mouse_y = (int)d.height / 2;
     emuru_system_query(&d.sys);
