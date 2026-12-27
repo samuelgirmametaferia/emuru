@@ -21,36 +21,36 @@ typedef struct {
 } page;
 
 static const page pages[] = {
-    { "EMURU", "An operating system, written from scratch",
+    { "EMURU", "About this system",
       "A Rust kernel for x86-64 with SMP scheduling, an object filesystem with checksums and copy-on-write, "
-      "a GPU API called Rayleigh, a C library, one shell and its tools, and three complete desktops. "
+      "a GPU API called Rayleigh, a C library, one shell and its tools, and several desktops. "
       "No Linux, no POSIX layer, no borrowed userland: every program you see here runs on code written for Emuru.",
       "Show the machine", ICON_MEMORY, 0xffd8a658 },
-    { "AUTHORITY", "There is no root. There is ark.",
+    { "AUTHORITY", "No root account",
       "Unix has one account that may do anything. Emuru has none. Every process acts for a principal (you, "
       "another person, the system, or an AI agent) and the kernel's ark broker decides each request against "
       "explicit rules: who owns it, who must approve, and whether they have just proved who they are. Even the "
       "owner elevates before admin rules accept them. Ask it to end pid 1:",
       "Ask ark to end pid 1", ICON_LOCK, 0xff9b6bd8 },
-    { "LOCKS", "Lock a folder so that even you need to prove it",
+    { "LOCKS", "Lock a folder",
       "A guard is a rule attached to a path: any of these people, all of them, or two of three, and optionally "
       "only while they are elevated. 'ark lock ~/Taxes' makes deleting a file there require your password, "
       "and the audit log records every attempt. Homes are private by default: the owner cannot read anyone "
       "else's.",
       "Show the guards", ICON_STORAGE, 0xff3fae7a },
-    { "DESKTOPS", "A desktop is a package, not the system",
+    { "DESKTOPS", "Changing the desktop",
       "Lupine tiles, Harbor docks, Windows has a taskbar. Each is a separate program (a rice) built on one "
       "contract: apps declare their own icons, settings and wallpapers are shared, power and the lock screen "
       "go through ark. init swaps the whole session in place. Switch now and come back:",
       "Switch desktop", ICON_PALETTE, 0xff4a7fd8 },
-    { "GRAPHICS", "75,000 stars, one draw call",
+    { "GRAPHICS", "Graphics",
       "Rayleigh is an explicit GPU API in the style of Vulkan: build objects up front, record commands, "
       "submit. Galaxy computes every orbit in a vertex shader written for Rayleigh, so the CPU sends only the "
       "time. The same renderer can be your live wallpaper in every desktop.",
       "Open Galaxy", ICON_PHOTOS, 0xff3b2e8f },
-    { "PROOF", "It tests itself",
-      "selftest exercises the shell language and every tool and reports what passed. It found and fixed four real "
-      "bugs while this tour was being written. Tools that report state speak JSON (--json), so an agent can "
+    { "TESTS", "Self-test",
+      "selftest exercises the shell language and every tool and reports what passed. "
+      "Tools that report state speak JSON (--json), so an agent can "
       "drive Emuru without scraping the screen.",
       "Run the self-test", ICON_CHECK, 0xffe07a4a },
 };
@@ -122,7 +122,7 @@ static void demo(int which) {
                  "%u CPUs online, %llu MiB of %llu MiB memory free, %u processes running\n"
                  "graphics: Rayleigh on %s, %u x %u\n"
                  "%d apps installed, each declaring its own name, icon and permissions\n"
-                 "kernel: about 43,000 lines of Rust; userland: about 27,000 lines of C",
+                 "kernel: about 55,000 lines of Rust; userland: about 39,000 lines of C",
                  s.cpus, (unsigned long long)(s.memory_free >> 20), (unsigned long long)(s.memory_total >> 20),
                  s.processes, d.backend == RL_BACKEND_GPU ? "the host GPU (VirGL)" : "the CPU", d.display_width,
                  d.display_height, napps);
