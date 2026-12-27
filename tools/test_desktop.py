@@ -20,7 +20,7 @@ from mcp_client import Client
 TOKEN = "0123456789abcdef0123456789abcdef"
 WIDER = ("publish /arm/cmd min=-0.9,-0.6,0,-0.4,-3.1,0 max=0.9,1.6,2.6,2.8,3.1,1 "
          "rate=1.4,1.4,1.6,2,2,4 hz=100 lease=200 mode=clamp")
-ALLOW, REFUSE, SHOULDER = (1124, 381), (1256, 381), (1716, 390)  # on the 1920x1080 screen
+ALLOW, REFUSE, SHOULDER = (955, 1024), (1087, 1024), (1716, 390)  # on the 1920x1080 screen
 failures = 0
 
 
