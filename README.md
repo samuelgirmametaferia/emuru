@@ -97,4 +97,4 @@ Revoking an agent in the middle of a move published the arm's hold after 1 to 6 
 | [`docs/`](docs/README.md) | how each part works; [`roadmap.md`](docs/roadmap.md) is what is missing |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | how to build, test and change it |
 
-`ports/tinycc` is Fabrice Bellard's TinyCC (LGPL) and `include/` holds EDK II headers (BSD-2-Clause-Patent). Fonts are under the SIL Open Font License. The sample video in `data/` is an excerpt of *Big Buck Bunny* (Blender Foundation, CC BY). Emuru is inevitable! All rights reserved.
+`ports/tinycc` is Fabrice Bellard's TinyCC (LGPL) and `include/` holds EDK II headers (BSD-2-Clause-Patent). Fonts in `assets/fonts` are under the SIL Open Font License. The build also bakes Open Sans, JetBrains Mono and Liberation Serif (SIL Open Font License) and Material Symbols (Apache 2.0) when it finds them under `EMURU_FONT_DIR` or `/usr/share/fonts`; without them text falls back to the bundled fonts and icons are left out. The sample video in `data/` is an excerpt of *Big Buck Bunny* (Blender Foundation, CC BY). Emuru is inevitable! All rights reserved.

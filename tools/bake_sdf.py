@@ -24,6 +24,8 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import fontdir
+
 BASE_PX = 48
 SPREAD = 7          # SDF radius in base pixels
 OVERSAMPLE = 3      # hi-res factor used to compute the exact distance field
@@ -32,8 +34,8 @@ INF = 1e9
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 FONTS = os.path.join(ROOT, "assets", "fonts")
-TTF = "/usr/share/fonts/TTF"
-ICONS = f"{TTF}/MaterialSymbolsOutlined[FILL,GRAD,opsz,wght].ttf"
+ICONS = "MaterialSymbolsOutlined[FILL,GRAD,opsz,wght].ttf"
+OPEN_SANS = "OpenSans[wdth,wght].ttf"      # the one variable file of google/fonts
 
 TEXT_SET = (
     list(range(0x20, 0x7F)) + list(range(0xA0, 0x100))
@@ -50,13 +52,18 @@ FAMILIES = {
     "instrument-serif-italic": (f"{FONTS}/InstrumentSerif-Italic.ttf", TEXT_SET, None),
     "geist-mono": (f"{FONTS}/GeistMono-Regular.ttf", MONO_SET, None),
     "geist-mono-bold": (f"{FONTS}/GeistMono-Bold.ttf", TEXT_SET, None),
-    "open-sans": (f"{TTF}/OpenSans-Regular.ttf", TEXT_SET, None),
-    "open-sans-semibold": (f"{TTF}/OpenSans-SemiBold.ttf", TEXT_SET, None),
-    "open-sans-light": (f"{TTF}/OpenSans-Light.ttf", TEXT_SET, None),
-    "jetbrains-mono": (f"{TTF}/JetBrainsMonoNLNerdFontMono-Regular.ttf", MONO_SET, None),
-    "jetbrains-mono-bold": (f"{TTF}/JetBrainsMonoNLNerdFontMono-Bold.ttf", TEXT_SET, None),
-    "icons": (ICONS, None, [0, 0, 24, 350]),       # FILL GRAD opsz wght
-    "icons-fill": (ICONS, None, [1, 0, 24, 400]),
+}
+
+# Fonts from outside the repository: name -> (file names, codepoints, axes).
+# A distribution's static file comes first, then the upstream one.
+EXTERNAL = {
+    "open-sans": (["OpenSans-Regular.ttf", OPEN_SANS], TEXT_SET, {"wght": 400}),
+    "open-sans-semibold": (["OpenSans-SemiBold.ttf", OPEN_SANS], TEXT_SET, {"wght": 600}),
+    "open-sans-light": (["OpenSans-Light.ttf", OPEN_SANS], TEXT_SET, {"wght": 300}),
+    "jetbrains-mono": (["JetBrainsMonoNLNerdFontMono-Regular.ttf", "JetBrainsMono-Regular.ttf"], MONO_SET, None),
+    "jetbrains-mono-bold": (["JetBrainsMonoNLNerdFontMono-Bold.ttf", "JetBrainsMono-Bold.ttf"], TEXT_SET, None),
+    "icons": ([ICONS], None, [0, 0, 24, 350]),       # FILL GRAD opsz wght
+    "icons-fill": ([ICONS], None, [1, 0, 24, 400]),
 }
 
 ICON_NAMES = [
@@ -112,6 +119,12 @@ def render_glyph(font, ch, size_hi):
 def bake(name, path, codepoints, axes, out_dir):
     hi = BASE_PX * OVERSAMPLE
     font = ImageFont.truetype(path, hi)
+    if isinstance(axes, dict):
+        # A variable text font: set the named axes and keep the others' defaults.
+        # A static file has none to set.
+        from fontTools.ttLib import TTFont
+        table = TTFont(path)
+        axes = [axes.get(a.axisTag, a.defaultValue) for a in table["fvar"].axes] if "fvar" in table else None
     if axes:
         font.set_variation_by_axes(axes)
     if codepoints is None:
@@ -164,6 +177,8 @@ def bake(name, path, codepoints, axes, out_dir):
     mono = name.endswith("mono") or "mono" in name
     if not mono and name != "icons" and name != "icons-fill":
         base = ImageFont.truetype(path, BASE_PX)
+        if axes:
+            base.set_variation_by_axes(axes)
         pool = [chr(c) for c in list(range(0x21, 0x7F))]
         lengths = {c: base.getlength(c) for c in pool}
         for a in pool:
@@ -193,11 +208,15 @@ def main():
     only = set(sys.argv[2:])
     os.makedirs(out, exist_ok=True)
     total = 0
-    for name, (path, cps, axes) in FAMILIES.items():
+    families = dict(FAMILIES)
+    for name, (files, cps, axes) in EXTERNAL.items():
+        path = fontdir.find(*files)
+        if path:
+            families[name] = (path, cps, axes)
+        elif not only or name in only:
+            print(f"skip {name}: {files[-1]} not found (set EMURU_FONT_DIR)")
+    for name, (path, cps, axes) in families.items():
         if only and name not in only:
-            continue
-        if not os.path.exists(path):
-            print(f"skip {name}: {path} missing")
             continue
         size = bake(name, path, cps, axes, out)
         total += size

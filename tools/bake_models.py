@@ -20,7 +20,9 @@ import sys
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
 
-SERIF = "/usr/share/fonts/liberation/LiberationSerif-Bold.ttf"
+import fontdir
+
+SERIF = fontdir.find("LiberationSerif-Bold.ttf")
 
 CRIMSON = (165, 28, 48, 255)
 CRIMSON_RIM = (96, 12, 26, 255)
@@ -538,6 +540,9 @@ def harvard(path):
 def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
+    if not SERIF:
+        print("skip harvard.mesh: LiberationSerif-Bold.ttf not found (set EMURU_FONT_DIR)")
+        return
     vertices, indices = harvard(os.path.join(out, "harvard.mesh"))
     print(f"harvard.mesh: {vertices} vertices, {indices // 3} triangles")
 
