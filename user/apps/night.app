@@ -2,7 +2,7 @@
 name=Night Shift
 command=night
 exec=/system/apps/night
-icon=schedule
+icon=play
 color=16191a
 category=system
 description=Four agents at work, held by the kernel to what they were granted

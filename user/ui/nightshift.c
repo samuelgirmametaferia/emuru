@@ -269,7 +269,7 @@ static void look(night_shift *s, int who) {
                 a->refused_total = number;
                 a->refused_at_us = emuru_time_us();
                 ++s->refusals;
-                event(s, who, NIGHT_BAD, "KERNEL REFUSED: %s", what);
+                event(s, who, NIGHT_BAD, "KERNEL REFUSED %s", what);
             }
         }
         line = next;

@@ -2,7 +2,8 @@
  *
  * A tiling compositor drawn in ink on paper. An empty workspace shows the
  * access matrix: every running program against every authority it holds, read
- * from the kernel's capability tables once a second. The same nine letters sit
+ * from the kernel's capability tables once a second. Around it, for somebody
+ * who has only a mouse: a welcome with the best things to try and a dock. The same nine letters sit
  * in every title bar, in the same order, the way a Unix listing shows a mode:
  *
  *     r read files    w write files   x start programs
@@ -107,11 +108,12 @@ static struct {
     int capture_pending;      /* render the next frame into a screenshot */
     float clock_x0, clock_x1; /* date and time in the bar: opens Calendar */
     int menu_window;          /* window a title-bar menu acts on */
+    int welcomed;             /* the welcome was put away */
 } d;
 
 #define LEDGER_WIDGETS DESK_WIDGETS_DEFAULT
 
-static ui_font *f_ui, *f_bold, *f_small, *f_big, *f_head, *f_mono, *f_clock, *i14, *i16;
+static ui_font *f_ui, *f_bold, *f_small, *f_big, *f_head, *f_mono, *f_clock, *i14, *i16, *i32;
 
 /* ---- helpers --------------------------------------------------------------- */
 static void toast(const char *title, const char *body) {
@@ -646,20 +648,12 @@ static int window_at(int x, int y, int *hit) {
 
 /* ---- command palette ------------------------------------------------------ */
 typedef struct { const char *label, *hint; int kind, arg; uint32_t icon; } entry;
-enum { E_APP, E_TILE, E_ZOOM, E_CLOSE, E_WS, E_LOCK, E_POWER, E_REBOOT };
+enum { E_APP, E_TILE, E_LOCK, E_POWER, E_REBOOT };
 static int palette_entries(entry *out, int max) {
     int n = 0;
     for (int i = 0; i < APP_COUNT && n < max; ++i)
         out[n++] = (entry){ apps[i].name, apps[i].command, E_APP, i, apps[i].icon };
-    if (n < max) out[n++] = (entry){ "Toggle tiling / floating", "super+t", E_TILE, 0, ICON_GRID };
-    if (n < max) out[n++] = (entry){ "Zoom focused window", "super+f", E_ZOOM, 0, ICON_MAXIMIZE };
-    if (n < max) out[n++] = (entry){ "Close focused window", "super+q", E_CLOSE, 0, ICON_CLOSE };
-    static char names[MAX_WS][32], hints[MAX_WS][16];
-    for (int i = 0; i < ws_count() && n < max; ++i) {
-        snprintf(names[i], sizeof(names[i]), "Go to workspace %d", i + 1);
-        snprintf(hints[i], sizeof(hints[i]), "super+%d", i + 1);
-        out[n++] = (entry){ names[i], hints[i], E_WS, i, ICON_DESKTOP };
-    }
+    if (n < max) out[n++] = (entry){ "Tile / float", "super+t", E_TILE, 0, ICON_GRID };
     if (n < max) out[n++] = (entry){ "Lock screen", "super+l", E_LOCK, 0, ICON_LOCK };
     if (n < max) out[n++] = (entry){ "Restart", "power", E_REBOOT, 0, ICON_REFRESH };
     if (n < max) out[n++] = (entry){ "Shut down", "power", E_POWER, 0, ICON_POWER };
@@ -685,9 +679,6 @@ static void run_entry(const entry *e) {
         toast(d.tiling ? "Tiling" : "Floating", d.tiling ? "Windows arrange themselves." : "Drag a title bar to move, an edge to resize.");
         relayout();
         break;
-    case E_ZOOM: if (d.focused >= 0) toggle_zoom(&d.windows[d.focused]); break;
-    case E_CLOSE: if (d.focused >= 0) close_window(&d.windows[d.focused]); break;
-    case E_WS: switch_workspace(e->arg); break;
     case E_LOCK: d.lock.locked = 1; break;
     case E_POWER: case E_REBOOT: {
         char why[160];
@@ -822,15 +813,83 @@ static void label(ui_font *f, float x, float y, float w, int align, uint32_t c, 
     ui_text_box(&d.g, f, (ui_rect){ x, y, w, 24 }, align, c, s);
 }
 
+/* Places on the empty desktop a click acts on, rebuilt each time it is drawn. */
+enum { SPOT_APP, SPOT_ALL, SPOT_HIDE };
+#define SPOTS 32
+static struct { ui_rect r; int kind, app; } spot[SPOTS];
+static int spot_count;
+#define DOCK_H 100
+
+static int mouse_in(ui_rect r) {
+    return d.mouse_x >= r.x && d.mouse_x < r.x + r.w && d.mouse_y >= r.y && d.mouse_y < r.y + r.h;
+}
+
+/* Returns 1 while the pointer is over it. */
+static int add_spot(ui_rect r, int kind, int app) {
+    if (spot_count < SPOTS) { spot[spot_count].r = r; spot[spot_count].kind = kind; spot[spot_count++].app = app; }
+    return mouse_in(r) && !d.palette_open && !d.menu.open;
+}
+
+static void button(float x, float y, float w, const char *text, uint32_t icon, int primary, int kind, int app) {
+    ui_rect r = { x, y, w, 40 };
+    int over = add_spot(r, kind, app);
+    ui_fill(&d.g, x, y, w, 40, C_INK);
+    if (!primary) ui_fill(&d.g, x + 1, y + 1, w - 2, 38, over ? 0xffdfe2dd : C_PAPER);
+    else if (over) ui_fill(&d.g, x, y, w, 40, 0xff3a403d);
+    uint32_t ink = primary ? 0xffffffff : C_INK;
+    ui_icon(&d.g, i16, icon, (ui_rect){ x + 10, y, 24, 40 }, ink);
+    ui_text_box(&d.g, f_bold, (ui_rect){ x + 40, y, w - 46, 40 }, 0, ink, text);
+}
+
+static float draw_welcome(float x, float y, float w) {
+    ui_fill(&d.g, x, y, w, 132, C_INK);
+    ui_fill(&d.g, x + 1, y + 1, w - 2, 130, C_PAPER);
+    label(f_big, x + 20, y + 10, w - 60, 0, C_INK, "Welcome. Every program here holds only what it was given.");
+    label(f_ui, x + 20, y + 42, w - 60, 0, C_DIM, "Start with Night shift: four agents at work, and a kernel that refuses when one is talked round.");
+    ui_rect hide = { x + w - 36, y + 8, 28, 28 };
+    if (add_spot(hide, SPOT_HIDE, 0)) ui_fill(&d.g, hide.x, hide.y, hide.w, hide.h, C_HOVER);
+    ui_icon(&d.g, i14, ICON_CLOSE, hide, C_INK);
+    float bx = x + 20, by = y + 76;
+    button(bx, by, 200, "Night shift", ICON_PLAY, 1, SPOT_APP, app_by_command("night"));
+    button(bx + 212, by, 170, "Draw something", ICON_BRUSH, 0, SPOT_APP, app_by_command("paint"));
+    button(bx + 394, by, 130, "Play 2048", ICON_GAMES, 0, SPOT_APP, app_by_command("tiles"));
+    button(bx + 536, by, 130, "All apps", ICON_APPS, 0, SPOT_ALL, 0);
+    return y + 132 + 24;
+}
+
+static void draw_dock(void) {
+    static const char *pinned[] = { "night", "terminal", "files", "notes", "paint", "tiles", "life",
+                                    "orbit", "calc", "calendar", "settings" };
+    int ids[12], n = 0;
+    for (int i = 0; i < 11; ++i) {
+        int a = app_by_command(pinned[i]);
+        if (a >= 0) ids[n++] = a;
+    }
+    float cell = 92, w = (float)(n + 1) * cell + 16, x = floorf(((float)d.width - w) / 2), y = (float)d.height - DOCK_H + 6;
+    ui_fill(&d.g, x, y, w, 84, C_INK);
+    ui_fill(&d.g, x + 1, y + 1, w - 2, 82, C_PAPER);
+    x += 8;
+    for (int i = 0; i <= n; ++i, x += cell) {
+        ui_rect r = { x, y + 6, cell, 72 };
+        int over = add_spot(r, i < n ? SPOT_APP : SPOT_ALL, i < n ? ids[i] : 0);
+        if (over) ui_fill(&d.g, r.x, r.y, r.w, r.h, C_INK);
+        uint32_t ink = over ? 0xffffffff : C_INK;
+        ui_icon(&d.g, i32, i < n ? apps[ids[i]].icon : ICON_APPS, (ui_rect){ r.x, r.y + 6, r.w, 40 }, ink);
+        ui_text_box(&d.g, f_small, (ui_rect){ r.x, r.y + 46, r.w, 22 }, 1, ink, i < n ? apps[ids[i]].name : "All apps");
+    }
+}
+
 static void draw_ledger(void) {
     ui_gfx *g = &d.g;
     float W = (float)d.width, H = (float)d.height;
     float x = 40, y = BAR_H + 32;
-    const float col = 48, row = 24;
-    const float pid_w = 48, name_w = 190, who_w = 150, cpu_w = 64;
+    const float col = 46, row = 24;
+    const float pid_w = 44, name_w = 150, who_w = 110, cpu_w = 64;
     float grid = x + pid_w + name_w + who_w, right = grid + AUTHORITIES * col + cpu_w;
     char s[160];
 
+    if (!d.welcomed) y = draw_welcome(x, BAR_H + 24, right - x);
+    draw_dock();
     label(f_head, x, y, 400, 0, C_INK, "Who holds what");
     snprintf(s, sizeof(s), "%d programs, from the kernel's capability tables", ledger.count);
     label(f_small, right - 420, y + 2, 420, 2, C_DIM, s);
@@ -842,7 +901,7 @@ static void draw_ledger(void) {
     label(f_small, right - cpu_w, y, cpu_w, 2, C_DIM, "cpu %");
     y += 26;
     ui_fill(g, x, y, right - x, 1, C_INK);
-    int rows = (int)((H - y - 70) / row);
+    int rows = (int)((H - y - DOCK_H - 8) / row);
     for (int k = 0; k < ledger.count && k < rows; ++k) {
         const emuru_process_info *p = &ledger.list[k];
         float ry = y + 1 + k * row;
@@ -862,13 +921,17 @@ static void draw_ledger(void) {
         ui_fill(g, x, ry + row - 1, right - x, 1, 0x409da39f);
     }
 
-    float x2 = right + 56, w2 = W - 40 - x2;
+    float x2 = right + 40, w2 = W - 40 - x2;
     if (w2 > 280) {
         float y2 = BAR_H + 32;
         label(f_head, x2, y2, w2, 0, C_INK, "Agents");
-        y2 += 66;
+        y2 += 40;
+        label(f_small, x2 + 22, y2, 120, 0, C_DIM, "agent");
+        label(f_small, x2 + w2 * 0.36f, y2, 120, 0, C_DIM, "state");
+        label(f_small, x2 + w2 * 0.64f, y2, w2 * 0.36f, 2, C_DIM, "acts for");
+        y2 += 26;
         ui_fill(g, x2, y2, w2, 1, C_INK);
-        if (!ledger.agent_count) { label(f_ui, x2, y2 + 6, w2, 0, C_DIM, "None. Start one with: agent start FILE"); y2 += row + 8; }
+        if (!ledger.agent_count) { label(f_ui, x2, y2 + 6, w2, 0, C_DIM, "None yet. Night shift starts four."); y2 += row + 8; }
         for (int i = 0; i < ledger.agent_count; ++i, y2 += row) {
             int live = !strcmp(ledger.agents[i][1], "active");
             float ry = y2 + 1;
@@ -883,9 +946,9 @@ static void draw_ledger(void) {
         ui_fill(g, x2, y2, w2, 1, C_INK);
         y2 += 1;
         if (!ledger.refused_count) label(f_ui, x2, y2 + 6, w2, 0, C_DIM, "Nothing since boot.");
-        int fit = (int)((H - y2 - 60) / row), first = ledger.refused_count > fit ? ledger.refused_count - fit : 0;
+        int fit = (int)((H - y2 - DOCK_H - 8) / row), first = ledger.refused_count > fit ? ledger.refused_count - fit : 0;
         ui_clip_push(g, x2, y2, w2, H - y2);
-        for (int i = ledger.refused_count - 1; i >= first; --i, y2 += row) {
+        for (int i = ledger.refused_count - 1; i >= first && y2 < H - DOCK_H - row; --i, y2 += row) {
             const char *line = ledger.refused[i];
             while (*line == ' ') ++line;
             const char *deny = strstr(line, " DENY ");
@@ -898,22 +961,15 @@ static void draw_ledger(void) {
         ui_clip_pop(g);
     }
 
-    static const char *keys[] = { "Super", "Super Enter", "Super 1-9", "Super T", "Super Q" };
-    static const char *acts[] = { "launch", "terminal", "workspace", "tile or float", "close" };
-    float kx = x;
-    for (int i = 0; i < 5; ++i) {
-        label(f_bold, kx, H - 38, 200, 0, C_INK, keys[i]);
-        kx += ui_text_width(f_bold, keys[i]) + 8;
-        label(f_ui, kx, H - 38, 200, 0, C_DIM, acts[i]);
-        kx += ui_text_width(f_ui, acts[i]) + 28;
-    }
 }
 
 static void draw_background(void) {
+    spot_count = 0;
     if (d.wallpaper.handle) {
         ui_image(&d.g, d.wallpaper.handle, (float)d.wallpaper.width, (float)d.wallpaper.height,
                  (ui_rect){ 0, 0, (float)d.wallpaper.width, (float)d.wallpaper.height },
                  (ui_rect){ 0, BAR_H, (float)d.width, (float)(d.height - BAR_H) }, 0xffffffff);
+        if (!workspace_has_windows(d.ws)) draw_dock();
         return;
     }
     for (int i = 0; i < MAX_WINDOWS; ++i)
@@ -992,6 +1048,7 @@ static void draw_bar(void) {
         for (int i = 0; i < ws_count(); ++i)
             if (d.mouse_x >= ws_cell_x(i) && d.mouse_x < ws_cell_x(i) + 26) d.hover_bar = 2 + i;
         if (d.mouse_x >= ws_cell_x(ws_count()) && d.mouse_x < ws_cell_x(ws_count()) + 76) d.hover_bar = 20;
+        if (d.mouse_x >= ws_cell_x(ws_count()) + 80 && d.mouse_x < ws_cell_x(ws_count()) + 164) d.hover_bar = 23;
         if (d.power_x > 0 && d.mouse_x >= d.power_x) d.hover_bar = 21;
         if (d.mouse_x >= d.clock_x0 && d.mouse_x < d.clock_x1) d.hover_bar = 22;
     }
@@ -1009,6 +1066,11 @@ static void draw_bar(void) {
     if (d.hover_bar == 20) ui_fill(g, mode_x, 0, 76, full, C_HOVER);
     ui_text_box(g, f_ui, (ui_rect){ mode_x, 0, 76, full }, 1, C_DIM, d.tiling ? "Tiling" : "Floating");
 
+    float ax = mode_x + 80;
+    ui_fill(g, ax, 4, 84, full - 8, C_INK);
+    if (d.hover_bar == 23) ui_fill(g, ax, 4, 84, full - 8, 0xff3a403d);
+    ui_icon(g, i14, ICON_APPS, (ui_rect){ ax + 8, 0, 20, full }, 0xffffffff);
+    ui_text_box(g, f_bold, (ui_rect){ ax + 34, 0, 48, full }, 0, 0xffffffff, "Apps");
     time_t t = time(0);
     struct tm *tm = localtime(&t);
     char s[64];
@@ -1038,52 +1100,84 @@ static void draw_bar(void) {
     }
 }
 
-/* Visible window into the filtered palette list. */
-#define PAL_ROWS 9
+/* The launcher: everything as a tile, narrowed by typing. */
+#define PAL_COLS 6
+#define PAL_ROWS 5
+#define PAL_TW 124
+#define PAL_TH 88
+#define PAL_W (PAL_COLS * PAL_TW + 16)
+
+static void palette_origin(float *x, float *y) {
+    *x = floorf(((float)d.width - PAL_W) / 2);
+    *y = floorf((float)d.height * 0.11f);
+}
+
+/* Keeps the selection on screen; returns how many rows show. */
 static int palette_view(int m) {
     if (d.palette_sel >= m) d.palette_sel = m ? m - 1 : 0;
-    if (d.palette_sel < d.palette_top) d.palette_top = d.palette_sel;
-    if (d.palette_sel >= d.palette_top + PAL_ROWS) d.palette_top = d.palette_sel - PAL_ROWS + 1;
-    if (d.palette_top > m - PAL_ROWS) d.palette_top = m > PAL_ROWS ? m - PAL_ROWS : 0;
+    int rows = (m + PAL_COLS - 1) / PAL_COLS, row = d.palette_sel / PAL_COLS;
+    if (row < d.palette_top) d.palette_top = row;
+    if (row >= d.palette_top + PAL_ROWS) d.palette_top = row - PAL_ROWS + 1;
+    if (d.palette_top > rows - PAL_ROWS) d.palette_top = rows > PAL_ROWS ? rows - PAL_ROWS : 0;
     if (d.palette_top < 0) d.palette_top = 0;
-    return m > PAL_ROWS ? PAL_ROWS : m;
+    return rows > PAL_ROWS ? PAL_ROWS : rows ? rows : 1;
+}
+
+/* The entry under the pointer, or -1. */
+static int palette_at(int m) {
+    float x, y;
+    palette_origin(&x, &y);
+    int rows = palette_view(m);
+    float gx = (float)d.mouse_x - x - 8, gy = (float)d.mouse_y - y - 60;
+    if (gx < 0 || gy < 0 || gx >= PAL_COLS * PAL_TW || gy >= (float)(rows * PAL_TH)) return -1;
+    int at = (d.palette_top + (int)gy / PAL_TH) * PAL_COLS + (int)gx / PAL_TW;
+    return at < m ? at : -1;
+}
+
+static int palette_inside(int m) {
+    float x, y;
+    palette_origin(&x, &y);
+    int rows = palette_view(m);
+    return d.mouse_x >= x && d.mouse_x < x + PAL_W && d.mouse_y >= y && d.mouse_y < y + 68 + rows * PAL_TH + 44;
 }
 
 static void draw_palette(void) {
     if (!d.palette_open) return;
     ui_gfx *g = &d.g;
-    float pw = 640, x = floorf(((float)d.width - pw) / 2), y = floorf((float)d.height * 0.18f);
+    float x, y, pw = PAL_W;
+    palette_origin(&x, &y);
     entry all[48], shown[48];
     int n = palette_entries(all, 48), m = palette_filter(all, n, shown), rows = palette_view(m);
-    float list_h = (float)(m ? rows : 1) * 36, ph = 54 + list_h + 4;
+    float ph = 68 + (float)rows * PAL_TH + 44;
     ui_fill(g, x - 2, y - 2, pw + 4, ph + 4, C_INK);
     ui_fill(g, x, y, pw, ph, C_PAPER);
-    ui_text_box(g, f_big, (ui_rect){ x + 16, y, pw - 120, 52 }, 0, d.query[0] ? C_INK : C_DIM, d.query[0] ? d.query : "Program or command");
-    ui_fill(g, x + 16 + (d.query[0] ? ui_text_width(f_big, d.query) + 2 : -3), y + 14, 2, 25, C_INK);
-    char count[24];
-    snprintf(count, sizeof(count), "%d", m);
-    ui_text_box(g, f_mono, (ui_rect){ x + pw - 90, y, 74, 52 }, 2, C_DIM, count);
+    ui_text_box(g, f_big, (ui_rect){ x + 20, y, pw - 40, 52 }, 0, d.query[0] ? C_INK : C_DIM,
+                d.query[0] ? d.query : "Click an app, or type its name");
+    ui_fill(g, x + 20 + (d.query[0] ? ui_text_width(f_big, d.query) + 2 : -5), y + 14, 2, 25, C_INK);
     ui_fill(g, x, y + 52, pw, 1, C_INK);
-    for (int i = 0; i < rows; ++i) {
-        int ei = d.palette_top + i, sel = ei == d.palette_sel;
-        float ry = y + 54 + (float)i * 36;
-        if (sel) ui_fill(g, x, ry, pw, 36, C_INK);
-        uint32_t ink = sel ? 0xffffffff : C_INK, dim = sel ? 0xffc3c8c2 : C_DIM;
-        ui_icon(g, i16, shown[ei].icon, (ui_rect){ x + 10, ry, 32, 36 }, ink);
-        ui_text_box(g, f_ui, (ui_rect){ x + 50, ry, pw - 260, 36 }, 0, ink, shown[ei].label);
-        if (shown[ei].kind == E_APP) {
-            /* What it will be given if you start it. */
-            mode_string(g, x + pw - 16 - AUTHORITIES * 9, ry, 36, apps[shown[ei].arg].grants, ink, sel ? 0xff69706d : C_RULE);
-        } else ui_text_box(g, f_mono, (ui_rect){ x + pw - 216, ry, 200, 36 }, 2, dim, shown[ei].hint);
+    for (int i = d.palette_top * PAL_COLS; i < m && i < (d.palette_top + rows) * PAL_COLS; ++i) {
+        int k = i - d.palette_top * PAL_COLS, sel = i == d.palette_sel;
+        float tx = x + 8 + (float)(k % PAL_COLS * PAL_TW), ty = y + 60 + (float)(k / PAL_COLS * PAL_TH);
+        if (sel) ui_fill(g, tx + 2, ty + 2, PAL_TW - 4, PAL_TH - 4, C_INK);
+        uint32_t ink = sel ? 0xffffffff : C_INK;
+        ui_icon(g, i32, shown[i].icon, (ui_rect){ tx, ty + 8, PAL_TW, 42 }, ink);
+        ui_text_box(g, f_small, (ui_rect){ tx, ty + 54, PAL_TW, 24 }, 1, ink, shown[i].label);
     }
     if (!m) {
         char none[96];
         snprintf(none, sizeof(none), "Nothing matches \"%s\".", d.query);
-        ui_text_box(g, f_ui, (ui_rect){ x + 16, y + 54, pw - 32, 36 }, 0, C_DIM, none);
+        ui_text_box(g, f_ui, (ui_rect){ x + 20, y + 80, pw - 40, 36 }, 0, C_DIM, none);
     }
-    if (m > rows) {
-        float th = list_h * (float)rows / (float)m;
-        ui_fill(g, x + pw - 4, y + 54 + (list_h - th) * (float)d.palette_top / (float)(m - rows), 4, th, C_DIM);
+    /* What the chosen one is, and what it will be given if you start it. */
+    float fy = y + ph - 40;
+    ui_fill(g, x, fy - 4, pw, 1, C_RULE);
+    if (m && shown[d.palette_sel].kind == E_APP) {
+        const desk_app *a = &apps[shown[d.palette_sel].arg];
+        ui_text_box(g, f_ui, (ui_rect){ x + 20, fy, pw - 250, 36 }, 0, C_DIM, a->description);
+        ui_text_box(g, f_small, (ui_rect){ x + pw - 230, fy, 110, 36 }, 2, C_DIM, "will hold");
+        mode_string(g, x + pw - 16 - AUTHORITIES * 9, fy, 36, a->grants, C_INK, C_RULE);
+    } else if (m) {
+        ui_text_box(g, f_mono, (ui_rect){ x + 20, fy, pw - 40, 36 }, 0, C_DIM, shown[d.palette_sel].hint);
     }
 }
 
@@ -1105,11 +1199,11 @@ static float wrapped(float x, float y, int columns, uint32_t ink, const char *s)
 static void draw_ask(void) {
     if (!ask.open) return;
     ui_gfx *g = &d.g;
-    float w = 760, x = floorf(((float)d.width - w) / 2), y = BAR_H + 60, in = x + 24, iw = w - 48;
+    float w = 560, x = floorf(((float)d.width - w) * 0.45f), in = x + 24, iw = w - 48;
     int columns = (int)(iw / ui_text_width(f_mono, "0"));
     int now_lines = ask.now[0] ? ((int)strlen(ask.now) - 1) / (columns - 12) + 1 : 1;
     int ask_lines = ((int)strlen(ask.grant) - 1) / (columns - 12) + 1;
-    float h = 250 + (float)(now_lines + ask_lines) * 20;
+    float h = 250 + (float)(now_lines + ask_lines) * 20, y = (float)d.height - h - 16;
     ui_fill(g, x - 3, y - 3, w + 6, h + 6, C_INK);
     ui_fill(g, x, y, w, h, C_PAPER);
     char s[320];
@@ -1133,7 +1227,7 @@ static void draw_ask(void) {
     ui_text_box(g, f_bold, ask.allow, 1, over_a ? 0xffffffff : C_INK, "Allow");
     ui_fill(g, ask.refuse.x, ask.refuse.y, 120, 34, over_r ? C_REFUSED : C_INK);
     ui_text_box(g, f_bold, ask.refuse, 1, 0xffffffff, "Refuse");
-    ui_text_box(g, f_small, (ui_rect){ in, ask.allow.y, 380, 34 }, 0, C_DIM, "Allowing adds this line and nothing else.");
+    ui_text_box(g, f_small, (ui_rect){ in, ask.allow.y - 34, iw, 28 }, 0, C_DIM, "Allowing adds this line and nothing else.");
 }
 
 /* Returns 1 when the question took the click. Clicks in the first half second
@@ -1224,16 +1318,11 @@ static void press(void) {
         return;
     }
     if (d.palette_open) {
-        float W = (float)d.width, H = (float)d.height;
-        float pw = 640, x = floorf((W - pw) / 2), y = floorf(H * 0.18f);
         entry all[48], shown[48];
         int m = palette_filter(all, palette_entries(all, 48), shown);
-        int rows = palette_view(m);
-        if (d.mouse_x >= x && d.mouse_x < x + pw && d.mouse_y >= y + 54 && d.mouse_y < y + 54 + rows * 36) {
-            run_entry(&shown[d.palette_top + (int)((d.mouse_y - (y + 54)) / 36)]);
-            return;
-        }
-        d.palette_open = 0;
+        int at = palette_at(m);
+        if (at >= 0) run_entry(&shown[at]);
+        else if (!palette_inside(m)) d.palette_open = 0;
         d.dirty = 1;
         return;
     }
@@ -1247,10 +1336,20 @@ static void press(void) {
             d.tiling = !d.tiling;
             relayout();
         }
+        if (d.mouse_x >= ws_cell_x(ws_count()) + 80 && d.mouse_x < ws_cell_x(ws_count()) + 164) open_palette();
         return;
     }
     int hit;
     int index = window_at(d.mouse_x, d.mouse_y, &hit);
+    if (index < 0)
+        for (int i = 0; i < spot_count; ++i) {
+            if (!mouse_in(spot[i].r)) continue;
+            if (spot[i].kind == SPOT_APP) launch(spot[i].app);
+            else if (spot[i].kind == SPOT_ALL) open_palette();
+            else d.welcomed = 1;
+            d.dirty = 1;
+            return;
+        }
     if (index >= 0) {
         managed *w = &d.windows[index];
         focus(index);
@@ -1316,13 +1415,10 @@ static void release(void) {
 
 static void motion(void) {
     if (d.palette_open) {
-        float W = (float)d.width, H = (float)d.height;
-        float x = floorf((W - 640) / 2), y = floorf(H * 0.18f);
         entry all[48], shown[48];
         int m = palette_filter(all, palette_entries(all, 48), shown);
-        int rows = palette_view(m);
-        if (d.mouse_x >= x && d.mouse_x < x + 640 && d.mouse_y >= y + 54 && d.mouse_y < y + 54 + rows * 36)
-            d.palette_sel = d.palette_top + (int)((d.mouse_y - (y + 54)) / 36);
+        int at = palette_at(m);
+        if (at >= 0) d.palette_sel = at;
         return;
     }
     if (d.drag_kind && d.drag_window >= 0) {
@@ -1406,8 +1502,10 @@ static void key(const emuru_input_event *e) {
         int m = palette_filter(all, palette_entries(all, 48), shown);
         if (code == EMURU_KEY_ESC) d.palette_open = 0;
         else if (desk_query_edit(d.query, sizeof(d.query), code, e->modifiers)) d.palette_sel = 0;
-        else if (code == EMURU_KEY_DOWN || code == EMURU_KEY_TAB) { if (m) d.palette_sel = (d.palette_sel + 1) % m; }
-        else if (code == EMURU_KEY_UP) { if (m) d.palette_sel = (d.palette_sel + m - 1) % m; }
+        else if (code == EMURU_KEY_RIGHT || code == EMURU_KEY_TAB) { if (m) d.palette_sel = (d.palette_sel + 1) % m; }
+        else if (code == EMURU_KEY_LEFT) { if (m) d.palette_sel = (d.palette_sel + m - 1) % m; }
+        else if (code == EMURU_KEY_DOWN) { if (d.palette_sel + PAL_COLS < m) d.palette_sel += PAL_COLS; }
+        else if (code == EMURU_KEY_UP) { if (d.palette_sel >= PAL_COLS) d.palette_sel -= PAL_COLS; }
         else if (code == EMURU_KEY_ENTER || code == EMURU_KEY_KPENTER) { if (m) run_entry(&shown[d.palette_sel]); }
         else {
             uint32_t text = emuru_key_text(code, e->modifiers);
@@ -1463,7 +1561,7 @@ static void wheel(int delta) {
     if (d.palette_open) {
         entry all[48], shown[48];
         int m = palette_filter(all, palette_entries(all, 48), shown);
-        d.palette_sel += delta > 0 ? -1 : 1;
+        d.palette_sel += delta > 0 ? -PAL_COLS : PAL_COLS;
         if (d.palette_sel < 0) d.palette_sel = 0;
         if (d.palette_sel >= m) d.palette_sel = m ? m - 1 : 0;
         return;
@@ -1504,6 +1602,7 @@ int main(int argc, char **argv) {
     f_clock = ui_font_get("mono", 64);
     i14 = ui_font_get("icons", 16);
     i16 = ui_font_get("icons", 20);
+    i32 = ui_font_get("icons", 32);
     app_count = desk_apps_load(apps, DESK_MAX_APPS);
     desk_settings_load(&d.settings, LEDGER_WIDGETS);
     d.cursor_dark = -1;

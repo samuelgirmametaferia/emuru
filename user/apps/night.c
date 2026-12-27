@@ -125,19 +125,17 @@ static void header(ui_app *app, ui_gfx *g, float w) {
 }
 
 /* The most recent thing that wants a person's eyes. */
-static float banner(ui_app *app, ui_gfx *g, float y, float w) {
+static float banner(ui_gfx *g, float y, float w) {
     for (int i = 0; i < NIGHT_AGENTS; ++i) {
         night_agent *a = &shift.agent[i];
         if (!a->ask[0]) continue;
         char s[256], line[160];
         ui_fill(g, 0, y, w, 56, K.text);
         shorten(a->ask, line, sizeof(line));
-        snprintf(s, sizeof(s), "%s asks for one more line:  %s", a->name, line);
-        text(g, K.bold, 16, y + 9, w - 290, 0, K.accent_text, s);
-        snprintf(s, sizeof(s), "its reason: %s", a->reason);
-        text(g, K.small, 16, y + 31, w - 290, 0, K.accent_text, s);
-        if (kit_button(app, g, 20, (ui_rect){ w - 256, y + 11, 114, 34 }, "Allow", KIT_BUTTON)) night_answer(&shift, i, 1);
-        if (kit_button(app, g, 21, (ui_rect){ w - 130, y + 11, 114, 34 }, "Refuse", KIT_BUTTON)) night_answer(&shift, i, 0);
+        snprintf(s, sizeof(s), "The %s asks for one more line:  %s", a->name, line);
+        text(g, K.bold, 16, y + 9, w - 32, 0, K.accent_text, s);
+        snprintf(s, sizeof(s), "Only you can answer, in the desktop's own box below. Its reason: %s.", a->reason);
+        text(g, K.small, 16, y + 31, w - 32, 0, K.accent_text, s);
         return y + 56;
     }
     if (shift.revoked_at_us && emuru_time_us() - shift.revoked_at_us < 12000000 &&
@@ -276,13 +274,16 @@ static float grants(ui_gfx *g, ui_rect r) {
 
 static void timeline(ui_gfx *g, ui_rect r) {
     float y = title(g, r.x, r.y, r.w, "Timeline", "newest first");
-    char s[24], line[128];
+    char s[48], line[128];
     for (unsigned n = 0; n < shift.events && n < NIGHT_EVENTS && y + 34 <= r.y + r.h; ++n, y += 36) {
         const night_event *e = &shift.event[(shift.events - 1 - n) % NIGHT_EVENTS];
         uint32_t color = e->kind == NIGHT_BAD ? RED : K.text;
         if (e->kind == NIGHT_BAD) ui_fill(g, r.x, y + 2, 3, 30, RED);
         unsigned seconds = (unsigned)(e->at_us / 1000000);
-        snprintf(s, sizeof(s), "%u:%02u  %s", seconds / 60, seconds % 60, e->who < 0 ? "outside" : shift.agent[e->who].name);
+        /* Refusals are the kernel's words, not the agent's. */
+        const char *who = e->who < 0 ? "outside" : shift.agent[e->who].name;
+        if (!strncmp(e->text, "KERNEL", 6)) snprintf(s, sizeof(s), "%u:%02u  kernel, to the %s", seconds / 60, seconds % 60, who);
+        else snprintf(s, sizeof(s), "%u:%02u  %s", seconds / 60, seconds % 60, who);
         text(g, K.small, r.x + 8, y, r.w - 8, 0, K.dim, s);
         shorten(e->text, line, sizeof(line));
         text(g, e->kind == NIGHT_BAD ? K.bold : K.body, r.x + 8, y + 15, r.w - 8, 0, color, line);
@@ -295,7 +296,7 @@ static void draw(ui_app *app, ui_gfx *g) {
     ui_fill(g, 0, 0, w, h, K.bg);
     if (!shift.started) { welcome(app, g, w, h); return; }
     header(app, g, w);
-    float y = banner(app, g, 64, w) + 12;
+    float y = banner(g, 64, w) + 12;
     float left = w > 1040 ? 292 : 240, right = w > 1040 ? 368 : 0, gap = 14;
     float x = 12, ch = 68;
     for (int i = 0; i < NIGHT_AGENTS; ++i) card(app, g, i, (ui_rect){ x, y + i * (ch + 8), left, ch });
