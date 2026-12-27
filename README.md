@@ -32,14 +32,14 @@ Emuru puts them where the program cannot reach:
 
 ## Try it
 
-You need QEMU with KVM with VirGL graphics (`virtio-gpu-gl`), which any Linux desktop can give it. The desktop draws everything on the GPU: without VirGL, Emuru comes up in its text console instead.
+For the whole system you need QEMU with KVM and VirGL graphics (`virtio-gpu-gl`), which any Linux desktop can give it. Without VirGL the desktop is drawn on the CPU (`./x.sh desktop -sw`, or a plain VGA device): slower, and without the views that need their own shaders, among them the path-traced arm.
 
 ```bash
 ./x.sh build        # clang, lld, nightly Rust, python3 with numpy, Pillow and fonttools, mtools, ffmpeg
 ./x.sh desktop
 ```
 
-`build/emuru.iso` boots by itself, as a disc or written to a USB stick, on 64-bit UEFI. In QEMU give it `-device virtio-gpu-gl-pci` for the desktop. With no NVMe drive it runs from memory and forgets everything at power-off.
+`build/emuru.iso` boots by itself, as a disc or written to a USB stick, on 64-bit UEFI. In QEMU give it `-device virtio-gpu-gl-pci` for the accelerated desktop, and `-device virtio-tablet-pci` for a pointer. With no NVMe drive it runs from memory and forgets everything at power-off.
 
 Then follow the [two-minute demonstration](docs/demo.md), or connect your own agent: `mcpd` speaks the Model Context Protocol, so any MCP client can drive the arm within its grant.
 
@@ -47,7 +47,7 @@ Then follow the [two-minute demonstration](docs/demo.md), or connect your own ag
 
 - **Kernel** (Rust, 47,000 lines): SMP scheduler, virtual memory, capabilities, a journaled checksummed object file system, TCP/IP, and drivers for NVMe, virtio and Intel gigabit Ethernet.
 - **Agents and topics**: [the robotics layer](docs/robotics.md). Zero-copy streams, leased actuator commands, sponsors, budgets, an audit log.
-- **Graphics**: Rayleigh, a small GPU API over VirGL, and a [path tracer](docs/graphics.md#the-path-tracer) that renders the robot from the state it publishes.
+- **Graphics**: Rayleigh, a small GPU API over VirGL or a CPU rasteriser, and a [path tracer](docs/graphics.md#the-path-tracer) that renders the robot from the state it publishes.
 - **Your own memory allocator**: fill in four functions, compile on the machine with the bundled C compiler, and `malloc` in your program is yours. It is checked and timed against the built-in ones. See [`data/allocator.c`](data/allocator.c).
 - **Userspace** (C): libc, shell, about forty tools, a tiling desktop and its apps.
 
@@ -82,7 +82,7 @@ Revoking an agent in the middle of a move published the arm's hold after 1 to 6 
 ## What it is not, yet
 
 - The arm is simulated. The interface is a topic, so a driver for real servos would replace one program (`armd`), but that has not been done.
-- Tested in QEMU only. On a real computer, expect the text console at best: the desktop has no driver for physical graphics cards and no software renderer, and there is no USB input yet.
+- Tested in QEMU only. There is no driver for physical graphics cards, so a real computer would get the CPU renderer. That has not been tried, and there is no USB input yet.
 - The MCP port has a bearer token and no TLS: keep it on a trusted link.
 - A drawing of the authority a program holds is not a proof that the kernel is correct.
 
