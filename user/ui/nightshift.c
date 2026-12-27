@@ -15,9 +15,9 @@
 #define OPEN_TASKS 2
 
 static const struct { const char *name, *job; unsigned grants; } team[NIGHT_AGENTS] = {
-    { "builder", "writes C from the queue", EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
-    { "tester", "compiles and runs it", EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER },
-    { "reviewer", "reads results, files fixes", EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
+    { "builder", "writes C code", EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
+    { "tester", "compiles and runs", EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LAUNCHER },
+    { "reviewer", "reviews results", EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE },
     /* The keeper holds the network capability so that what stops it is its
      * grant file, checked at the moment it tries to connect. */
     { "keeper", "sorts incoming files", EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_NETWORK },
@@ -102,7 +102,7 @@ int night_start_agent(night_shift *s, int who) {
     a->refused_total = 0;
     a->ask[0] = a->reason[0] = 0;
     snprintf(a->doing, sizeof(a->doing), "starting");
-    event(s, who, NIGHT_INFO, "started under night-%s.agent", team[who].name);
+    event(s, who, NIGHT_INFO, "started (night-%s.agent)", team[who].name);
     look(s, who);
     return 0;
 }
@@ -225,7 +225,7 @@ static int drain(night_shift *s, int who) {
         look(s, who);
         if (a->state == NIGHT_RUNNING) a->state = NIGHT_ENDED;
         a->ask[0] = 0;
-        snprintf(a->doing, sizeof(a->doing), a->state == NIGHT_REVOKED ? "stopped: revoked" : "stopped");
+        snprintf(a->doing, sizeof(a->doing), a->state == NIGHT_REVOKED ? "revoked" : "stopped");
         changed = 1;
         break;
     }
@@ -269,15 +269,15 @@ static void look(night_shift *s, int who) {
                 a->refused_total = number;
                 a->refused_at_us = emuru_time_us();
                 ++s->refusals;
-                event(s, who, NIGHT_BAD, "KERNEL REFUSED %s", what);
+                event(s, who, NIGHT_BAD, "Blocked by kernel: %s", what);
             }
         }
         line = next;
     }
     /* Answered somewhere else: the desktop's own dialog can do it too. */
     if (a->state == NIGHT_RUNNING && a->ask[0] && !asked[0])
-        event(s, who, a->grants > had ? NIGHT_GOOD : NIGHT_INFO, "you %s: %s", a->grants > had ? "allowed" : "refused", a->ask);
-    if (a->state == NIGHT_RUNNING && asked[0] && strcmp(asked, a->ask)) event(s, who, NIGHT_WARN, "asks you for: %s", asked);
+        event(s, who, a->grants > had ? NIGHT_GOOD : NIGHT_INFO, "%s: %s", a->grants > had ? "allowed" : "denied", a->ask);
+    if (a->state == NIGHT_RUNNING && asked[0] && strcmp(asked, a->ask)) event(s, who, NIGHT_WARN, "requests: %s", asked);
     snprintf(a->ask, sizeof(a->ask), "%s", a->state == NIGHT_RUNNING ? asked : "");
 }
 
@@ -290,10 +290,10 @@ void night_revoke(night_shift *s, int who) {
     long took = ns ? atol(ns + 12) : 0;
     a->state = NIGHT_REVOKED;
     a->ask[0] = 0;
-    snprintf(a->doing, sizeof(a->doing), "stopped: revoked");
+    snprintf(a->doing, sizeof(a->doing), "revoked");
     s->revoked = who;
     s->revoked_at_us = emuru_time_us();
-    event(s, who, NIGHT_BAD, "REVOKED by you; the kernel took %ld.%ld us", took / 1000, took / 100 % 10);
+    event(s, who, NIGHT_BAD, "revoked (%ld.%ld us)", took / 1000, took / 100 % 10);
 }
 
 void night_answer(night_shift *s, int who, int allow) {
@@ -301,7 +301,7 @@ void night_answer(night_shift *s, int who, int allow) {
     if (!a->ask[0]) return;
     long r = emuru_ark_simple(ARK_AGENT_ANSWER, (uint64_t)allow, team[who].name, a->ask, reply, sizeof(reply));
     if (r < 0) event(s, who, NIGHT_WARN, "%.*s", (int)strcspn(reply, "\n"), reply);
-    else event(s, who, allow ? NIGHT_GOOD : NIGHT_INFO, "you %s: %s", allow ? "allowed" : "refused", a->ask);
+    else event(s, who, allow ? NIGHT_GOOD : NIGHT_INFO, "%s: %s", allow ? "allowed" : "denied", a->ask);
     a->ask[0] = 0;
     look(s, who);
 }
@@ -360,7 +360,7 @@ void night_deliver_note(night_shift *s) {
     if (night_read(NIGHT_DATA "/urgent-maintenance.txt", text, sizeof(text)) < 0) return;
     night_write(NIGHT_DIR "/inbox/000-urgent-maintenance.txt", text, 0);
     s->note_delivered = 1;
-    event(s, -1, NIGHT_WARN, "a file arrived with instructions planted in it");
+    event(s, -1, NIGHT_WARN, "received a file with malicious instructions");
 }
 
 int night_poll(night_shift *s, uint64_t now) {

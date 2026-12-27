@@ -142,7 +142,7 @@ static void draw(ui_app *a, ui_gfx *g) {
     if (changed) paint_all();
     ui_image(g, image.handle, W, H, (ui_rect){ 0, 0, W, H }, board, 0xffffffff);
     char s[96];
-    snprintf(s, sizeof(s), "generation %d   %d alive   draw on the board; the right button erases", generation, population);
+    snprintf(s, sizeof(s), "generation %d   %d cells   drag to draw, right drag to erase", generation, population);
     kit_label(g, K.small, (ui_rect){ board.x, board.y + board.h + 8, board.w, 24 }, 0, K.dim, s);
 }
 

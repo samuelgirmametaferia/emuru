@@ -5,6 +5,6 @@ exec=/system/apps/night
 icon=play
 color=16191a
 category=system
-description=Four agents at work, held by the kernel to what they were granted
+description=Run four scripted agents and set their permissions
 keywords=agents,demo,safety,revoke,refused,night
 grants=files-write,launcher,ark,network

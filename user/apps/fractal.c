@@ -80,11 +80,11 @@ static void visit(double x, double y, double s, int d) {
 static void draw(ui_app *a, ui_gfx *g) {
     ui_fill(g, 0, 0, (float)a->width, (float)a->height, K.bg);
     float bx = KIT_PAD;
-    if (kit_button(a, g, 1, (ui_rect){ bx, 10, 84, KIT_ROW }, "Whole", KIT_PRIMARY)) visit(-0.6, 0, 3.4, 0);
+    if (kit_button(a, g, 1, (ui_rect){ bx, 10, 84, KIT_ROW }, "Reset", KIT_PRIMARY)) visit(-0.6, 0, 3.4, 0);
     if (kit_button(a, g, 2, (ui_rect){ bx + 92, 10, 108, KIT_ROW }, "Seahorses", KIT_BUTTON)) visit(-0.7453, 0.1127, 0.012, 8);
     if (kit_button(a, g, 3, (ui_rect){ bx + 208, 10, 88, KIT_ROW }, "Spiral", KIT_BUTTON)) visit(-0.761574, -0.0847596, 0.004, 9);
     if (kit_button(a, g, 4, (ui_rect){ bx + 304, 10, 92, KIT_ROW }, "Elephants", KIT_BUTTON)) visit(0.2825, 0.0100, 0.03, 7);
-    if (kit_button_ex(a, g, 5, (ui_rect){ bx + 404, 10, 88, KIT_ROW }, "Back out", 0, KIT_BUTTON, depth > 0, 0))
+    if (kit_button_ex(a, g, 5, (ui_rect){ bx + 404, 10, 88, KIT_ROW }, "Zoom out", 0, KIT_BUTTON, depth > 0, 0))
         visit(mid_x, mid_y, span * 3, depth - 1);
 
     float scale = kit_minf(((float)a->width - 2 * KIT_PAD) / W, ((float)a->height - 92) / H);
@@ -97,7 +97,7 @@ static void draw(ui_app *a, ui_gfx *g) {
     }
     ui_image(g, image.handle, W, H, (ui_rect){ 0, 0, W, H }, view, 0xffffffff);
     char s[128];
-    snprintf(s, sizeof(s), "zoom %.0fx   %s   click to fly in, right click to back out",
+    snprintf(s, sizeof(s), "zoom %.0fx   %s   click to zoom in, right click to zoom out",
              3.4 / span, block ? "drawing" : "done");
     kit_label(g, K.small, (ui_rect){ view.x, view.y + view.h + 8, view.w, 24 }, 0, K.dim, s);
 }

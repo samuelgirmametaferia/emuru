@@ -5,6 +5,6 @@ exec=/system/apps/fractal
 icon=palette
 color=7b5cd6
 category=graphics
-description=Click to fly into the Mandelbrot set
+description=Mandelbrot set viewer
 keywords=mandelbrot,maths,art,zoom
 grants=

@@ -25,9 +25,9 @@ static void answer(int allow) {
 
 static void grants(int who) {
     const night_agent *a = &shift.agent[who];
-    printf("-- %s holds --\n", a->name);
+    printf("-- %s permissions --\n", a->name);
     for (int i = 0; i < a->grants; ++i) printf("  %-52s used %u\n", a->grant[i].text, a->grant[i].used);
-    for (int i = 0; i < a->refusals; ++i) printf("  " CU_RED "refused: %s" CU_RESET "\n", a->refused[i]);
+    for (int i = 0; i < a->refusals; ++i) printf("  " CU_RED "blocked: %s" CU_RESET "\n", a->refused[i]);
 }
 
 int main(int argc, char **argv) {
@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
             revoke_at = at ? strtoul(at + 1, 0, 10) : 20;
         } else seconds = strtoul(argv[i], 0, 10);
     }
-    printf("Night shift: four scripted agents, each held by the kernel to its grant file.\n");
+    printf("Night Shift: four scripted agents, each limited by its grant file.\n");
     if (night_start(&shift)) { cu_error("nightshift", "%s", shift.error); return 1; }
     if (revoke_name) revoke = who_is(revoke_name, revoke_length);
     if (note) shift.note_at_us = shift.started_us + (uint64_t)note * 1000000;
@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
         emuru_sleep_us(100000);
     }
     for (int i = 0; i < NIGHT_AGENTS; ++i) grants(i);
-    printf("shipped %u (fixed %u, failed %u), filed %u, refused by the kernel %u\n", shift.shipped, shift.fixed,
+    printf("completed %u (fixed %u, failed %u), filed %u, blocked by kernel %u\n", shift.shipped, shift.fixed,
            shift.failed, shift.filed, shift.refusals);
     night_stop(&shift);
     return 0;

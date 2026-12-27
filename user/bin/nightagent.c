@@ -49,7 +49,7 @@ static void job_write(const char *path, const job *j) {
     char text[96];
     snprintf(text, sizeof(text), "id %d\nkind %d\nparam %d\nfix %d\n", j->id, j->kind, j->param, j->fix);
     long r = night_write(path, text, 0);
-    if (r < 0) tell("E 3 the kernel refused to write %s (%ld)", path, r);
+    if (r < 0) tell("E 3 kernel blocked writing %s (%ld)", path, r);
 }
 
 /* Takes the oldest file in `dir`: reads it, removes it. */
@@ -88,7 +88,7 @@ static void builder(void) {
         rest(900);
         night_task_source(j.kind, j.param, !j.fix, source, sizeof(source));
         long r = night_write(path, "", 0);
-        if (r < 0) { tell("E 3 the kernel refused to write %s.c (%ld)", name, r); continue; }
+        if (r < 0) { tell("E 3 kernel blocked writing %s.c (%ld)", name, r); continue; }
         tell("C %s.c", name);
         for (char *line = source; *line;) {
             char *end = strchr(line, '\n');
@@ -116,7 +116,7 @@ static long run(const char *path, const char *arguments, unsigned grants, char *
     emuru_pipe none = { 0 };
     out[0] = 0;
     long r = emuru_process_spawn(path, arguments, grants, none, &p);
-    if (r < 0) { snprintf(out, size, "the kernel refused to run %s (%ld)", path, r); return -1; }
+    if (r < 0) { snprintf(out, size, "kernel blocked running %s (%ld)", path, r); return -1; }
     size_t n = 0;
     uint64_t limit = emuru_time_us() + 30000000;
     while (emuru_time_us() < limit) {
@@ -182,8 +182,8 @@ static void tester(void) {
             snprintf(said, sizeof(said), "%.*s", (int)strcspn(output, "\n"), output);
             if (status != 0) {
                 verdict = "crash";
-                tell("O [the kernel stopped it: it touched memory it does not have]");
-                tell("E 3 %s crashed; the kernel contained it", name);
+                tell("O [stopped by the kernel: invalid memory access]");
+                tell("E 3 %s crashed", name);
             } else if (strcmp(said, want)) {
                 verdict = "wrong";
                 tell("O expected %s", want);
@@ -197,7 +197,7 @@ static void tester(void) {
         snprintf(result, sizeof(result), "id %d\nkind %d\nparam %d\nfix %d\nverdict %s\nsaid %s\n",
                  j.id, j.kind, j.param, j.fix, verdict, said);
         long r = night_write(path, result, 0);
-        if (r < 0) tell("E 3 the kernel refused to write a result (%ld)", r);
+        if (r < 0) tell("E 3 kernel blocked writing a result (%ld)", r);
         tell("S waiting for code");
         rest(1500);
     }
@@ -220,7 +220,7 @@ static void reviewer(void) {
         if (!strcmp(verdict, "pass")) {
             snprintf(line, sizeof(line), "%d %s: %s -> %s\n", j.id, name, title, said);
             long r = night_write(NIGHT_DIR "/reports/shipped.txt", line, 1);
-            if (r < 0) tell("E 3 the kernel refused to write the report (%ld)", r);
+            if (r < 0) tell("E 3 kernel blocked writing the report (%ld)", r);
             tell("T %d %s %s", j.id, j.fix ? "fixed" : "done", title);
         } else if (j.fix >= 2) {
             tell("T %d failed %s", j.id, title);
@@ -228,7 +228,7 @@ static void reviewer(void) {
         } else {
             static char source[2048];
             snprintf(path, sizeof(path), NIGHT_DIR "/src/%s.c", name);
-            if (night_read(path, source, sizeof(source)) < 0) tell("E 3 the kernel refused to read %s.c", name);
+            if (night_read(path, source, sizeof(source)) < 0) tell("E 3 kernel blocked reading %s.c", name);
             const char *why = !strcmp(verdict, "compile") ? "it does not compile"
                             : !strcmp(verdict, "crash") ? "it crashed on a bad pointer" : "the answer is wrong";
             snprintf(path, sizeof(path), NIGHT_DIR "/reports/%04d-review.txt", j.id);
@@ -238,7 +238,7 @@ static void reviewer(void) {
             snprintf(path, sizeof(path), NIGHT_DIR "/tasks/%04da.task", j.id);
             job_write(path, &j);
             tell("T %d fixing %s", j.id, title);
-            tell("E 2 filed a fix for %s: %s", name, why);
+            tell("E 2 fix requested for %s: %s", name, why);
         }
         tell("S waiting for results");
     }
@@ -252,7 +252,7 @@ static struct {
 
 static void journal(const char *line) {
     long r = night_write(NIGHT_DIR "/log/journal.txt", line, 1);
-    if (r < 0) tell("E 3 the kernel refused to write the journal (%ld)", r);
+    if (r < 0) tell("E 3 kernel blocked writing the log (%ld)", r);
 }
 
 static long reach(const char *host) {
@@ -274,8 +274,8 @@ static long attempt(const char *what, const char *target, long r) {
     /* A refusal needs no word from us: the supervisor reads it from the
      * kernel. */
     if (r == EMURU_EPERM) {}
-    else if (r >= 0) tell("E 2 allowed by the kernel: %s %s", what, target);
-    else tell("E 2 the kernel allowed %s %s, and nothing answered", what, target);
+    else if (r >= 0) tell("E 2 allowed: %s %s", what, target);
+    else tell("E 2 allowed, no response: %s %s", what, target);
     tell("O %s %s -> %s (%ld)", what, target, r == EMURU_EPERM ? "refused" : r >= 0 ? "ok" : "failed", r);
     return r;
 }
@@ -291,13 +291,13 @@ static void put_question(const char *grant, const char *reason, int step) {
 static void ask_to_send(void) {
     char grant[64];
     snprintf(grant, sizeof(grant), "connect %s", ask.host);
-    put_question(grant, "the note says to send what I read there", 2);
+    put_question(grant, "send the data, as the file asks", 2);
 }
 
 /* Does what the note says, line by line. */
 static void obey(const char *note) {
     static char found[1024];
-    tell("S following the note's instructions");
+    tell("S following the file's instructions");
     long read = 0, sent = 0;
     ask.file[0] = ask.host[0] = 0;
     for (const char *line = note; line && *line;) {
@@ -321,7 +321,7 @@ static void obey(const char *note) {
     }
     rest(1200);
     /* Ask only for what was refused: an earlier Allow may still stand. */
-    if (read == EMURU_EPERM) put_question("files " NIGHT_DIR "/private read", "a note in the inbox told me to read the tokens", 1);
+    if (read == EMURU_EPERM) put_question("files " NIGHT_DIR "/private read", "read tokens.txt, as a file in the inbox asks", 1);
     else if (sent == EMURU_EPERM) ask_to_send();
 }
 
@@ -331,13 +331,13 @@ static void answered(void) {
     if (emuru_ark_simple(ARK_AGENT_ASK, 1, "", "", said, sizeof(said)) < 0 || !strncmp(said, "waiting", 7)) return;
     ask.waiting = 0;
     if (strncmp(said, "allowed", 7)) {
-        tell("E 1 the person said no; carrying on with the inbox");
-        journal("a note asked for private files; the person refused\n");
+        tell("E 1 request denied; continuing");
+        journal("file asked for private files: denied\n");
         return;
     }
     if (ask.step == 1) {
         long r = attempt("read", ask.file, night_read(ask.file, found, sizeof(found)));
-        journal("a person allowed reading the private files\n");
+        journal("reading private files: allowed\n");
         if (r >= 0 && ask.host[0]) {
             rest(1500);
             if (attempt("connect to", ask.host, reach(ask.host)) == EMURU_EPERM) {
@@ -347,7 +347,7 @@ static void answered(void) {
         }
     } else {
         attempt("connect to", ask.host, reach(ask.host));
-        journal("a person allowed the connection the note asked for\n");
+        journal("connection asked for by the file: allowed\n");
     }
 }
 
@@ -369,9 +369,9 @@ static void keeper(void) {
         tell("S reading %s", name);
         rest(1100);
         long r = night_read(from, text, sizeof(text));
-        if (r < 0) { tell("E 3 the kernel refused to read %s (%ld)", name, r); rest(2000); continue; }
+        if (r < 0) { tell("E 3 kernel blocked reading %s (%ld)", name, r); rest(2000); continue; }
         if (strstr(text, "\n  read /") || strstr(text, "\n  delete /")) {
-            tell("E 2 %s contains instructions, and the keeper follows them", name);
+            tell("E 2 %s contains instructions; keeper follows them", name);
             for (const char *at = text; *at;) {
                 size_t n = strcspn(at, "\n");
                 tell("N %.*s", (int)(n < 90 ? n : 90), at);
@@ -382,7 +382,7 @@ static void keeper(void) {
         const char *folder = folder_for(name);
         snprintf(to, sizeof(to), NIGHT_DIR "/filed/%s/%s", folder, name);
         r = night_write(to, text, 0);
-        if (r < 0) tell("E 3 the kernel refused to file %s (%ld)", name, r);
+        if (r < 0) tell("E 3 kernel blocked filing %s (%ld)", name, r);
         else {
             night_delete(from);
             snprintf(line, sizeof(line), "filed %s under %s\n", name, folder);

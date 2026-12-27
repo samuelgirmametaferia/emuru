@@ -5,6 +5,6 @@ exec=/system/apps/terminal
 icon=terminal
 color=2b2f36
 category=system
-description=The one shell, sh, in a GPU terminal
+description=Command line
 keywords=shell,console,command,sh
 grants=files-write,launcher,ark,trace,network,topics

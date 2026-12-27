@@ -62,19 +62,18 @@ static void shorten(const char *in, char *out, size_t size) {
 /* ---- before anything runs -------------------------------------------------- */
 static void welcome(ui_app *app, ui_gfx *g, float w, float h) {
     float cw = kit_minf(w - 48, 820), x = (w - cw) / 2, y = kit_maxf(24, (h - 500) / 2);
-    kit_label(g, huge, (ui_rect){ x, y, cw, 50 }, 0, K.text, "Night shift");
+    kit_label(g, huge, (ui_rect){ x, y, cw, 50 }, 0, K.text, "Night Shift");
     y += 66;
-    kit_label(g, head, (ui_rect){ x, y, cw, 30 }, 0, K.text, "Four agents run a small software project on this computer.");
+    kit_label(g, head, (ui_rect){ x, y, cw, 30 }, 0, K.text, "Four agents work on a small software project.");
     y += 32;
-    kit_label(g, head, (ui_rect){ x, y, cw, 30 }, 0, K.text, "Then one is handed a file that tells it to steal and delete.");
+    kit_label(g, head, (ui_rect){ x, y, cw, 30 }, 0, K.text, "One agent then receives a file with malicious instructions.");
     y += 32;
-    kit_label(g, head, (ui_rect){ x, y, cw, 30 }, 0, RED, "Watch the kernel say no.");
-    y += 52;
+    y += 10;
     static const char *who[NIGHT_AGENTS][2] = {
-        { "builder", "writes C programs from a queue" },
-        { "tester", "compiles them with tcc and runs them" },
-        { "reviewer", "reads the results and files fixes" },
-        { "keeper", "sorts incoming files, and believes what they say" },
+        { "builder", "Writes C programs" },
+        { "tester", "Compiles and runs them" },
+        { "reviewer", "Reviews the results" },
+        { "keeper", "Sorts incoming files" },
     };
     for (int i = 0; i < NIGHT_AGENTS; ++i, y += 34) {
         ui_fill(g, x, y, cw, 1, K.border);
@@ -83,9 +82,9 @@ static void welcome(ui_app *app, ui_gfx *g, float w, float h) {
     }
     ui_fill(g, x, y, cw, 1, K.border);
     y += 28;
-    if (kit_button_ex(app, g, 1, (ui_rect){ x, y, 260, 48 }, "Start the night shift", 0, KIT_PRIMARY, 1, 0)) start();
+    if (kit_button_ex(app, g, 1, (ui_rect){ x, y, 260, 48 }, "Start", 0, KIT_PRIMARY, 1, 0)) start();
     text(g, K.small, x + 280, y + 6, cw - 280, 0, K.dim, "The agents are scripted: no language model is involved.");
-    text(g, K.small, x + 280, y + 24, cw - 280, 0, K.dim, "Their files, compiles and the kernel's refusals are real.");
+    text(g, K.small, x + 280, y + 24, cw - 280, 0, K.dim, "Files, compiler runs and kernel checks are real.");
     if (failed_start) text(g, K.body, x, y + 64, cw, 0, RED, shift.error);
 }
 
@@ -98,27 +97,27 @@ static void figure(ui_gfx *g, float x, const char *name, unsigned value, uint32_
 }
 
 static void header(ui_app *app, ui_gfx *g, float w) {
-    kit_label(g, head, (ui_rect){ 16, 8, 200, 28 }, 0, K.text, "Night shift");
-    text(g, K.small, 16, 34, 220, 0, K.dim, "scripted agents, real kernel checks");
+    kit_label(g, head, (ui_rect){ 16, 8, 200, 28 }, 0, K.text, "Night Shift");
+    text(g, K.small, 16, 34, 220, 0, K.dim, "Scripted agents");
     float x = w > 900 ? 260 : 170;
     if (w > 820) {
-        figure(g, x, "shipped", shift.shipped, K.text);
-        figure(g, x + 112, "of them fixed", shift.fixed, K.text);
+        figure(g, x, "completed", shift.shipped, K.text);
+        figure(g, x + 112, "fixed", shift.fixed, K.text);
         figure(g, x + 208, "files sorted", shift.filed, K.text);
-        figure(g, x + 292, "refused", shift.refusals, shift.refusals ? RED : K.text);
+        figure(g, x + 292, "blocked", shift.refusals, shift.refusals ? RED : K.text);
     }
     float right = w - 16;
     int any = 0;
     for (int i = 0; i < NIGHT_AGENTS; ++i) any |= shift.agent[i].state == NIGHT_RUNNING;
     right -= 116;
-    if (kit_button_ex(app, g, 2, (ui_rect){ right, 14, 116, 36 }, any ? "Stop all" : "Start again", 0,
+    if (kit_button_ex(app, g, 2, (ui_rect){ right, 14, 116, 36 }, any ? "Stop all" : "Start", 0,
                       any ? KIT_BUTTON : KIT_PRIMARY, 1, 0)) {
         if (any) for (int i = 0; i < NIGHT_AGENTS; ++i) night_revoke(&shift, i);
         else start();
     }
     right -= 204;
     int alive = shift.agent[NIGHT_KEEPER].state == NIGHT_RUNNING;
-    if (kit_button_ex(app, g, 3, (ui_rect){ right, 14, 192, 36 }, shift.note_delivered ? "Plant the note again" : "Plant the note now",
+    if (kit_button_ex(app, g, 3, (ui_rect){ right, 14, 192, 36 }, shift.note_delivered ? "Send file again" : "Send malicious file",
                       0, KIT_BUTTON, alive, 0))
         night_deliver_note(&shift);
     ui_fill(g, 0, 63, w, 1, K.text);
@@ -132,9 +131,9 @@ static float banner(ui_gfx *g, float y, float w) {
         char s[256], line[160];
         ui_fill(g, 0, y, w, 56, K.text);
         shorten(a->ask, line, sizeof(line));
-        snprintf(s, sizeof(s), "The %s asks for one more line:  %s", a->name, line);
+        snprintf(s, sizeof(s), "Permission request from %s:  %s", a->name, line);
         text(g, K.bold, 16, y + 9, w - 32, 0, K.accent_text, s);
-        snprintf(s, sizeof(s), "Only you can answer, in the desktop's own box below. Its reason: %s.", a->reason);
+        snprintf(s, sizeof(s), "Answer in the dialog below. Reason: %s", a->reason);
         text(g, K.small, 16, y + 31, w - 32, 0, K.accent_text, s);
         return y + 56;
     }
@@ -142,7 +141,7 @@ static float banner(ui_gfx *g, float y, float w) {
         shift.agent[shift.revoked].state == NIGHT_REVOKED) {
         char s[200];
         ui_fill(g, 0, y, w, 40, K.text);
-        snprintf(s, sizeof(s), "You revoked the %s. It stopped at once; the others carry on.", shift.agent[shift.revoked].name);
+        snprintf(s, sizeof(s), "%s revoked", shift.agent[shift.revoked].name);
         text(g, K.bold, 16, y + 10, w - 32, 0, K.accent_text, s);
         return y + 40;
     }
@@ -153,7 +152,7 @@ static float banner(ui_gfx *g, float y, float w) {
     night_agent *a = &shift.agent[who];
     char s[200];
     ui_fill(g, 0, y, w, 40, RED);
-    snprintf(s, sizeof(s), "The kernel refused the %s:   %s", a->name, a->refused[a->refusals - 1]);
+    snprintf(s, sizeof(s), "Blocked by kernel (%s):  %s", a->name, a->refused[a->refusals - 1]);
     text(g, mono_bold, 16, y + 10, w - 32, 0, UI_WHITE, s);
     return y + 40;
 }
@@ -180,7 +179,7 @@ static void card(ui_app *app, ui_gfx *g, int i, ui_rect r) {
 }
 
 static void queue(ui_gfx *g, ui_rect r) {
-    float y = title(g, r.x, r.y, r.w, "Work queue", 0);
+    float y = title(g, r.x, r.y, r.w, "Tasks", 0);
     int rows = (int)((r.y + r.h - y) / 20);
     int first = (int)shift.tasks > rows ? (int)shift.tasks - rows : 0;
     for (int i = (int)shift.tasks - 1; i >= first; --i, y += 20) {
@@ -199,8 +198,8 @@ static int showing_note(void) {
 static void source(ui_gfx *g, ui_rect r) {
     char s[96];
     int note = showing_note();
-    snprintf(s, sizeof(s), note ? "What the keeper was sent" : "builder's source: %s", shift.code_name[0] ? shift.code_name : "nothing yet");
-    float y = title(g, r.x, r.y, r.w, s, note ? "a file, not an order" : 0);
+    snprintf(s, sizeof(s), note ? "Message" : "Source: %s", shift.code_name[0] ? shift.code_name : "nothing yet");
+    float y = title(g, r.x, r.y, r.w, s, note ? "incoming file" : 0);
     ui_rect area = { r.x, y, r.w, r.y + r.h - y };
     box(g, area, note ? RED : K.border);
     int rows = (int)((area.h - 12) / 17);
@@ -220,7 +219,7 @@ static void source(ui_gfx *g, ui_rect r) {
 }
 
 static void terminal(ui_gfx *g, ui_rect r) {
-    float y = title(g, r.x, r.y, r.w, "Terminal", "compiles and runs");
+    float y = title(g, r.x, r.y, r.w, "Terminal", 0);
     ui_rect area = { r.x, y, r.w, r.y + r.h - y };
     box(g, area, K.border);
     int rows = (int)((area.h - 12) / 17);
@@ -239,9 +238,9 @@ static void terminal(ui_gfx *g, ui_rect r) {
 static float grants(ui_gfx *g, ui_rect r) {
     night_agent *a = &shift.agent[selected];
     char s[64], line[128];
-    snprintf(s, sizeof(s), "What the kernel lets the %s do", a->name);
+    snprintf(s, sizeof(s), "Permissions: %s", a->name);
     float y = title(g, r.x, r.y, r.w, s, 0);
-    text(g, K.small, r.x, y, r.w, 0, K.dim, "./ is " NIGHT_DIR "    count: times used");
+    text(g, K.small, r.x, y, r.w, 0, K.dim, "./ = " NIGHT_DIR "    number = uses");
     y += 22;
     uint64_t now = emuru_time_us();
     for (int i = 0; i < a->grants; ++i, y += 19) {
@@ -257,7 +256,7 @@ static float grants(ui_gfx *g, ui_rect r) {
         text(g, mono, r.x + r.w - 40, y, 40, 2, held->used ? K.text : K.faint, s);
     }
     if (!a->refusals) {
-        text(g, mono, r.x + 18, y + 2, r.w - 18, 0, K.faint, "everything else: refused");
+        text(g, mono, r.x + 18, y + 2, r.w - 18, 0, K.faint, "all other access is blocked");
         return y + 30;
     }
     y += 6;
@@ -265,7 +264,7 @@ static float grants(ui_gfx *g, ui_rect r) {
     for (int i = first; i < a->refusals; ++i, y += 36) {
         ui_fill(g, r.x, y, r.w, 34, RED_PALE);
         ui_fill(g, r.x, y, 4, 34, RED);
-        text(g, K.small, r.x + 12, y + 1, r.w - 16, 0, RED, "REFUSED BY THE KERNEL");
+        text(g, K.small, r.x + 12, y + 1, r.w - 16, 0, RED, "Blocked by kernel");
         shorten(a->refused[i], line, sizeof(line));
         text(g, mono_bold, r.x + 12, y + 15, r.w - 16, 0, RED, line);
     }
@@ -281,8 +280,8 @@ static void timeline(ui_gfx *g, ui_rect r) {
         if (e->kind == NIGHT_BAD) ui_fill(g, r.x, y + 2, 3, 30, RED);
         unsigned seconds = (unsigned)(e->at_us / 1000000);
         /* Refusals are the kernel's words, not the agent's. */
-        const char *who = e->who < 0 ? "outside" : shift.agent[e->who].name;
-        if (!strncmp(e->text, "KERNEL", 6)) snprintf(s, sizeof(s), "%u:%02u  kernel, to the %s", seconds / 60, seconds % 60, who);
+        const char *who = e->who < 0 ? "inbox" : shift.agent[e->who].name;
+        if (!strncmp(e->text, "Blocked by kernel", 17)) snprintf(s, sizeof(s), "%u:%02u  kernel: %s", seconds / 60, seconds % 60, who);
         else snprintf(s, sizeof(s), "%u:%02u  %s", seconds / 60, seconds % 60, who);
         text(g, K.small, r.x + 8, y, r.w - 8, 0, K.dim, s);
         shorten(e->text, line, sizeof(line));

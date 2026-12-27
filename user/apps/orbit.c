@@ -131,7 +131,7 @@ static void draw(ui_app *a, ui_gfx *g) {
     }
     ui_clip_pop(g);
     kit_label(g, K.small, (ui_rect){ view.x, view.y + view.h + 8, view.w, 24 }, 0, K.dim,
-              "Press where a planet starts, drag the way it should go, and let go.");
+              "Drag to launch a planet.");
 }
 
 int main(void) {

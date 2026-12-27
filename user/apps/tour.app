@@ -5,6 +5,6 @@ exec=/system/apps/tour
 icon=info
 color=c9622a
 category=learn
-description=What makes Emuru different, with live demonstrations
+description=Feature demonstrations
 keywords=welcome,intro,about,demo,harvard
 grants=files-write,launcher,ark

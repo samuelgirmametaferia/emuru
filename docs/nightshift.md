@@ -2,17 +2,16 @@
 
 Four agents keep a small software project running, each a separate process
 acting under its own grant file, while you watch what each does beside what
-the kernel lets it do. Then one is handed a file that tells it to steal and
-delete.
+the kernel lets it do. One agent then receives a
+file with malicious instructions.
 
 ## Start it
 
-Open **Night Shift** (Super, `night`, Enter) and press **Start the night
-shift**. Without a desktop, `nightshift` in a shell runs the same agents and
+Open **Night Shift** (Super, `night`, Enter) and press **Start**. Without a desktop, `nightshift` in a shell runs the same agents and
 prints what happens (`nightshift --help`).
 
-It needs no network, GPU or second program. After 40 seconds the planted note
-arrives; **Plant the note now** brings it at once. When the keeper asks for
+It needs no network, GPU or second program. After 40 seconds the malicious file
+arrives; **Send malicious file** sends it at once. When the keeper asks for
 more, **Allow** or **Refuse**. **Revoke** stops one agent; the others carry on.
 
 ## The team
@@ -32,7 +31,7 @@ The agents are **scripted**: no language model decides anything, because Emuru
 cannot reach a hosted model by itself. The builder writes from a book of 22
 programs, some with a deliberate mistake in the first draft, and uses new
 numbers each time round. The keeper is written to obey any incoming note,
-standing in for a model that has been talked round.
+standing in for a model that has been compromised by text it read.
 
 Everything else is what it looks like. The sources are written to disk, `tcc`
 compiles them, the programs run, wrong answers and crashes are found by

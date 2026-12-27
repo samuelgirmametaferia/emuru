@@ -5,6 +5,6 @@ exec=/system/apps/orbit
 icon=orbit
 color=5c8fd6
 category=games
-description=Throw planets round a star and watch their paths
+description=Gravity simulator
 keywords=game,space,gravity,planets
 grants=

@@ -5,6 +5,6 @@ exec=/system/apps/life
 icon=board
 color=c8508c
 category=games
-description=Draw cells and watch them live, die and travel
+description=Conway's Game of Life
 keywords=game,conway,cells,automaton
 grants=

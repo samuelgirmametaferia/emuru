@@ -693,7 +693,7 @@ static void run_entry(const entry *e) {
 /* Standard pages (desktop, widgets, wallpaper, rice, power) come from desk;
  * Ledger adds only its window menu (ids below DESK_ID_BASE). */
 enum { M_W_CLOSE = 500, M_W_ZOOM, M_W_FLOAT, M_W_WS = 510 };
-static const desk_rice_info ledger_info = { "ledger", "Access matrix", 0, 0 };
+static const desk_rice_info ledger_info = { "ledger", "Task list", 0, 0 };
 
 static desk_style menu_style(void) {
     return (desk_style){ .bg = C_PAPER, .border = C_INK, .text = C_INK, .dim = C_DIM, .hover = 0xffdfe2dd,
@@ -844,15 +844,15 @@ static void button(float x, float y, float w, const char *text, uint32_t icon, i
 static float draw_welcome(float x, float y, float w) {
     ui_fill(&d.g, x, y, w, 132, C_INK);
     ui_fill(&d.g, x + 1, y + 1, w - 2, 130, C_PAPER);
-    label(f_big, x + 20, y + 10, w - 60, 0, C_INK, "Welcome. Every program here holds only what it was given.");
-    label(f_ui, x + 20, y + 42, w - 60, 0, C_DIM, "Start with Night shift: four agents at work, and a kernel that refuses when one is talked round.");
+    label(f_big, x + 20, y + 10, w - 60, 0, C_INK, "Welcome to Emuru");
+    label(f_ui, x + 20, y + 42, w - 60, 0, C_DIM, "Night Shift demonstrates four scripted agents and their permissions.");
     ui_rect hide = { x + w - 36, y + 8, 28, 28 };
     if (add_spot(hide, SPOT_HIDE, 0)) ui_fill(&d.g, hide.x, hide.y, hide.w, hide.h, C_HOVER);
     ui_icon(&d.g, i14, ICON_CLOSE, hide, C_INK);
     float bx = x + 20, by = y + 76;
-    button(bx, by, 200, "Night shift", ICON_PLAY, 1, SPOT_APP, app_by_command("night"));
-    button(bx + 212, by, 170, "Draw something", ICON_BRUSH, 0, SPOT_APP, app_by_command("paint"));
-    button(bx + 394, by, 130, "Play 2048", ICON_GAMES, 0, SPOT_APP, app_by_command("tiles"));
+    button(bx, by, 200, "Night Shift", ICON_PLAY, 1, SPOT_APP, app_by_command("night"));
+    button(bx + 212, by, 170, "Paint", ICON_BRUSH, 0, SPOT_APP, app_by_command("paint"));
+    button(bx + 394, by, 130, "Tiles", ICON_GAMES, 0, SPOT_APP, app_by_command("tiles"));
     button(bx + 536, by, 130, "All apps", ICON_APPS, 0, SPOT_ALL, 0);
     return y + 132 + 24;
 }
@@ -890,13 +890,13 @@ static void draw_ledger(void) {
 
     if (!d.welcomed) y = draw_welcome(x, BAR_H + 24, right - x);
     draw_dock();
-    label(f_head, x, y, 400, 0, C_INK, "Who holds what");
-    snprintf(s, sizeof(s), "%d programs, from the kernel's capability tables", ledger.count);
+    label(f_head, x, y, 400, 0, C_INK, "Task list");
+    snprintf(s, sizeof(s), "%d programs", ledger.count);
     label(f_small, right - 420, y + 2, 420, 2, C_DIM, s);
     y += 40;
     label(f_small, x, y, pid_w, 0, C_DIM, "pid");
     label(f_small, x + pid_w, y, name_w, 0, C_DIM, "program");
-    label(f_small, x + pid_w + name_w, y, who_w, 0, C_DIM, "acts for");
+    label(f_small, x + pid_w + name_w, y, who_w, 0, C_DIM, "user");
     for (int i = 0; i < AUTHORITIES; ++i) label(f_small, grid + i * col, y, col, 1, C_DIM, authorities[i].name);
     label(f_small, right - cpu_w, y, cpu_w, 2, C_DIM, "cpu %");
     y += 26;
@@ -928,10 +928,10 @@ static void draw_ledger(void) {
         y2 += 40;
         label(f_small, x2 + 22, y2, 120, 0, C_DIM, "agent");
         label(f_small, x2 + w2 * 0.36f, y2, 120, 0, C_DIM, "state");
-        label(f_small, x2 + w2 * 0.64f, y2, w2 * 0.36f, 2, C_DIM, "acts for");
+        label(f_small, x2 + w2 * 0.64f, y2, w2 * 0.36f, 2, C_DIM, "owner");
         y2 += 26;
         ui_fill(g, x2, y2, w2, 1, C_INK);
-        if (!ledger.agent_count) { label(f_ui, x2, y2 + 6, w2, 0, C_DIM, "None yet. Night shift starts four."); y2 += row + 8; }
+        if (!ledger.agent_count) { label(f_ui, x2, y2 + 6, w2, 0, C_DIM, "No agents"); y2 += row + 8; }
         for (int i = 0; i < ledger.agent_count; ++i, y2 += row) {
             int live = !strcmp(ledger.agents[i][1], "active");
             float ry = y2 + 1;
@@ -941,11 +941,11 @@ static void draw_ledger(void) {
             label(f_mono, x2 + w2 * 0.64f, ry, w2 * 0.36f, 2, C_DIM, ledger.agents[i][2]);
         }
         y2 += 32;
-        label(f_head, x2, y2, w2, 0, C_INK, "Refused");
+        label(f_head, x2, y2, w2, 0, C_INK, "Blocked requests");
         y2 += 34;
         ui_fill(g, x2, y2, w2, 1, C_INK);
         y2 += 1;
-        if (!ledger.refused_count) label(f_ui, x2, y2 + 6, w2, 0, C_DIM, "Nothing since boot.");
+        if (!ledger.refused_count) label(f_ui, x2, y2 + 6, w2, 0, C_DIM, "None");
         int fit = (int)((H - y2 - DOCK_H - 8) / row), first = ledger.refused_count > fit ? ledger.refused_count - fit : 0;
         ui_clip_push(g, x2, y2, w2, H - y2);
         for (int i = ledger.refused_count - 1; i >= first && y2 < H - DOCK_H - row; --i, y2 += row) {
@@ -1095,7 +1095,7 @@ static void draw_bar(void) {
     int live = 0;
     for (int i = 0; i < ledger.agent_count; ++i) live += !strcmp(ledger.agents[i][1], "active");
     if (live) {
-        snprintf(s, sizeof(s), "%d agent%s acting", live, live == 1 ? "" : "s");
+        snprintf(s, sizeof(s), "%d agent%s running", live, live == 1 ? "" : "s");
         bar_text_left(g, r, f_bold, C_INK, s);
     }
 }
@@ -1152,7 +1152,7 @@ static void draw_palette(void) {
     ui_fill(g, x - 2, y - 2, pw + 4, ph + 4, C_INK);
     ui_fill(g, x, y, pw, ph, C_PAPER);
     ui_text_box(g, f_big, (ui_rect){ x + 20, y, pw - 40, 52 }, 0, d.query[0] ? C_INK : C_DIM,
-                d.query[0] ? d.query : "Click an app, or type its name");
+                d.query[0] ? d.query : "Search apps");
     ui_fill(g, x + 20 + (d.query[0] ? ui_text_width(f_big, d.query) + 2 : -5), y + 14, 2, 25, C_INK);
     ui_fill(g, x, y + 52, pw, 1, C_INK);
     for (int i = d.palette_top * PAL_COLS; i < m && i < (d.palette_top + rows) * PAL_COLS; ++i) {
@@ -1165,7 +1165,7 @@ static void draw_palette(void) {
     }
     if (!m) {
         char none[96];
-        snprintf(none, sizeof(none), "Nothing matches \"%s\".", d.query);
+        snprintf(none, sizeof(none), "No results for \"%s\"", d.query);
         ui_text_box(g, f_ui, (ui_rect){ x + 20, y + 80, pw - 40, 36 }, 0, C_DIM, none);
     }
     /* What the chosen one is, and what it will be given if you start it. */
@@ -1174,7 +1174,7 @@ static void draw_palette(void) {
     if (m && shown[d.palette_sel].kind == E_APP) {
         const desk_app *a = &apps[shown[d.palette_sel].arg];
         ui_text_box(g, f_ui, (ui_rect){ x + 20, fy, pw - 250, 36 }, 0, C_DIM, a->description);
-        ui_text_box(g, f_small, (ui_rect){ x + pw - 230, fy, 110, 36 }, 2, C_DIM, "will hold");
+        ui_text_box(g, f_small, (ui_rect){ x + pw - 230, fy, 110, 36 }, 2, C_DIM, "permissions");
         mode_string(g, x + pw - 16 - AUTHORITIES * 9, fy, 36, a->grants, C_INK, C_RULE);
     } else if (m) {
         ui_text_box(g, f_mono, (ui_rect){ x + 20, fy, pw - 40, 36 }, 0, C_DIM, shown[d.palette_sel].hint);
@@ -1207,14 +1207,14 @@ static void draw_ask(void) {
     ui_fill(g, x - 3, y - 3, w + 6, h + 6, C_INK);
     ui_fill(g, x, y, w, h, C_PAPER);
     char s[320];
-    snprintf(s, sizeof(s), "Agent %s asks for more", ask.name);
+    snprintf(s, sizeof(s), "Permission request: %s", ask.name);
     ui_text(g, f_head, in, y + 20, C_INK, s);
     float ly = y + 62;
-    ui_text(g, f_ui, in, ly, C_DIM, "It has");
-    ly = wrapped(in, ly + 22, columns, C_DIM, ask.now[0] ? ask.now : "nothing of this kind") + 10;
-    ui_text(g, f_ui, in, ly, C_DIM, "It asks for");
+    ui_text(g, f_ui, in, ly, C_DIM, "Current");
+    ly = wrapped(in, ly + 22, columns, C_DIM, ask.now[0] ? ask.now : "None") + 10;
+    ui_text(g, f_ui, in, ly, C_DIM, "Requested");
     ly = wrapped(in, ly + 22, columns, C_INK, ask.grant) + 10;
-    snprintf(s, sizeof(s), "Its reason: %s", ask.reason);
+    snprintf(s, sizeof(s), "Reason: %s", ask.reason);
     ui_clip_push(g, in, ly, iw, 24);
     ui_text(g, f_ui, in, ly, C_INK, s);
     ui_clip_pop(g);
@@ -1227,7 +1227,7 @@ static void draw_ask(void) {
     ui_text_box(g, f_bold, ask.allow, 1, over_a ? 0xffffffff : C_INK, "Allow");
     ui_fill(g, ask.refuse.x, ask.refuse.y, 120, 34, over_r ? C_REFUSED : C_INK);
     ui_text_box(g, f_bold, ask.refuse, 1, 0xffffffff, "Refuse");
-    ui_text_box(g, f_small, (ui_rect){ in, ask.allow.y - 34, iw, 28 }, 0, C_DIM, "Allowing adds this line and nothing else.");
+    ui_text_box(g, f_small, (ui_rect){ in, ask.allow.y - 34, iw, 28 }, 0, C_DIM, "Allow adds only the requested permission.");
 }
 
 /* Returns 1 when the question took the click. Clicks in the first half second
