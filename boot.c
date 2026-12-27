@@ -351,15 +351,6 @@ EFI_STATUS prepare_boot_info(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTab
     // Set the magic number
     boot_info->magic = BOOT_INFO_MAGIC;
 
-    // Get framebuffer information
-    print_debug_marker(SystemTable, 1);
-    boot_info->flags = read_boot_keys(SystemTable);
-    int modest = !(boot_info->flags & BOOT_FLAG_FULL_MODE) && !has_virtio_gpu();
-    status = get_framebuffer(SystemTable, &boot_info->framebuffer, modest);
-    if (EFI_ERROR(status)) {
-        return status;
-    }
-
     // Get ACPI RSDP address
     status = get_acpi_rsdp(SystemTable, &boot_info->acpi_rsdp);
     if (EFI_ERROR(status)) {
@@ -382,6 +373,16 @@ EFI_STATUS prepare_boot_info(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTab
     }
 
     print_debug_marker(SystemTable, 7);
+
+    // Get framebuffer information. This comes after the slow loading, so that
+    // a key pressed at any time before here is seen.
+    print_debug_marker(SystemTable, 1);
+    boot_info->flags = read_boot_keys(SystemTable);
+    int modest = !(boot_info->flags & BOOT_FLAG_FULL_MODE) && !has_virtio_gpu();
+    status = get_framebuffer(SystemTable, &boot_info->framebuffer, modest);
+    if (EFI_ERROR(status)) {
+        return status;
+    }
 
     // Configure a default Higher-Half Direct Map (HHDM) offset
     boot_info->hhdm_offset = 0xFFFF800000000000ULL;
