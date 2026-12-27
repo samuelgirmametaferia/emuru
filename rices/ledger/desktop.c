@@ -698,7 +698,7 @@ static void run_entry(const entry *e) {
 /* Standard pages (desktop, widgets, wallpaper, rice, power) come from desk;
  * Ledger adds only its window menu (ids below DESK_ID_BASE). */
 enum { M_W_CLOSE = 500, M_W_ZOOM, M_W_FLOAT, M_W_WS = 510 };
-static const desk_rice_info ledger_info = { "ledger", "Default", 0, 0 };
+static const desk_rice_info ledger_info = { "ledger", "Default", DESK_W_CLOCK | DESK_W_STATS, 0 };
 
 static desk_style menu_style(void) {
     return (desk_style){ .bg = C_PAPER, .border = C_INK, .text = C_INK, .dim = C_DIM, .hover = 0xffdfe2dd,
@@ -992,6 +992,7 @@ static void draw_ledger(void) {
     }
 
     /* System: the last minute of processor load, and memory. */
+    if (d.settings.widgets & DESK_W_STATS) {
     card(x - 16, foot, right - x + 32, 160);
     label(f_head, x, foot + 10, 200, 0, C_INK, "System");
     float gx = x, gy = foot + 46, gw = (right - x) * 0.62f, gh = 96, bar = gw / LOAD_SAMPLES;
@@ -1015,16 +1016,19 @@ static void draw_ledger(void) {
     label(f_mono, mx, gy + 42, mw, 0, C_INK, s);
     snprintf(s, sizeof(s), "%u processor%s", (unsigned)d.sys.cpus, d.sys.cpus == 1 ? "" : "s");
     label(f_mono, mx, gy + 68, mw, 0, C_DIM, s);
+    }
 
     if (w2 > 280) {
         /* Clock. */
         time_t t = time(0);
         struct tm *tm = localtime(&t);
+        if (d.settings.widgets & DESK_W_CLOCK) {
         card(x2 - 16, foot, w2 + 32, 160);
         strftime(s, sizeof(s), "%H:%M", tm);
         ui_text_box(g, f_clock, (ui_rect){ x2, foot + 20, w2, 80 }, 1, C_INK, s);
         strftime(s, sizeof(s), "%A %d %B", tm);
         ui_text_box(g, f_ui, (ui_rect){ x2, foot + 108, w2, 28 }, 1, C_DIM, s);
+        }
 
         float y2 = BAR_H + 24;
         card(x2 - 16, y2, w2 + 32, foot - 16 - y2);

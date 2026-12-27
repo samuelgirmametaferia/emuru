@@ -270,7 +270,9 @@ static void page_personal_extra(ui_app *a, ui_gfx *g, cursor *c) {
         { "Rice artwork", "Lupine's running wolf", DESK_W_HERO },
         { "Counters in the top bar", "Live CPU, memory and process counts", DESK_W_BAR_STATS },
     };
-    for (int i = 0; i < 5; ++i) {
+    /* Ledger draws only the first two. */
+    int offered = !strcmp(ui_theme_get()->name, "Ledger") ? 2 : 5;
+    for (int i = 0; i < offered; ++i) {
         int on = (prefs.widgets & widgets[i].bit) != 0;
         if (toggle_row(a, g, c, 400 + (uintptr_t)i, widgets[i].label, widgets[i].hint, &on)) {
             if (on) prefs.widgets |= widgets[i].bit; else prefs.widgets &= ~widgets[i].bit;
@@ -396,7 +398,7 @@ static void page_security(ui_app *a, ui_gfx *g, cursor *c) {
     snprintf(status, sizeof(status), elevated[0] == '1' ? "elevated, %s s left" : "not elevated", left);
     row(g, c, "Admin rules", status);
     ui_text_box(g, K.small, (ui_rect){ c->x, c->y, c->w, 20 }, 0, K.dim,
-                "Ark has no root: even the owner proves it is them before admin rules (owner!) accept a request.");
+                "Admin changes require the owner's password.");
     c->y += 30;
     float bw = 120;
     if (!strncmp(machine_owner, "(none", 5)) {
@@ -405,7 +407,7 @@ static void page_security(ui_app *a, ui_gfx *g, cursor *c) {
         float fw = (c->w - bw - 24) / 2;
         kit_field(a, g, 620, (ui_rect){ c->x, c->y, fw, 36 }, new_name, sizeof(new_name), "your name (a-z)", 0);
         kit_field_ex(a, g, 621, (ui_rect){ c->x + fw + 12, c->y, fw, 36 }, new_pw, sizeof(new_pw), "choose a password", 0, 1);
-        if (kit_button(a, g, 622, (ui_rect){ c->x + c->w - bw, c->y, bw, 36 }, "Own it", KIT_PRIMARY)) {
+        if (kit_button(a, g, 622, (ui_rect){ c->x + c->w - bw, c->y, bw, 36 }, "Create account", KIT_PRIMARY)) {
             char reply[256];
             long r = emuru_ark_call(ARK_SETUP, 0, new_name, new_pw, strlen(new_pw), 0, reply, sizeof(reply));
             memset(new_pw, 0, sizeof(new_pw));

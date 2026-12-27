@@ -660,9 +660,13 @@ void desk_menu_page(desk_menu *m, int page, const desk_app *apps, int app_count,
         if (f >= 0) desk_menu_add(m, ID_APP + f, "Files", ICON_FOLDER, 0);
         desk_menu_add(m, ID_SETTINGS, "Settings", ICON_SETTINGS, 0);
         if (rice->widgets_offered) desk_menu_add(m, ID_PAGE_WIDGETS, "Widgets\xe2\x80\xa6", ICON_GRID, 0)->separator = 1;
-        desk_menu_add(m, ID_PAGE_WALL, "Wallpaper\xe2\x80\xa6", ICON_IMAGE, 0)->separator = !rice->widgets_offered;
+        /* A page with a single choice on it is not offered. */
+        scan_walls();
+        if (wall_total) desk_menu_add(m, ID_PAGE_WALL, "Wallpaper\xe2\x80\xa6", ICON_IMAGE, 0)->separator = !rice->widgets_offered;
         desk_menu_add(m, ID_CURSOR, s->cursor_dark ? "Light cursor" : "Dark cursor", ICON_BRUSH, 0);
-        desk_menu_add(m, ID_PAGE_RICE, "Desktop style\xe2\x80\xa6", ICON_PALETTE, 0);
+        int styles = 0;
+        for (int i = 0; i < 4; ++i) styles += rice_installed(rice_list[i]) != 0;
+        if (styles > 1) desk_menu_add(m, ID_PAGE_RICE, "Desktop style\xe2\x80\xa6", ICON_PALETTE, 0);
         desk_menu_add(m, ID_PAGE_POWER, "Lock or shut down\xe2\x80\xa6", ICON_POWER, 0)->separator = 1;
     }
 }
