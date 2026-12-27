@@ -365,7 +365,7 @@ build_project() {
       if [ -d "$dir/assets" ]; then cp -r "$dir"/assets/. "build/rices/$rice_name/assets/"; fi
     done
     echo "--- 0.3 Baking SDF fonts, desktop assets and models ---"
-    if [ ! -f build/sdf/.stamp ] || [ tools/bake_sdf.py -nt build/sdf/.stamp ]; then
+    if [ ! -f build/sdf/.stamp ] || [ tools/bake_sdf.py -nt build/sdf/.stamp ] || [ tools/draw_icons.py -nt build/sdf/.stamp ]; then
       python3 tools/bake_sdf.py build/sdf && touch build/sdf/.stamp
     fi
     if [ ! -f build/assets/.stamp ] || [ tools/bake_assets.py -nt build/assets/.stamp ] || [ tools/bake_wallpapers.py -nt build/assets/.stamp ]; then

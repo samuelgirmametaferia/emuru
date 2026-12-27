@@ -21,6 +21,8 @@ from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
 
 SERIF = "/usr/share/fonts/liberation/LiberationSerif-Bold.ttf"
+if not os.path.exists(SERIF):   # hosts without Liberation: the tree's own serif
+    SERIF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "fonts", "InstrumentSerif-Regular.ttf")
 
 CRIMSON = (165, 28, 48, 255)
 CRIMSON_RIM = (96, 12, 26, 255)

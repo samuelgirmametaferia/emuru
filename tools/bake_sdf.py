@@ -109,6 +109,30 @@ def render_glyph(font, ch, size_hi):
     return np.asarray(image) >= 128, x0 - pad, y0 - pad
 
 
+def tile_of(inside):
+    """The distance field of a hi-res mask, sampled at atlas resolution."""
+    value = np.clip(0.5 + signed_distance(inside) / (2 * SPREAD * OVERSAMPLE), 0.0, 1.0)
+    h_hi, w_hi = value.shape
+    w, h = w_hi // OVERSAMPLE, h_hi // OVERSAMPLE
+    ys = (np.arange(h) * OVERSAMPLE + OVERSAMPLE // 2)
+    xs = (np.arange(w) * OVERSAMPLE + OVERSAMPLE // 2)
+    return (value[np.ix_(ys, xs)] * 255.0 + 0.5).astype(np.uint8), w, h
+
+
+def drawn_icons(name, out_dir):
+    """The icon families without the Material Symbols font (draw_icons.py)."""
+    sys.path.insert(0, HERE)
+    import draw_icons
+    glyphs = []
+    pad = SPREAD
+    for cp in sorted(draw_icons.ICONS):
+        hi = Image.new("L", ((BASE_PX + 2 * pad) * OVERSAMPLE,) * 2, 0)
+        hi.paste(draw_icons.mask(cp, BASE_PX * OVERSAMPLE), (pad * OVERSAMPLE, pad * OVERSAMPLE))
+        tile, w, h = tile_of(np.asarray(hi) >= 128)
+        glyphs.append([cp, tile, w, h, -float(pad), float(BASE_PX - 4 + pad), float(BASE_PX)])
+    return write_atlas(name, glyphs, [], BASE_PX - 4, 4, out_dir)
+
+
 def bake(name, path, codepoints, axes, out_dir):
     hi = BASE_PX * OVERSAMPLE
     font = ImageFont.truetype(path, hi)
@@ -133,32 +157,9 @@ def bake(name, path, codepoints, axes, out_dir):
         if not inside.any():
             glyphs.append([cp, None, 0, 0, 0.0, 0.0, advance])
             continue
-        sdf = signed_distance(inside)
-        spread_hi = SPREAD * OVERSAMPLE
-        value = np.clip(0.5 + sdf / (2 * spread_hi), 0.0, 1.0)
-        # Sample at output pixel centres.
-        h_hi, w_hi = value.shape
-        w, h = w_hi // OVERSAMPLE, h_hi // OVERSAMPLE
-        ys = (np.arange(h) * OVERSAMPLE + OVERSAMPLE // 2)
-        xs = (np.arange(w) * OVERSAMPLE + OVERSAMPLE // 2)
-        tile = (value[np.ix_(ys, xs)] * 255.0 + 0.5).astype(np.uint8)
+        tile, w, h = tile_of(inside)
         # left/top measured from pen origin / baseline in base px.
         glyphs.append([cp, tile, w, h, left_hi / OVERSAMPLE, -top_hi / OVERSAMPLE, advance])
-    atlas_w = 1024
-    x = y = row_h = 0
-    for g in glyphs:
-        w, h = g[2], g[3]
-        if x + w + 1 > atlas_w:
-            x, y, row_h = 0, y + row_h + 1, 0
-        g.append((x, y))
-        x += w + 1
-        row_h = max(row_h, h)
-    atlas_h = y + row_h + 1
-    atlas = np.zeros((atlas_h, atlas_w), np.uint8)
-    for g in glyphs:
-        if g[1] is not None:
-            gx, gy = g[7]
-            atlas[gy:gy + g[3], gx:gx + g[2]] = g[1]
     # Kerning for common pairs (letters, digits, a little punctuation).
     kerns = []
     mono = name.endswith("mono") or "mono" in name
@@ -175,6 +176,25 @@ def bake(name, path, codepoints, axes, out_dir):
     if axes:
         base_font.set_variation_by_axes(axes)
     asc, desc = base_font.getmetrics()
+    return write_atlas(name, glyphs, kerns, asc, desc, out_dir)
+
+
+def write_atlas(name, glyphs, kerns, asc, desc, out_dir):
+    atlas_w = 1024
+    x = y = row_h = 0
+    for g in glyphs:
+        w, h = g[2], g[3]
+        if x + w + 1 > atlas_w:
+            x, y, row_h = 0, y + row_h + 1, 0
+        g.append((x, y))
+        x += w + 1
+        row_h = max(row_h, h)
+    atlas_h = y + row_h + 1
+    atlas = np.zeros((atlas_h, atlas_w), np.uint8)
+    for g in glyphs:
+        if g[1] is not None:
+            gx, gy = g[7]
+            atlas[gy:gy + g[3], gx:gx + g[2]] = g[1]
     data = bytearray()
     data += struct.pack("<4sIIIfffIIII", b"ESDF", 2, BASE_PX, SPREAD, float(asc), float(desc), 0.0,
                         atlas_w, atlas_h, len(glyphs), len(kerns))
@@ -197,6 +217,10 @@ def main():
         if only and name not in only:
             continue
         if not os.path.exists(path):
+            if name.startswith("icons"):
+                total += drawn_icons(name, out)
+                print(f"{name}: Material Symbols not installed, using drawn icons")
+                continue
             print(f"skip {name}: {path} missing")
             continue
         size = bake(name, path, cps, axes, out)
