@@ -106,6 +106,8 @@ pub struct TopicGrant {
 struct FileGrant {
     path: String,
     ops: u32,
+    /// How often this line has said yes, so a sponsor can see what is used.
+    used: AtomicU64,
 }
 
 /// What a grant text names. Never changed once published: more authority is
@@ -113,7 +115,7 @@ struct FileGrant {
 #[derive(Default)]
 struct Grants {
     files: Vec<FileGrant>,
-    programs: Vec<String>,
+    programs: Vec<(String, AtomicU64)>,
     connect: Vec<([u8; 4], u16)>,
     listen: Vec<u16>,
     topics: Vec<TopicGrant>,
@@ -134,6 +136,8 @@ struct Request {
 }
 
 const MAX_REQUEST: usize = 240;
+/// Refusals kept per agent for its sponsor to read.
+const MAX_REFUSALS: usize = 8;
 /// Amendments are never freed, so an agent may be given only so many.
 const MAX_AMENDMENTS: u64 = 32;
 
@@ -147,6 +151,8 @@ pub struct Agent {
     /// Newest first.
     grants: AtomicPtr<Grants>,
     request: IrqSafeSpinlock<Option<Request>>,
+    /// The latest refusals, in the words written to the audit log.
+    refusals: IrqSafeSpinlock<Vec<String>>,
     amendments: AtomicU64,
     cpu_limit_us: u64,
     memory_limit: u64,
@@ -258,6 +264,13 @@ impl Agent {
 
     fn deny(&self, what: &str) {
         self.denied.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut kept = self.refusals.lock();
+            if kept.len() == MAX_REFUSALS {
+                kept.remove(0);
+            }
+            kept.push(String::from(what));
+        }
         id::audit(self.id, crate::process::current_pid(), false, what);
     }
 
@@ -273,7 +286,7 @@ impl Agent {
             self.deny(&format!("file {} {}", ops_text(ops), path));
             return false;
         };
-        let allowed = self.grants().flat_map(|g| &g.files).any(|g| {
+        let grant = self.grants().flat_map(|g| &g.files).find(|g| {
             ops & !g.ops == 0
                 && (key == g.path
                     || g.path == "/"
@@ -281,7 +294,10 @@ impl Agent {
                         .strip_prefix(g.path.as_str())
                         .is_some_and(|rest| rest.starts_with('/')))
         });
-        if !allowed {
+        let allowed = grant.is_some();
+        if let Some(grant) = grant {
+            grant.used.fetch_add(1, Ordering::Relaxed);
+        } else {
             self.deny(&format!("file {} {}", ops_text(ops), path));
         }
         allowed
@@ -298,10 +314,15 @@ impl Agent {
     }
 
     pub fn permits_program(&self, path: &str) -> bool {
-        if !self.active() || !self.grants().flat_map(|g| &g.programs).any(|p| p == path) {
+        let grant = self
+            .active()
+            .then(|| self.grants().flat_map(|g| &g.programs).find(|p| p.0 == path))
+            .flatten();
+        let Some(grant) = grant else {
             self.deny(&format!("run {}", path));
             return false;
-        }
+        };
+        grant.1.fetch_add(1, Ordering::Relaxed);
         if self.spawns.fetch_add(1, Ordering::AcqRel) >= self.spawn_limit {
             self.deny("budget: spawns");
             return false;
@@ -491,6 +512,7 @@ fn parse(name: &str, sponsor: u64, text: &str) -> Result<(Agent, Grants), &'stat
         expires_us: 0,
         grants: AtomicPtr::new(core::ptr::null_mut()),
         request: IrqSafeSpinlock::new(None),
+        refusals: IrqSafeSpinlock::new(Vec::new()),
         amendments: AtomicU64::new(0),
         cpu_limit_us: 60_000_000,
         memory_limit: 64 << 20,
@@ -520,8 +542,9 @@ fn parse(name: &str, sponsor: u64, text: &str) -> Result<(Agent, Grants), &'stat
             "files" => grants.files.push(FileGrant {
                 path: id::normalize(subject).ok_or("agent: file grants are absolute paths")?,
                 ops: id::parse_ops(words.next().unwrap_or("read")).ok_or("agent: file operations are read,write,create,delete")?,
+                used: AtomicU64::new(0),
             }),
-            "run" => grants.programs.push(String::from(subject)),
+            "run" => grants.programs.push((String::from(subject), AtomicU64::new(0))),
             "connect" => grants.connect.push(parse_host(subject).ok_or("agent: connect takes ADDRESS:PORT")?),
             "listen" => grants.listen.push(subject.parse().map_err(|_| "agent: listen takes a port")?),
             "expires" => {
@@ -745,7 +768,7 @@ pub fn describe(a: &Agent) -> String {
             let _ = writeln!(out, "files {} {}", f.path, ops_text(f.ops));
         }
         for p in &g.programs {
-            let _ = writeln!(out, "run {}", p);
+            let _ = writeln!(out, "run {}", p.0);
         }
         for (h, p) in &g.connect {
             let _ = writeln!(out, "connect {}.{}.{}.{}:{}", h[0], h[1], h[2], h[3], p);
@@ -809,5 +832,26 @@ pub fn describe(a: &Agent) -> String {
         a.spawn_limit,
         a.write_limit
     );
+    // What the grant has been used for, and what was refused. Appended after
+    // the grant itself, which readers of this text stop at.
+    for g in a.grants() {
+        for f in &g.files {
+            let used = f.used.load(Ordering::Relaxed);
+            if used != 0 {
+                let _ = writeln!(out, "used {} files {} {}", used, f.path, ops_text(f.ops));
+            }
+        }
+        for p in &g.programs {
+            let used = p.1.load(Ordering::Relaxed);
+            if used != 0 {
+                let _ = writeln!(out, "used {} run {}", used, p.0);
+            }
+        }
+    }
+    let kept = a.refusals.lock();
+    let first = a.denied.load(Ordering::Relaxed).saturating_sub(kept.len() as u64);
+    for (i, what) in kept.iter().enumerate() {
+        let _ = writeln!(out, "denied {} {}", first + i as u64 + 1, what);
+    }
     out
 }

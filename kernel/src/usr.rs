@@ -243,6 +243,10 @@ impl Drop for SharedBuffer {
 // ---------------------------------------------------------------------------
 
 static ANONYMOUS: Spinlock<BTreeMap<u64, Vec<SharedBuffer>>> = Spinlock::new(BTreeMap::new());
+/// Which agent's memory budget each of those processes is charged to, so that
+/// a process that exits gives its share back.
+static CHARGED: Spinlock<BTreeMap<u64, &'static crate::agent::Agent>> =
+    Spinlock::new(BTreeMap::new());
 
 pub const MEMORY_MAP: u64 = 1;
 pub const MEMORY_UNMAP: u64 = 2;
@@ -268,6 +272,9 @@ pub fn memory_syscall(operation: u64, argument: u64) -> u64 {
                 }
             };
             let address = buffer.user_address;
+            if let Some(agent) = agent {
+                CHARGED.lock().insert(caller.pid, agent);
+            }
             ANONYMOUS.lock().entry(caller.pid).or_default().push(buffer);
             address
         }
@@ -295,6 +302,9 @@ pub fn memory_syscall(operation: u64, argument: u64) -> u64 {
 /// Releases every anonymous mapping a dead process owned.
 pub fn release_pid(pid: u64) {
     let removed = ANONYMOUS.lock().remove(&pid);
+    if let Some(agent) = CHARGED.lock().remove(&pid) {
+        agent.release_memory(removed.iter().flatten().map(|b| b.size()).sum());
+    }
     drop(removed);
     VA.lock().remove(&pid);
 }
