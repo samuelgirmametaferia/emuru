@@ -6,5 +6,5 @@ icon=info
 color=c9622a
 category=learn
 description=Feature demonstrations
-keywords=welcome,intro,about,demo,harvard
+keywords=welcome,intro,about,demo
 grants=files-write,launcher,ark

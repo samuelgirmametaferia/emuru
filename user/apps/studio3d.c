@@ -203,7 +203,7 @@ static void render_scene(uint32_t vw, uint32_t vh, rl_commands *cb) {
     rl_cmd_end_pass(cb);
 }
 
-/* Loads an EMSH mesh (as baked by tools/bake_models.py) as the sixth shape,
+/* Loads an EMSH mesh as the sixth shape,
  * centred and scaled to fit the same orbit distance as the built-ins. */
 static int load_model(const char *path) {
     emuru_file f;

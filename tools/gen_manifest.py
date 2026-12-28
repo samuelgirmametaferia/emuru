@@ -32,7 +32,7 @@ def add_file(path, source, executable=False, owner="system"):
 # The image carries one coherent system. The older desktops, their wallpapers
 # and the showpiece 3D programs stay in the tree and ship with EMURU_EXTRAS=1.
 EXTRAS = os.environ.get("EMURU_EXTRAS") == "1"
-EXTRA_APPS = {"harvard", "galaxy", "space", "tour", "studio3d", "video"}
+EXTRA_APPS = {"galaxy", "space", "tour", "studio3d", "video"}
 
 def shipped(app):
     return EXTRAS or app not in EXTRA_APPS

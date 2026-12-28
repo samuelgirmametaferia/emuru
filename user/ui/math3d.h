@@ -69,7 +69,7 @@ static inline mat4 m4_look_at(vec3 eye, vec3 target, vec3 up) {
     return r;
 }
 
-/* Mesh files baked by tools/bake_models.py. */
+/* Mesh files in the EMSH format. */
 typedef struct { float px, py, pz, nx, ny, nz; unsigned char r, g, b, a; } mesh_vertex;
 typedef struct { unsigned material, first, count; } mesh_group;
 #endif

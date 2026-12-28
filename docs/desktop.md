@@ -71,7 +71,7 @@ map.FFFFFF=14171A              # remap legacy palette colours for every app
 
 Apps written against the legacy light palette (`UI_WHITE`, `UI_TEXT`,
 `UI_ACCENT`, ...) inherit the theme through `map.*` without changes.
-Image tints are never remapped; dark-scene apps (Harvard, 3D Studio, Video)
+Image tints are never remapped; dark-scene apps (3D Studio, Video)
 call `ui_theme_remap(0)` to keep literal colours.
 
 ### Switching

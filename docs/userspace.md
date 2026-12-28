@@ -200,7 +200,6 @@ Every app declares itself in `/system/apps/NAME.app`: its name, icon, colour, th
 | Files | `files` | Browse, open, lock and unlock files | files-write,launcher,ark | - |
 | Galaxy | `galaxy` | 75,000 stars and clouds orbiting on the GPU, one draw call | files-read | - |
 | Hardware | `hardware` | CPUs, memory, PCI devices and storage | files-read | - |
-| Harvard | `harvard` | Harvard Yard in 3D | files-read | - |
 | Notes | `notes` | Quick notes saved to your Documents | files-write | - |
 | Paint | `paint` | Draw with brushes and shapes | files-write | - |
 | Photos | `photos` | View pictures and set your wallpaper | files-write | ppm,img |

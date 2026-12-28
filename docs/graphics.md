@@ -53,8 +53,8 @@ Header: `libc/include/rayleigh.h`. Kernel: `kernel/src/rayleigh/`. Syscall 12.
 * `rayleigh perf/3s` serial lines report per-operation cost.
 
 ### Verified (this tree)
-KVM + `virtio-gpu-gl` on Linux: desktop compositing ~115 fps, Harvard crest at
-58 fps with 4x supersampling and reflection (host: Intel UHD 620).
+KVM + `virtio-gpu-gl` on Linux: desktop compositing ~115 fps
+(host: Intel UHD 620).
 
 Software backend: QEMU's emulated CPU (TCG, no hardware virtualisation) on an
 Apple silicon Mac, standard VGA, 2 CPUs, 1280x800, medians:

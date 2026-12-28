@@ -68,7 +68,7 @@ static uint32_t fade(uint32_t c, uint32_t a8) {
 static desk_app apps[DESK_MAX_APPS];
 static int app_count;
 #define APP_COUNT app_count
-static const char *pinned_commands[] = { "files", "terminal", "edit", "harvard", "studio", "tasks", "settings" };
+static const char *pinned_commands[] = { "files", "terminal", "edit", "calc", "studio", "tasks", "settings" };
 #define PINNED_COUNT (int)(sizeof(pinned_commands) / sizeof(pinned_commands[0]))
 static int pinned[PINNED_COUNT];
 static int app_by_command(const char *command) {
