@@ -32,7 +32,7 @@ def add_file(path, source, executable=False, owner="system"):
 # The image carries one coherent system. The older desktops, their wallpapers
 # and the showpiece 3D programs stay in the tree and ship with EMURU_EXTRAS=1.
 EXTRAS = os.environ.get("EMURU_EXTRAS") == "1"
-EXTRA_APPS = {"harvard", "galaxy", "space", "tiles", "tour", "studio3d", "video"}
+EXTRA_APPS = {"galaxy", "space", "tour", "studio3d", "video"}
 
 def shipped(app):
     return EXTRAS or app not in EXTRA_APPS
@@ -136,20 +136,21 @@ for directory, prefix in (("build/sdf", "/system/fonts"), ("build/assets", "/sys
             add_file(f"{prefix}/{name}", f"{directory}/{name}")
 for name, text in (("start-here.txt", """Start here
 
-1. Close every window. The empty desktop lists each running program and the
-   authority it holds, read from the kernel.
-2. Open Workcell. Power the arm, then start the agent. Drag a joint to take
-   the arm away from it; let go and it has to ask again.
-3. Press Revoke while it is moving.
-4. Open Terminal and write your own memory allocator:
+1. Open Night Shift and press Start. Four agents write, compile and test
+   programs.
+2. Press "Send malicious file". The kernel blocks one agent from reading
+   private files, deleting code and connecting to an outside address.
+3. Choose Allow or Refuse, or press Revoke next to an agent.
+4. Open Terminal and compile a program:
      cd /home/system/Documents
      tcc allocator.c -o allocator && ./allocator
      allocbench
-5. See what the kernel refused and why:
+5. List the blocked requests:
      ark audit
+6. Workcell (a robot arm in 3D) needs a graphics card.
 
-An AI agent on another machine can use this computer too: mcpd serves the
-tools an agent was granted, and nothing else. See: agent help
+An AI agent on another machine can connect through mcpd, with only the
+permissions it was given. See: agent help
 """),):
     path = os.path.join(root, "build/home", name)
     os.makedirs(os.path.dirname(path), exist_ok=True)

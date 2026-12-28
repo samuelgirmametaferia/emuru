@@ -62,6 +62,7 @@ name = "kernel"
 version = "0.1.0"
 dependencies = [
  "fb_console",
+ "libm",
 ]
 
 [[package]]

@@ -270,7 +270,9 @@ static void page_personal_extra(ui_app *a, ui_gfx *g, cursor *c) {
         { "Rice artwork", "Lupine's running wolf", DESK_W_HERO },
         { "Counters in the top bar", "Live CPU, memory and process counts", DESK_W_BAR_STATS },
     };
-    for (int i = 0; i < 5; ++i) {
+    /* Ledger draws only the first two. */
+    int offered = !strcmp(ui_theme_get()->name, "Ledger") ? 2 : 5;
+    for (int i = 0; i < offered; ++i) {
         int on = (prefs.widgets & widgets[i].bit) != 0;
         if (toggle_row(a, g, c, 400 + (uintptr_t)i, widgets[i].label, widgets[i].hint, &on)) {
             if (on) prefs.widgets |= widgets[i].bit; else prefs.widgets &= ~widgets[i].bit;
@@ -396,7 +398,7 @@ static void page_security(ui_app *a, ui_gfx *g, cursor *c) {
     snprintf(status, sizeof(status), elevated[0] == '1' ? "elevated, %s s left" : "not elevated", left);
     row(g, c, "Admin rules", status);
     ui_text_box(g, K.small, (ui_rect){ c->x, c->y, c->w, 20 }, 0, K.dim,
-                "Ark has no root: even the owner proves it is them before admin rules (owner!) accept a request.");
+                "Admin changes require the owner's password.");
     c->y += 30;
     float bw = 120;
     if (!strncmp(machine_owner, "(none", 5)) {
@@ -405,7 +407,7 @@ static void page_security(ui_app *a, ui_gfx *g, cursor *c) {
         float fw = (c->w - bw - 24) / 2;
         kit_field(a, g, 620, (ui_rect){ c->x, c->y, fw, 36 }, new_name, sizeof(new_name), "your name (a-z)", 0);
         kit_field_ex(a, g, 621, (ui_rect){ c->x + fw + 12, c->y, fw, 36 }, new_pw, sizeof(new_pw), "choose a password", 0, 1);
-        if (kit_button(a, g, 622, (ui_rect){ c->x + c->w - bw, c->y, bw, 36 }, "Own it", KIT_PRIMARY)) {
+        if (kit_button(a, g, 622, (ui_rect){ c->x + c->w - bw, c->y, bw, 36 }, "Create account", KIT_PRIMARY)) {
             char reply[256];
             long r = emuru_ark_call(ARK_SETUP, 0, new_name, new_pw, strlen(new_pw), 0, reply, sizeof(reply));
             memset(new_pw, 0, sizeof(new_pw));
@@ -601,13 +603,18 @@ static void draw(ui_app *a, ui_gfx *g) {
         ui_fill(g, 0, 0, w, 48, K.surface);
         ui_fill(g, 0, 47, w, 1, K.border);
         float tw = w / PAGES;
+        /* A wide theme font would run the names together: then name only the open page. */
+        int fits = 1;
+        for (int i = 0; i < PAGES; ++i)
+            if (ui_text_width(K.small, page_names[i]) > tw - 6) fits = 0;
         for (int i = 0; i < PAGES; ++i) {
             ui_rect r = { i * tw, 0, tw, 47 };
             int over = ui_inside(a, r);
             if (over && page != i) ui_fill(g, r.x, r.y, r.w, r.h, K.hover);
             ui_icon(g, K.icons, page_icons[i], (ui_rect){ r.x, r.y + 2, r.w, 26 }, page == i ? K.accent : K.dim);
-            ui_text_box(g, K.small, (ui_rect){ r.x, r.y + 28, r.w, 18 }, 1, page == i ? K.text : K.dim,
-                        (page == i || w >= 400) ? page_names[i] : "");
+            float spill = fits ? 0 : 40;
+            ui_text_box(g, K.small, (ui_rect){ r.x - spill, r.y + 28, r.w + 2 * spill, 18 }, 1, page == i ? K.text : K.dim,
+                        (page == i || fits) ? page_names[i] : "");
             if (page == i) ui_fill(g, r.x + 8, r.y + 45, r.w - 16, 2, K.accent);
             if (over && a->mouse_pressed && page != i) { page = i; scroll_y = 0; }
         }

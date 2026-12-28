@@ -5,6 +5,6 @@ exec=/system/apps/authority
 icon=lock
 color=9b6bd8
 category=system
-description=See who can do what: principals, guards, audit
+description=Users, permissions and audit log
 keywords=ark,security,permissions,capabilities
 grants=files-read,launcher,ark

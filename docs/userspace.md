@@ -176,13 +176,14 @@ programs can parse the output. `grep` and
 
 ### Boot roles
 
-- With a VirGL GPU, pid 1 is `/system/init`. It starts the chosen desktop
+- With a display, pid 1 is `/system/init`, whether Rayleigh draws on a VirGL
+  GPU or on the CPU. It starts the chosen desktop
   (`/system/rices/<name>/desktop`), restarts it if it crashes, falls back to
   the default rice after repeated crashes, reaps orphaned applications, and
   performs rice switches. A desktop only writes its request to
   `/home/system/.rice`, and init replaces the whole session.
-- Without a GPU, pid 1 is `/system/console`, which runs `sh` and restarts it
-  whenever it exits.
+- When `t` is pressed at boot, or there is no display, pid 1 is
+  `/system/console`, which runs `sh` and restarts it whenever it exits.
 
 ## Apps
 
@@ -199,7 +200,6 @@ Every app declares itself in `/system/apps/NAME.app`: its name, icon, colour, th
 | Files | `files` | Browse, open, lock and unlock files | files-write,launcher,ark | - |
 | Galaxy | `galaxy` | 75,000 stars and clouds orbiting on the GPU, one draw call | files-read | - |
 | Hardware | `hardware` | CPUs, memory, PCI devices and storage | files-read | - |
-| Harvard | `harvard` | Harvard Yard in 3D | files-read | - |
 | Notes | `notes` | Quick notes saved to your Documents | files-write | - |
 | Paint | `paint` | Draw with brushes and shapes | files-write | - |
 | Photos | `photos` | View pictures and set your wallpaper | files-write | ppm,img |

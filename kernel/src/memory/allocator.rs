@@ -30,16 +30,17 @@ static ALLOCATOR: KernelAllocator = KernelAllocator;
 
 unsafe impl GlobalAlloc for KernelAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let size = layout.size();
         let align = layout.align();
+        // A slab class is aligned to its size, so alignment only picks the class.
+        let size = layout.size().max(align);
         let hhdm = HHDM_OFFSET.load(Ordering::Acquire);
         if hhdm == 0 || size == 0 {
             return core::ptr::null_mut();
         }
 
-        // If size exceeds slab limits or alignment requires custom handling,
+        // If the size or alignment exceeds the slab limits,
         // fall back to direct PMM frame allocation with an 8-byte metadata header.
-        if size > 1024 || align > 8 {
+        if size > 1024 {
             // When allocating via PMM pages, ensure the returned pointer satisfies
             // the requested alignment. Reserve space for a usize header immediately
             // before the returned pointer so deallocation can recover the order.
@@ -122,11 +123,12 @@ unsafe impl GlobalAlloc for KernelAllocator {
             return;
         }
 
-        let size = layout.size();
         let align = layout.align();
+        // A slab class is aligned to its size, so alignment only picks the class.
+        let size = layout.size().max(align);
         let hhdm = HHDM_OFFSET.load(Ordering::Acquire);
 
-        if size > 1024 || align > 8 {
+        if size > 1024 {
             let header_ptr = ptr.sub(core::mem::size_of::<LargeAllocationHeader>())
                 as *const LargeAllocationHeader;
             let header = core::ptr::read(header_ptr);

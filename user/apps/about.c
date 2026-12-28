@@ -41,12 +41,12 @@ static void draw(ui_app *app, ui_gfx *g) {
     emuru_system_info s;
     char line[128];
     if (emuru_system_query(&s) == 0) {
-        snprintf(line, sizeof(line), "%u CPUs  \xc2\xb7  %llu MiB memory  \xc2\xb7  %u processes", s.cpus,
+        snprintf(line, sizeof(line), "%u CPU%s  \xc2\xb7  %llu MiB memory  \xc2\xb7  %u processes", s.cpus, s.cpus == 1 ? "" : "s",
                  (unsigned long long)(s.memory_total >> 20), s.processes);
         ui_text(g, f_small, pad, y, t->dim, line);
         y += f_small->line_height + 4;
     }
-    ui_text(g, f_small, pad, y, t->dim, "A capability kernel in Rust, a native userspace in C, drawn by Rayleigh on the GPU.");
+    ui_text(g, f_small, pad, y, t->dim, "A capability kernel in Rust, a native userspace in C, drawn by Rayleigh.");
     (void)h;
 }
 

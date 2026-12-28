@@ -38,9 +38,9 @@ enum { HIT_NONE, HIT_CLIENT, HIT_TITLE, HIT_MIN, HIT_MAX, HIT_CLOSE,
 static desk_app apps[DESK_MAX_APPS];
 static int app_count;
 #define APP_COUNT app_count
-static const char *pinned_commands[] = { "files", "terminal", "edit", "harvard", "studio", "video" };
-static const char *desktop_commands[] = { "harvard", "files", "terminal", "edit", "studio", "settings" };
-static const char *tile_commands[] = { "harvard", "studio", "terminal", "edit", "files", "video", "calc", "tasks",
+static const char *pinned_commands[] = { "files", "terminal", "edit", "calc", "studio", "video" };
+static const char *desktop_commands[] = { "photos", "files", "terminal", "edit", "studio", "settings" };
+static const char *tile_commands[] = { "photos", "studio", "terminal", "edit", "files", "video", "calc", "tasks",
                                        "paint", "settings" };
 #define PINNED_COUNT 6
 #define DESKTOP_ICON_COUNT 6
@@ -121,7 +121,7 @@ static int point_in(ui_rect r);
 static int shown(const managed *w) { return w->used && !w->minimized && w->desk == d.desk; }
 
 static ui_font *f_regular, *f_small, *f_semibold, *f_title, *f_clock;
-static ui_font *i20, *i32, *i48, *i16;
+static ui_font *i20, *i32, *i16;
 
 /* ------------------------------------------------------------------------ */
 
@@ -867,14 +867,7 @@ static void draw_start(uint64_t now) {
         /* Bottom scrim: keeps the white label >= 4.5:1 on light tile colours. */
         ui_gradient(g, tl->x, ty + tl->h - 34, tl->w, 34, 0x00000000, UI_ALPHA(0x000000, a * 96 / 255));
         if (over) { ui_fill(g, tl->x, ty, tl->w, tl->h, 0x20ffffff); ui_border(g, tl->x, ty, tl->w, tl->h, 2, 0x80ffffff); }
-        if (tl->app == app_by_command("harvard") && tl->w > 150) {
-            /* Live tile: Harvard crest teaser */
-            ui_icon(g, i48, ICON_SCHOOL, (ui_rect){ tl->x + 10, ty + 10, 64, 64 }, UI_ALPHA(0xffffff, a));
-            ui_text(g, f_semibold, tl->x + 82, ty + 22, UI_ALPHA(0xffffff, a), "VERITAS");
-            ui_text(g, f_small, tl->x + 82, ty + 46, UI_ALPHA(0xffd7dc, a), "Harvard in 3D");
-        } else {
-            ui_icon(g, i32, app->icon, (ui_rect){ tl->x, ty, tl->w, tl->h - 18 }, UI_ALPHA(0xffffff, a));
-        }
+        ui_icon(g, i32, app->icon, (ui_rect){ tl->x, ty, tl->w, tl->h - 18 }, UI_ALPHA(0xffffff, a));
         ui_text(g, f_small, tl->x + 8, ty + tl->h - 22, UI_ALPHA(0xffffff, a), app->name);
     }
     ui_clip_pop(g);
@@ -1410,7 +1403,6 @@ int main(int argc, char **argv) {
     i16 = ui_font_get("icons", 16);
     i20 = ui_font_get("icons", 20);
     i32 = ui_font_get("icons", 32);
-    i48 = ui_font_get("icons", 48);
     app_count = desk_apps_load(apps, DESK_MAX_APPS);
     for (int i = 0; i < PINNED_COUNT; ++i) pinned[i] = app_by_command(pinned_commands[i]);
     for (int i = 0; i < DESKTOP_ICON_COUNT; ++i) desktop_icons[i] = app_by_command(desktop_commands[i]);

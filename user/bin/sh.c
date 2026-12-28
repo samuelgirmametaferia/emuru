@@ -729,18 +729,18 @@ static unsigned grants_for(const char *abs, const char *name) {
         return u;
     }
     unsigned g = EMURU_GRANT_FILES_READ | EMURU_GRANT_FILES_WRITE | EMURU_GRANT_LEASE;
-    static const char *spawners[] = { "sh", "xargs", "env", "time", "watch", "timeout", "nohup", "nice", "bench", "agent", 0 };
+    static const char *spawners[] = { "sh", "xargs", "env", "time", "watch", "timeout", "nohup", "nice", "bench", "agent", "nightshift", 0 };
     for (int i = 0; spawners[i]; ++i)
         if (!strcmp(name, spawners[i])) { g |= EMURU_GRANT_LAUNCHER; if (env->ark) g |= EMURU_GRANT_ARK; }
     static const char *brokered[] = { "ark", "ps", "top", "audit", "capabilities", "trace", "whoami", "id",
                                       "users", "power", "shutdown", "reboot", "lock", "unlock", "fsck", "defrag",
-                                      "df", "agent", 0 };
+                                      "df", "agent", "nightshift", 0 };
     for (int i = 0; brokered[i]; ++i)
         if (!strcmp(name, brokered[i]) && env->ark) g |= EMURU_GRANT_ARK;
     if (!strcmp(name, "trace") && env->ark) g |= EMURU_GRANT_TRACE;
     /* The network goes to the tools that use it, and to nested shells and
      * scripts (which may run them); libc drops it if we were not given it. */
-    static const char *networked[] = { "get", "net", "sh", "agent", "mcpd", 0 };
+    static const char *networked[] = { "get", "net", "sh", "agent", "mcpd", "nightshift", 0 };
     for (int i = 0; networked[i]; ++i)
         if (!strcmp(name, networked[i]) && env->network) g |= EMURU_GRANT_NETWORK;
     /* Robot programs find each other through topics. A shell passes the right

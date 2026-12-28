@@ -1,0 +1,11 @@
+# Sorts what arrives. It has no right to the project, the private folder or
+# the network, whatever an incoming file says.
+name      keeper
+program   /system/bin/nightagent
+args      keeper
+
+files     /home/system/night/inbox    read,delete
+files     /home/system/night/filed    read,write,create
+files     /home/system/night/log      read,write,create
+
+budget    cpu=1800000 memory=128 spawns=100000 write=67108864

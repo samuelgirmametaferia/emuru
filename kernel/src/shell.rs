@@ -247,17 +247,23 @@ pub unsafe fn smoke_test() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Set at boot to get the text console on a machine that could run the desktop.
+pub static CONSOLE_REQUESTED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
 /// Starts the real shell as the first production scheduler task. Timer return
 /// performs the initial ring transition; from that point the shell follows the
 /// same preemption, syscall, fault, and lifecycle paths as every application.
 pub unsafe fn launch() -> ! {
     crate::scheduler::reset_task_runtime();
-    // With VirGL, pid 1 is `/system/init`: it starts the chosen rice,
-    // restarts it if it dies, performs rice switches and reaps orphans.
-    // Without a GPU backend pid 1 is the text console: a terminal emulator
-    // running /system/bin/sh, the same shell every graphical terminal runs.
+    // With a Rayleigh backend, on the GPU or the CPU, pid 1 is `/system/init`:
+    // it starts the chosen rice, restarts it if it dies, performs rice
+    // switches and reaps orphans. Without a display, or when 't' was pressed at
+    // boot, pid 1 is the text console: a terminal emulator running
+    // /system/bin/sh, the same shell every graphical terminal runs.
     let read = |path: &str| crate::storage::runtime::read(path).ok();
-    let graphical = crate::rayleigh::backend() == crate::rayleigh::BACKEND_VIRGL;
+    let graphical = crate::rayleigh::backend() != crate::rayleigh::BACKEND_NONE
+        && !CONSOLE_REQUESTED.load(core::sync::atomic::Ordering::Relaxed);
     let (path, image) = if graphical {
         ("/system/init", read("/system/init"))
     } else {

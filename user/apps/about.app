@@ -5,6 +5,6 @@ exec=/system/apps/about
 icon=info
 color=9d7bff
 category=system
-description=What Emuru is and who builds it
+description=System information
 keywords=about,version,system,info
 grants=files-read

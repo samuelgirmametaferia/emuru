@@ -143,7 +143,7 @@ static void sample(int force) {
         if (procs[i].pid == self_pid) {
             verdict[i] = V_SELF;
             snprintf(verdict_text[i], sizeof(verdict_text[i]),
-                     "this is Authority itself; it holds only the capabilities listed on the right");
+                     "this app");
             continue;
         }
         char req[48];
@@ -265,10 +265,10 @@ static void chip(ui_gfx *g, float *x, float *y, float x0, float max_x, const cha
 }
 
 static uint32_t verdict_color(int v) {
-    return v == V_SELF ? K.accent : v == V_CONTAINED ? K.ok : v == V_OUTSIDE ? K.danger : K.faint;
+    return v == V_SELF ? K.dim : v == V_CONTAINED ? K.ok : v == V_OUTSIDE ? K.danger : K.faint;
 }
 static const char *verdict_word(int v) {
-    return v == V_SELF ? "you" : v == V_CONTAINED ? "may end" : v == V_OUTSIDE ? "refused" : "unknown";
+    return v == V_SELF ? "this app" : v == V_CONTAINED ? "can be ended" : v == V_OUTSIDE ? "blocked" : "unknown";
 }
 
 /* ---- panels ------------------------------------------------------------------ */
@@ -278,13 +278,13 @@ static void draw_header(ui_gfx *g, float w) {
     ui_icon(g, K.icons_big, ICON_LOCK, (ui_rect){ KIT_PAD, 14, 28, 28 }, K.accent);
     ui_text(g, K.title, KIT_PAD + 36, 12, K.text, "Authority");
     kit_label(g, K.small, (ui_rect){ KIT_PAD + 36, 42, w - 2 * KIT_PAD - 300, 20 }, 0, K.dim,
-              "Which programs this app may end. Every answer below comes from the ark broker.");
+              "Running programs, and which of them this app can end.");
     char facts[160], up[32];
     fmt_duration(sys.uptime_us, up, sizeof(up));
     if (have_cpu && cpu.tsc_mhz)
-        snprintf(facts, sizeof(facts), "%u CPUs \xc2\xb7 %.1f GHz \xc2\xb7 up %s", sys.cpus, cpu.tsc_mhz / 1000.0, up);
+        snprintf(facts, sizeof(facts), "%u CPU%s \xc2\xb7 %.1f GHz \xc2\xb7 up %s", sys.cpus, sys.cpus == 1 ? "" : "s", cpu.tsc_mhz / 1000.0, up);
     else
-        snprintf(facts, sizeof(facts), "%u CPUs \xc2\xb7 up %s", sys.cpus, up);
+        snprintf(facts, sizeof(facts), "%u CPU%s \xc2\xb7 up %s", sys.cpus, sys.cpus == 1 ? "" : "s", up);
     ui_text_box(g, K.body, (ui_rect){ w - 320 - KIT_PAD, 12, 320, 24 }, 2, K.text, facts);
     char who[96];
     snprintf(who, sizeof(who), "this app: pid %lu \xc2\xb7 %d processes", (unsigned long)self_pid, nproc);
@@ -292,19 +292,17 @@ static void draw_header(ui_gfx *g, float w) {
 }
 
 static const char *const try_steps[3] = {
-    "Select init and press Terminate. Ark refuses, and the refusal is recorded: nobody may end pid 1, and no "
-    "program holds a key that overrides that.",
-    "Press Spawn child. Authority starts /system/bin/sleep with zero grants: no files, no GPU, no launcher, "
-    "no ark. It appears under this app in the tree.",
-    "Select the child and press Terminate (or Delete). Ark approves: the child belongs to this session. "
-    "Another person's programs, and agents somebody else sponsors, would be refused.",
+    "Select init and press Terminate. The request is blocked and logged. No program can end init (pid 1).",
+    "Press Start child. This starts /system/bin/sleep with no permissions. It appears under this app in the list.",
+    "Select the child and press Terminate (or Delete). The request is allowed, because this app's session "
+    "started it.",
 };
 
 static void draw_tree(ui_app *a, ui_gfx *g, ui_rect area) {
     /* Column header */
     ui_fill(g, area.x, area.y, area.w, 30, K.surface);
     /* The long label shortens before it can run into the right-hand one. */
-    const char *verdict_head = "ARK SAYS";
+    const char *verdict_head = "ACCESS";
     float head_w = ui_text_width(K.small, verdict_head) + SCROLL_W + 24;
     const char *tree = "PROCESSES  (parent started child)";
     if (ui_text_width(K.small, tree) > area.w - head_w - 12) tree = "PROCESSES";
@@ -424,7 +422,7 @@ static void draw_side(ui_app *a, ui_gfx *g, ui_rect area) {
     y += 2 * rr + 6 + 48;
 
     /* This app's capabilities */
-    section(g, x, y, w, "CAPABILITIES THIS APP HOLDS");
+    section(g, x, y, w, "PERMISSIONS OF THIS APP");
     y += 22;
     const emuru_environment *env = emuru_env();
     float cx = x;
@@ -436,7 +434,7 @@ static void draw_side(ui_app *a, ui_gfx *g, ui_rect area) {
     chip(g, &cx, &y, x, x + w, "Display", env->display != 0);
     y += 34;
     y += wrap(g, K.small, x, y, w, K.faint,
-              "Granted by whoever launched this app, one flag at a time. Absent means absent: there is no root to fall back on.", 3);
+              "Set by the program that started this app. There is no root account.", 3);
     y += 10;
 
     /* Selected process */
@@ -465,7 +463,7 @@ static void draw_side(ui_app *a, ui_gfx *g, ui_rect area) {
         float bw = (w - KIT_GAP) / 2;
         if (kit_button_ex(a, g, 1, (ui_rect){ x, y, bw, KIT_ROW }, "Terminate", ICON_CLOSE, KIT_PRIMARY, have_ark, 0))
             terminate_selected();
-        if (kit_button_ex(a, g, 2, (ui_rect){ x + bw + KIT_GAP, y, bw, KIT_ROW }, "Spawn child", ICON_ADD, KIT_BUTTON,
+        if (kit_button_ex(a, g, 2, (ui_rect){ x + bw + KIT_GAP, y, bw, KIT_ROW }, "Start child", ICON_ADD, KIT_BUTTON,
                           env->launcher != 0, 0))
             spawn_worker();
         y += KIT_ROW + 10;
@@ -478,19 +476,18 @@ static void draw_side(ui_app *a, ui_gfx *g, ui_rect area) {
         ui_rect box = { x, y, w, th + 32 };
         ui_round(g, box.x, box.y, box.w, box.h, 6, UI_ALPHA(c, 0x24));
         ui_border(g, box.x, box.y, box.w, box.h, 1, c);
-        ui_text(g, K.bold, x + 12, y + 6, c, decision_ok == 1 ? "APPROVED BY ARK" : decision_ok == 2 ? "CHILD STARTED" : "DENIED BY ARK");
+        ui_text(g, K.bold, x + 12, y + 6, c, decision_ok == 1 ? "ALLOWED" : decision_ok == 2 ? "CHILD STARTED" : "BLOCKED");
         wrap(g, K.small, x + 12, y + 24, w - 20, K.text, decision, 3);
         y += box.h + 10;
     }
 
     /* Broker log */
     if (y + 60 < bottom) {
-        section(g, x, y, w, "BROKER LOG");
+        section(g, x, y, w, "REQUEST LOG");
         y += 22;
         if (!log_count) {
             wrap(g, K.small, x, y, w, K.faint,
-                 "Select any process and press Terminate. Ark answers, and "
-                 "the answer appears here.", 4);
+                 "No requests yet.", 4);
         }
         ui_font *mono = ui_font_get("mono", 12);
         for (int k = log_count - 1; k >= 0 && y + 36 < bottom; --k) {
@@ -511,7 +508,7 @@ static void draw_footer(ui_gfx *g, float w, float h) {
     ui_fill(g, 0, h - FOOT_H, w, 1, K.border);
     float x = KIT_PAD;
     struct { int v; const char *t; } legend[] = {
-        { V_SELF, "this app" }, { V_CONTAINED, "ark lets this app end it" }, { V_OUTSIDE, "ark refuses" },
+        { V_SELF, "this app" }, { V_CONTAINED, "can be ended" }, { V_OUTSIDE, "blocked" },
     };
     for (int i = 0; i < 3; ++i) {
         ui_circle(g, x + 5, h - FOOT_H / 2, 5, verdict_color(legend[i].v));
@@ -521,7 +518,7 @@ static void draw_footer(ui_gfx *g, float w, float h) {
         x += tw + 20;
     }
     kit_label(g, K.small, (ui_rect){ x, h - FOOT_H, w - x - KIT_PAD, FOOT_H }, 2, K.faint,
-              "No root. A program may end its own session's programs and the agents it sponsors.");
+              "An app can end programs from its own session and the agents it started.");
 }
 
 static void draw(ui_app *a, ui_gfx *g) {

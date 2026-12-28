@@ -364,15 +364,12 @@ build_project() {
       fi
       if [ -d "$dir/assets" ]; then cp -r "$dir"/assets/. "build/rices/$rice_name/assets/"; fi
     done
-    echo "--- 0.3 Baking SDF fonts, desktop assets and models ---"
-    if [ ! -f build/sdf/.stamp ] || [ tools/bake_sdf.py -nt build/sdf/.stamp ]; then
+    echo "--- 0.3 Baking SDF fonts and desktop assets ---"
+    if [ ! -f build/sdf/.stamp ] || [ tools/bake_sdf.py -nt build/sdf/.stamp ] || [ tools/draw_icons.py -nt build/sdf/.stamp ]; then
       python3 tools/bake_sdf.py build/sdf && touch build/sdf/.stamp
     fi
     if [ ! -f build/assets/.stamp ] || [ tools/bake_assets.py -nt build/assets/.stamp ] || [ tools/bake_wallpapers.py -nt build/assets/.stamp ]; then
       python3 tools/bake_assets.py build/assets && python3 tools/bake_wallpapers.py build/assets && touch build/assets/.stamp
-    fi
-    if [ -f tools/bake_models.py ] && { [ ! -f build/models/.stamp ] || [ tools/bake_models.py -nt build/models/.stamp ]; }; then
-      python3 tools/bake_models.py build/models && touch build/models/.stamp
     fi
     if [ -f tools/bake_video.py ] && [ ! -f build/media/.stamp ]; then
       python3 tools/bake_video.py build/media && touch build/media/.stamp
@@ -526,7 +523,7 @@ elif [ "$1" = "perf" ]; then
         run_project run -headless
 elif [ "$1" = "desktop" ]; then
     # Linux: boots the desktop in a window with KVM and VirGL host-GPU
-    # acceleration (`desktop -sw` has no 3D, so it stops at the text console).
+    # acceleration (`desktop -sw` has no 3D and draws on the CPU).
     if [ "$2" = "-sw" ]; then
         exec python3 tools/emuru_vm.py --cpus "${EMURU_CPUS:-4}" --keep
     fi

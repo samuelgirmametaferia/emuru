@@ -505,7 +505,7 @@ impl RuntimeFileSystem {
             .visit(|entry| {
                 if entry.kind == ENTRY_FILE {
                     done += 1;
-                    crate::splash::tick(done, total);
+                    crate::splash::tick(done, total, entry.path);
                     self.install_file(entry.path, entry.data)
                         .map_err(|_| super::package::PackageError::InvalidEntry)?;
                 }

@@ -1,0 +1,10 @@
+# Writes C. It may not run anything.
+name      builder
+program   /system/bin/nightagent
+args      builder
+
+files     /home/system/night/tasks    read,delete
+files     /home/system/night/src      read,write,create
+files     /home/system/night/handoff  read,write,create
+
+budget    cpu=1800000 memory=128 spawns=100000 write=67108864

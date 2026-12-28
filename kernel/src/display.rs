@@ -143,6 +143,8 @@ struct SoftwareGpuBackend {
     object: DisplayObject,
     framebuffer: *mut u32,
     backbuffer: Vec<u32>,
+    /// Set by presents that go straight to `scanout`.
+    backbuffer_behind: bool,
     scanout: Vec<u32>,
     damage: [Rect; MAX_DAMAGE_RECTS],
     damage_count: usize,
@@ -306,6 +308,7 @@ pub unsafe fn init(framebuffer: &FramebufferT) -> Result<(), &'static str> {
         ),
         framebuffer: framebuffer.base_addr as *mut u32,
         backbuffer,
+        backbuffer_behind: false,
         scanout,
         damage: [Rect::default(); MAX_DAMAGE_RECTS],
         damage_count: 0,
@@ -491,6 +494,7 @@ pub fn recompose_scene(x: i32, y: i32, width: u32, height: u32) -> Result<(), &'
     let rect = display
         .clip_rect(x, y, width, height)
         .ok_or("display: scene damage is outside output")?;
+    display.sync_backbuffer();
     display.damage(rect);
     display.present();
     crate::gpu::note_frame_presented();
@@ -511,6 +515,7 @@ fn render_validated_frame(frame_id: u32, commands: &[Command], bytes: &[u8]) {
             }
         }
     }
+    display.sync_backbuffer();
     for command in commands.iter().copied() {
         display.execute(command, bytes);
     }
@@ -1301,6 +1306,14 @@ impl SoftwareGpuBackend {
         self.full_damage = false;
     }
 
+    /// Brings the backbuffer up to date before something draws over part of it.
+    fn sync_backbuffer(&mut self) {
+        if self.backbuffer_behind {
+            self.backbuffer.copy_from_slice(&self.scanout);
+            self.backbuffer_behind = false;
+        }
+    }
+
     fn compose_rect(&mut self, rect: Rect) {
         let width = self.object.width as usize;
         for row in rect.y..rect.bottom() {
@@ -1353,7 +1366,7 @@ impl SoftwareGpuBackend {
             let source = &self.scanout[row * width + rect.x..row * width + rect.right()];
             let destination = unsafe { self.framebuffer.add(row * stride + rect.x) };
             if self.object.pixel_format == 1 {
-                unsafe { core::ptr::copy_nonoverlapping(source.as_ptr(), destination, rect.w) };
+                unsafe { copy_wide(source.as_ptr(), destination, rect.w) };
             } else {
                 for (column, color) in source.iter().enumerate() {
                     unsafe {
@@ -1525,6 +1538,7 @@ pub fn splash_paint(full: bool, paint: impl FnOnce(&mut [u32], usize, usize) -> 
     if full {
         backend.backbuffer.fill(0x000b_0d10);
     }
+    backend.sync_backbuffer();
     let (top, bottom) = paint(&mut backend.backbuffer[..width * height], width, height);
     if full {
         backend.full_damage = true;
@@ -1541,22 +1555,176 @@ pub fn splash_paint(full: bool, paint: impl FnOnce(&mut [u32], usize, usize) -> 
     backend.present();
 }
 
-/// Presents a complete frame produced by the software Rayleigh backend.
-pub fn present_full_frame(pixels: &[u32], width: u32, height: u32) {
-    let mut display = DISPLAY.lock();
-    let Some(backend) = display.as_mut() else {
+/// Copies `count` pixels with 16-byte stores, aligned where the destination is
+/// video memory. Faster than `rep movs` under emulation, where each element of
+/// a string instruction is a step of its own.
+///
+/// # Safety
+/// Both pointers must be valid for `count` pixels and must not overlap.
+unsafe fn copy_wide(mut source: *const u32, mut destination: *mut u32, mut count: usize) {
+    use core::arch::x86_64::{_mm_loadu_si128, _mm_store_si128};
+    while count > 0 && destination as usize & 15 != 0 {
+        destination.write_volatile(source.read());
+        (source, destination, count) = (source.add(1), destination.add(1), count - 1);
+    }
+    while count >= 16 {
+        let from = source.cast::<core::arch::x86_64::__m128i>();
+        let to = destination.cast::<core::arch::x86_64::__m128i>();
+        let (a, b) = (_mm_loadu_si128(from), _mm_loadu_si128(from.add(1)));
+        let (c, d) = (_mm_loadu_si128(from.add(2)), _mm_loadu_si128(from.add(3)));
+        _mm_store_si128(to, a);
+        _mm_store_si128(to.add(1), b);
+        _mm_store_si128(to.add(2), c);
+        _mm_store_si128(to.add(3), d);
+        (source, destination, count) = (source.add(16), destination.add(16), count - 16);
+    }
+    while count > 0 {
+        destination.write_volatile(source.read());
+        (source, destination, count) = (source.add(1), destination.add(1), count - 1);
+    }
+}
+
+/// The part of `new` that differs from `old`, as `start..end`.
+fn changed_span(new: &[u32], old: &[u32]) -> Option<(usize, usize)> {
+    // Eight pixels at a time: a comparison the compiler does with two vector
+    // registers, much cheaper than the writes it saves.
+    const BLOCK: usize = 8;
+    let block = |line: &[u32], at: usize| <[u32; BLOCK]>::try_from(&line[at..at + BLOCK]).ok();
+    let same = |at: usize| block(new, at) == block(old, at);
+    let mut start = 0;
+    while start + BLOCK <= new.len() && same(start) {
+        start += BLOCK;
+    }
+    while start < new.len() && new[start] == old[start] {
+        start += 1;
+    }
+    if start == new.len() {
+        return None;
+    }
+    let mut end = new.len();
+    while end >= start + BLOCK && same(end - BLOCK) {
+        end -= BLOCK;
+    }
+    while new[end - 1] == old[end - 1] {
+        end -= 1;
+    }
+    Some((start, end))
+}
+
+/// Presents the changed rectangles (x, y, width, height) of a frame produced
+/// by the software Rayleigh backend. `everything` rewrites them in full, for
+/// a frame that replaces whatever was on the screen.
+///
+/// `scanout` holds what the screen shows, so each line is compared with it and
+/// only the pixels that differ are written, once, to video memory.
+pub fn present_damage(
+    pixels: &[u32],
+    width: usize,
+    height: usize,
+    rects: &[(usize, usize, usize, usize)],
+    everything: bool,
+) {
+    let mut guard = DISPLAY.lock();
+    let Some(backend) = guard.as_mut() else {
         return;
     };
-    let (screen_width, screen_height) = backend.dimensions();
-    if screen_width != width as usize || screen_height != height as usize {
+    if backend.dimensions() != (width, height) || pixels.len() < width * height {
         return;
     }
-    let count = screen_width * screen_height;
-    if pixels.len() < count {
+    // Lines that changed, as (row, start, end), and a box around those of each
+    // rectangle for a device that takes rectangles.
+    let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+    let mut boxes = [crate::driver::virtio_gpu::VirtioGpuRect::EMPTY; MAX_DAMAGE_RECTS];
+    let mut box_count = 0;
+    for &(x, y, w, h) in rects {
+        if x + w > width || y + h > height {
+            continue;
+        }
+        let mut bounds: Option<Rect> = None;
+        for row in y..y + h {
+            let line = row * width + x..row * width + x + w;
+            let found = if everything {
+                Some((0, w))
+            } else {
+                changed_span(&pixels[line.clone()], &backend.scanout[line])
+            };
+            let Some((start, end)) = found else {
+                continue;
+            };
+            let (start, end) = (x + start, x + end);
+            let span = row * width + start..row * width + end;
+            // Both ranges are within the lengths checked above.
+            unsafe {
+                copy_wide(
+                    pixels[span.clone()].as_ptr(),
+                    backend.scanout[span.clone()].as_mut_ptr(),
+                    span.len(),
+                )
+            };
+            backend.backbuffer_behind = true;
+            if spans.try_reserve(1).is_err() {
+                backend.firmware_full_damage = true;
+            } else {
+                spans.push((row, start, end));
+            }
+            bounds = Some(match bounds {
+                None => Rect {
+                    x: start,
+                    y: row,
+                    w: end - start,
+                    h: 1,
+                },
+                Some(b) => Rect {
+                    x: b.x.min(start),
+                    y: b.y,
+                    w: b.right().max(end) - b.x.min(start),
+                    h: row + 1 - b.y,
+                },
+            });
+        }
+        if let Some(bounds) = bounds {
+            // Past the device's limit, the last box grows to take the rest.
+            let next = SoftwareGpuBackend::virtio_rect(bounds);
+            if box_count < MAX_DAMAGE_RECTS {
+                boxes[box_count] = next;
+                box_count += 1;
+            } else {
+                backend.firmware_full_damage = true;
+            }
+        }
+    }
+    if box_count == 0 {
         return;
     }
-    backend.backbuffer[..count].copy_from_slice(&pixels[..count]);
-    backend.full_damage = true;
-    backend.firmware_full_damage = true;
-    backend.present();
+    let overflowed = backend.firmware_full_damage;
+    if overflowed {
+        boxes[0] = SoftwareGpuBackend::virtio_rect(Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: height,
+        });
+        box_count = 1;
+    }
+    let presented = crate::driver::virtio_gpu::present_regions(
+        &backend.scanout,
+        width,
+        height,
+        width,
+        &boxes[..box_count],
+    );
+    if matches!(presented, Ok(true)) {
+        backend.firmware_full_damage = false;
+    } else if overflowed {
+        backend.flush_firmware_damage();
+    } else {
+        for (row, start, end) in spans {
+            backend.copy_rect(Rect {
+                x: start,
+                y: row,
+                w: end - start,
+                h: 1,
+            });
+        }
+    }
 }

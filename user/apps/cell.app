@@ -5,6 +5,6 @@ exec=/system/apps/cell
 icon=view-3d
 color=16191a
 category=system
-description=The robot arm, who may move it, and how far
+description=Robot arm control
 keywords=robot,arm,agent,path tracing,grant
 grants=files-read,launcher,ark,network,topics

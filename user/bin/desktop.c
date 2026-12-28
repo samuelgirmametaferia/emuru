@@ -24,10 +24,10 @@ static int list_rices(emuru_entry *out, int capacity) {
 }
 
 static int request(const char *name) {
-    /* init names the session in RICE. Without 3D graphics the kernel starts
-     * only the text console, and nobody would answer the request. */
+    /* init names the session in RICE. In the text console there is no init,
+     * and nobody would answer the request. */
     if (!getenv("RICE")) {
-        cu_error("desktop", "this machine has no 3D graphics Emuru can drive, so there is only the text console");
+        cu_error("desktop", "there is no desktop session to ask from the text console");
         return 1;
     }
     if (ui_rice_request(name) < 0) {

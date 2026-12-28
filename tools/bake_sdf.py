@@ -24,6 +24,8 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import fontdir
+
 BASE_PX = 48
 SPREAD = 7          # SDF radius in base pixels
 OVERSAMPLE = 3      # hi-res factor used to compute the exact distance field
@@ -32,8 +34,8 @@ INF = 1e9
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 FONTS = os.path.join(ROOT, "assets", "fonts")
-TTF = "/usr/share/fonts/TTF"
-ICONS = f"{TTF}/MaterialSymbolsOutlined[FILL,GRAD,opsz,wght].ttf"
+ICONS = "MaterialSymbolsOutlined[FILL,GRAD,opsz,wght].ttf"
+OPEN_SANS = "OpenSans[wdth,wght].ttf"      # the one variable file of google/fonts
 
 TEXT_SET = (
     list(range(0x20, 0x7F)) + list(range(0xA0, 0x100))
@@ -50,13 +52,18 @@ FAMILIES = {
     "instrument-serif-italic": (f"{FONTS}/InstrumentSerif-Italic.ttf", TEXT_SET, None),
     "geist-mono": (f"{FONTS}/GeistMono-Regular.ttf", MONO_SET, None),
     "geist-mono-bold": (f"{FONTS}/GeistMono-Bold.ttf", TEXT_SET, None),
-    "open-sans": (f"{TTF}/OpenSans-Regular.ttf", TEXT_SET, None),
-    "open-sans-semibold": (f"{TTF}/OpenSans-SemiBold.ttf", TEXT_SET, None),
-    "open-sans-light": (f"{TTF}/OpenSans-Light.ttf", TEXT_SET, None),
-    "jetbrains-mono": (f"{TTF}/JetBrainsMonoNLNerdFontMono-Regular.ttf", MONO_SET, None),
-    "jetbrains-mono-bold": (f"{TTF}/JetBrainsMonoNLNerdFontMono-Bold.ttf", TEXT_SET, None),
-    "icons": (ICONS, None, [0, 0, 24, 350]),       # FILL GRAD opsz wght
-    "icons-fill": (ICONS, None, [1, 0, 24, 400]),
+}
+
+# Fonts from outside the repository: name -> (file names, codepoints, axes).
+# A distribution's static file comes first, then the upstream one.
+EXTERNAL = {
+    "open-sans": (["OpenSans-Regular.ttf", OPEN_SANS], TEXT_SET, {"wght": 400}),
+    "open-sans-semibold": (["OpenSans-SemiBold.ttf", OPEN_SANS], TEXT_SET, {"wght": 600}),
+    "open-sans-light": (["OpenSans-Light.ttf", OPEN_SANS], TEXT_SET, {"wght": 300}),
+    "jetbrains-mono": (["JetBrainsMonoNLNerdFontMono-Regular.ttf", "JetBrainsMono-Regular.ttf"], MONO_SET, None),
+    "jetbrains-mono-bold": (["JetBrainsMonoNLNerdFontMono-Bold.ttf", "JetBrainsMono-Bold.ttf"], TEXT_SET, None),
+    "icons": ([ICONS], None, [0, 0, 24, 350]),       # FILL GRAD opsz wght
+    "icons-fill": ([ICONS], None, [1, 0, 24, 400]),
 }
 
 ICON_NAMES = [
@@ -109,18 +116,46 @@ def render_glyph(font, ch, size_hi):
     return np.asarray(image) >= 128, x0 - pad, y0 - pad
 
 
+def tile_of(inside):
+    """The distance field of a hi-res mask, sampled at atlas resolution."""
+    value = np.clip(0.5 + signed_distance(inside) / (2 * SPREAD * OVERSAMPLE), 0.0, 1.0)
+    h_hi, w_hi = value.shape
+    w, h = w_hi // OVERSAMPLE, h_hi // OVERSAMPLE
+    ys = (np.arange(h) * OVERSAMPLE + OVERSAMPLE // 2)
+    xs = (np.arange(w) * OVERSAMPLE + OVERSAMPLE // 2)
+    return (value[np.ix_(ys, xs)] * 255.0 + 0.5).astype(np.uint8), w, h
+
+
+def drawn_icons(name, out_dir):
+    """The icon families without the Material Symbols font (draw_icons.py)."""
+    sys.path.insert(0, HERE)
+    import draw_icons
+    glyphs = []
+    pad = SPREAD
+    for cp in sorted(draw_icons.ICONS):
+        hi = Image.new("L", ((BASE_PX + 2 * pad) * OVERSAMPLE,) * 2, 0)
+        hi.paste(draw_icons.mask(cp, BASE_PX * OVERSAMPLE), (pad * OVERSAMPLE, pad * OVERSAMPLE))
+        tile, w, h = tile_of(np.asarray(hi) >= 128)
+        glyphs.append([cp, tile, w, h, -float(pad), float(BASE_PX - 4 + pad), float(BASE_PX)])
+    return write_atlas(name, glyphs, [], BASE_PX - 4, 4, out_dir)
+
+
 def bake(name, path, codepoints, axes, out_dir):
     hi = BASE_PX * OVERSAMPLE
     font = ImageFont.truetype(path, hi)
+    if isinstance(axes, dict):
+        # A variable text font: set the named axes and keep the others' defaults.
+        # A static file has none to set.
+        from fontTools.ttLib import TTFont
+        table = TTFont(path)
+        axes = [axes.get(a.axisTag, a.defaultValue) for a in table["fvar"].axes] if "fvar" in table else None
     if axes:
         font.set_variation_by_axes(axes)
     if codepoints is None:
         from fontTools.ttLib import TTFont
         cmap = TTFont(path).getBestCmap()
-        first = {}
-        for cp, glyph in cmap.items():
-            first.setdefault(glyph, cp)
-        codepoints = sorted({first[n] for n in ICON_NAMES if n in first})
+        # Every codepoint of a named glyph: ui.h may use any of its aliases.
+        codepoints = sorted(cp for cp, glyph in cmap.items() if glyph in ICON_NAMES)
     ascent, descent = font.getmetrics()
     glyphs = []
     for cp in sorted(set(codepoints)):
@@ -133,17 +168,31 @@ def bake(name, path, codepoints, axes, out_dir):
         if not inside.any():
             glyphs.append([cp, None, 0, 0, 0.0, 0.0, advance])
             continue
-        sdf = signed_distance(inside)
-        spread_hi = SPREAD * OVERSAMPLE
-        value = np.clip(0.5 + sdf / (2 * spread_hi), 0.0, 1.0)
-        # Sample at output pixel centres.
-        h_hi, w_hi = value.shape
-        w, h = w_hi // OVERSAMPLE, h_hi // OVERSAMPLE
-        ys = (np.arange(h) * OVERSAMPLE + OVERSAMPLE // 2)
-        xs = (np.arange(w) * OVERSAMPLE + OVERSAMPLE // 2)
-        tile = (value[np.ix_(ys, xs)] * 255.0 + 0.5).astype(np.uint8)
+        tile, w, h = tile_of(inside)
         # left/top measured from pen origin / baseline in base px.
         glyphs.append([cp, tile, w, h, left_hi / OVERSAMPLE, -top_hi / OVERSAMPLE, advance])
+    # Kerning for common pairs (letters, digits, a little punctuation).
+    kerns = []
+    mono = name.endswith("mono") or "mono" in name
+    if not mono and name != "icons" and name != "icons-fill":
+        base = ImageFont.truetype(path, BASE_PX)
+        if axes:
+            base.set_variation_by_axes(axes)
+        pool = [chr(c) for c in list(range(0x21, 0x7F))]
+        lengths = {c: base.getlength(c) for c in pool}
+        for a in pool:
+            for b in pool:
+                adj = base.getlength(a + b) - lengths[a] - lengths[b]
+                if abs(adj) >= 0.35:
+                    kerns.append((ord(a), ord(b), adj))
+    base_font = ImageFont.truetype(path, BASE_PX)
+    if axes:
+        base_font.set_variation_by_axes(axes)
+    asc, desc = base_font.getmetrics()
+    return write_atlas(name, glyphs, kerns, asc, desc, out_dir)
+
+
+def write_atlas(name, glyphs, kerns, asc, desc, out_dir):
     atlas_w = 1024
     x = y = row_h = 0
     for g in glyphs:
@@ -159,22 +208,6 @@ def bake(name, path, codepoints, axes, out_dir):
         if g[1] is not None:
             gx, gy = g[7]
             atlas[gy:gy + g[3], gx:gx + g[2]] = g[1]
-    # Kerning for common pairs (letters, digits, a little punctuation).
-    kerns = []
-    mono = name.endswith("mono") or "mono" in name
-    if not mono and name != "icons" and name != "icons-fill":
-        base = ImageFont.truetype(path, BASE_PX)
-        pool = [chr(c) for c in list(range(0x21, 0x7F))]
-        lengths = {c: base.getlength(c) for c in pool}
-        for a in pool:
-            for b in pool:
-                adj = base.getlength(a + b) - lengths[a] - lengths[b]
-                if abs(adj) >= 0.35:
-                    kerns.append((ord(a), ord(b), adj))
-    base_font = ImageFont.truetype(path, BASE_PX)
-    if axes:
-        base_font.set_variation_by_axes(axes)
-    asc, desc = base_font.getmetrics()
     data = bytearray()
     data += struct.pack("<4sIIIfffIIII", b"ESDF", 2, BASE_PX, SPREAD, float(asc), float(desc), 0.0,
                         atlas_w, atlas_h, len(glyphs), len(kerns))
@@ -193,11 +226,19 @@ def main():
     only = set(sys.argv[2:])
     os.makedirs(out, exist_ok=True)
     total = 0
-    for name, (path, cps, axes) in FAMILIES.items():
+    families = dict(FAMILIES)
+    for name, (files, cps, axes) in EXTERNAL.items():
+        path = fontdir.find(*files)
+        if path:
+            families[name] = (path, cps, axes)
+        elif not only or name in only:
+            if name.startswith("icons"):
+                total += drawn_icons(name, out)
+                print(f"{name}: {files[-1]} not found, using drawn icons")
+                continue
+            print(f"skip {name}: {files[-1]} not found (set EMURU_FONT_DIR)")
+    for name, (path, cps, axes) in families.items():
         if only and name not in only:
-            continue
-        if not os.path.exists(path):
-            print(f"skip {name}: {path} missing")
             continue
         size = bake(name, path, cps, axes, out)
         total += size

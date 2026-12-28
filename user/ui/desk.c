@@ -66,7 +66,7 @@ static const struct { const char *name; uint32_t code; } icon_names[] = {
     { "apps", ICON_APPS }, { "info", ICON_INFO }, { "memory", ICON_MEMORY }, { "speed", ICON_SPEED },
     { "lock", ICON_LOCK }, { "storage", ICON_STORAGE }, { "board", ICON_BOARD }, { "games", ICON_GAMES },
     { "palette", ICON_PALETTE }, { "brush", ICON_BRUSH }, { "photos", ICON_PHOTOS },
-    { "videocam", ICON_VIDEOCAM }, { "chat", ICON_CHAT }, { "clock", ICON_SCHEDULE }, { "calendar", ICON_CALENDAR },
+    { "videocam", ICON_VIDEOCAM }, { "orbit", ICON_LANGUAGE }, { "chat", ICON_CHAT }, { "clock", ICON_SCHEDULE }, { "calendar", ICON_CALENDAR },
 };
 
 int desk_notify_poll(desk_note *out, int idle, uint64_t now_us) {
@@ -659,10 +659,14 @@ void desk_menu_page(desk_menu *m, int page, const desk_app *apps, int app_count,
         if (t >= 0) desk_menu_add(m, ID_APP + t, "Terminal", ICON_TERMINAL, "super+enter");
         if (f >= 0) desk_menu_add(m, ID_APP + f, "Files", ICON_FOLDER, 0);
         desk_menu_add(m, ID_SETTINGS, "Settings", ICON_SETTINGS, 0);
-        desk_menu_add(m, ID_PAGE_WIDGETS, "Widgets\xe2\x80\xa6", ICON_GRID, 0)->separator = 1;
-        desk_menu_add(m, ID_PAGE_WALL, "Wallpaper\xe2\x80\xa6", ICON_IMAGE, 0);
+        if (rice->widgets_offered) desk_menu_add(m, ID_PAGE_WIDGETS, "Widgets\xe2\x80\xa6", ICON_GRID, 0)->separator = 1;
+        /* A page with a single choice on it is not offered. */
+        scan_walls();
+        if (wall_total) desk_menu_add(m, ID_PAGE_WALL, "Wallpaper\xe2\x80\xa6", ICON_IMAGE, 0)->separator = !rice->widgets_offered;
         desk_menu_add(m, ID_CURSOR, s->cursor_dark ? "Light cursor" : "Dark cursor", ICON_BRUSH, 0);
-        desk_menu_add(m, ID_PAGE_RICE, "Desktop style\xe2\x80\xa6", ICON_PALETTE, 0);
+        int styles = 0;
+        for (int i = 0; i < 4; ++i) styles += rice_installed(rice_list[i]) != 0;
+        if (styles > 1) desk_menu_add(m, ID_PAGE_RICE, "Desktop style\xe2\x80\xa6", ICON_PALETTE, 0);
         desk_menu_add(m, ID_PAGE_POWER, "Lock or shut down\xe2\x80\xa6", ICON_POWER, 0)->separator = 1;
     }
 }
@@ -749,7 +753,7 @@ int desk_lock_key(desk_lock *l, uint32_t code, uint32_t text) {
 
 void desk_lock_draw(ui_gfx *g, desk_lock *l, float w, float h, const desk_style *st, ui_font *clock_font,
                     uint64_t now_us) {
-    ui_fill(g, 0, 0, w, h, st->bg | 0xff000000u);
+    if (!st->backdrop) ui_fill(g, 0, 0, w, h, st->bg | 0xff000000u);
     time_t t = time(0);
     struct tm *tm = localtime(&t);
     char hm[16], date[48];

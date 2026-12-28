@@ -9,8 +9,9 @@
 //! Backends:
 //! * **VirGL** — command buffers are validated and translated into Gallium
 //!   command streams that the host GPU executes (QEMU `virtio-gpu-gl`).
-//! * **Software** — the same command set rasterised on the CPU (`soft.rs`),
-//!   used when no 3D-capable device exists (bare metal, 2D-only VMs).
+//! * **Software** — the same command set, built-in shaders only, rasterised on
+//!   the CPU (`soft.rs`), used when no 3D-capable device exists (bare metal,
+//!   2D-only VMs).
 //!
 //! Syscall 12: `rdi = operation`, `r10 = request pointer`, `r8 = length`.
 
@@ -363,8 +364,8 @@ struct Image {
     foreign_views: Vec<(u32, u32)>,
     scanout: bool,
     backing: Option<SharedBuffer>,
-    /// Software backend pixels (render targets and depth).
-    pixels: Option<Vec<u32>>,
+    /// Software backend: the image's contents.
+    pixels: Option<soft::Surface>,
 }
 
 struct Buffer {
@@ -615,10 +616,9 @@ pub fn init() {
     }
     state.backend = BACKEND_SOFTWARE;
     crate::serial_log!(
-        "rayleigh: software backend online ({}x{}, {} CPU workers)",
+        "rayleigh: software backend online ({}x{})",
         display.width,
-        display.height,
-        soft::worker_count()
+        display.height
     );
 }
 
@@ -793,13 +793,11 @@ fn create_image(state: &mut State, caller: Caller, request: &mut ImageRequest) -
             bind,
         )?;
     } else {
-        soft::prepare_image(
-            &mut image.pixels,
-            image.usage,
+        image.pixels = Some(soft::Surface::new(
             image.format,
-            request.width,
-            request.height,
-        )?;
+            image.width,
+            image.height,
+        )?);
     }
     let handle = state.handle();
     request.handle = handle;
@@ -1057,7 +1055,7 @@ fn create_pipeline(
         resolve_shader(state, caller.pid, request.vertex_shader, STAGE_VERTEX)?;
     let (fs_object, builtin_fs) =
         resolve_shader(state, caller.pid, request.fragment_shader, STAGE_FRAGMENT)?;
-    if state.backend == BACKEND_SOFTWARE && (builtin_vs == 0 || builtin_fs == 0) {
+    if state.backend == BACKEND_SOFTWARE && !soft::supports(builtin_vs, builtin_fs) {
         return Err(ERR_NOSYS);
     }
     let mut pipeline = Pipeline {
@@ -1398,7 +1396,13 @@ fn upload(state: &mut State, pid: u64, request: &UploadRequest) -> Result<(), u6
             )
             .map_err(|_| ERR_FAULT)?;
         }
-        // The software backend samples the shared backing directly.
+        if state.backend == BACKEND_SOFTWARE {
+            let image = state.images.get_mut(&request.handle).ok_or(ERR_INVALID)?;
+            if let (Some(surface), Some(backing)) = (image.pixels.as_mut(), image.backing.as_ref()) {
+                let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+                surface.upload(backing, image.format, x, y, w, h);
+            }
+        }
         return Ok(());
     }
     if let Some(buffer) = state.buffers.get(&request.handle) {
@@ -1468,7 +1472,12 @@ fn download(state: &mut State, pid: u64, request: &UploadRequest) -> Result<(), 
         )
         .map_err(|_| ERR_FAULT)?;
     }
-    // The software backend renders straight into the shared backing.
+    if state.backend == BACKEND_SOFTWARE {
+        if let (Some(surface), Some(backing)) = (image.pixels.as_ref(), image.backing.as_ref()) {
+            let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+            surface.download(backing, image.format, x, y, w, h);
+        }
+    }
     Ok(())
 }
 
@@ -2057,14 +2066,11 @@ fn display_acquire(
                 BIND_RENDER_TARGET | BIND_SAMPLER_VIEW | BIND_SCANOUT,
             )?;
         } else {
-            soft::prepare_image(
-                &mut image.pixels,
-                image.usage,
+            image.pixels = Some(soft::Surface::new(
                 image.format,
                 image.width,
                 image.height,
-            )?;
-            image.scanout = false; // software frames are already top-down
+            )?);
         }
         let handle = state.handle();
         state.images.insert(handle, image);
@@ -2116,10 +2122,12 @@ fn display_present(state: &mut State, pid: u64) -> Result<(), u64> {
             crate::gpu::note_frame_presented();
         }
         BACKEND_SOFTWARE => {
-            let image = state.images.get(&state.display_image).ok_or(ERR_INVALID)?;
-            if let Some(pixels) = image.pixels.as_ref() {
-                crate::display::present_full_frame(pixels, width, height);
+            let handle = state.display_image;
+            let image = state.images.get_mut(&handle).ok_or(ERR_INVALID)?;
+            if let Some(surface) = image.pixels.as_mut() {
+                surface.present();
             }
+            crate::gpu::note_frame_presented();
         }
         _ => return Err(ERR_NOSYS),
     }
