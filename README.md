@@ -82,7 +82,7 @@ Revoking an agent in the middle of a move published the arm's hold after 1 to 6 
 ## What it is not, yet
 
 - The arm is simulated. The interface is a topic, so a driver for real servos would replace one program (`armd`), but that has not been done.
-- Tested in QEMU only. There is no driver for physical graphics cards, so a real computer would get the CPU renderer. That has not been tried, and there is no USB input yet.
+- Tested in QEMU and on an HP laptop. There is no driver for physical graphics cards, so a real computer gets the CPU renderer. There is no USB input yet.
 - The MCP port has a bearer token and no TLS: keep it on a trusted link.
 - A drawing of the authority a program holds is not a proof that the kernel is correct.
 
